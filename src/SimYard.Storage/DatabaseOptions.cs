@@ -49,6 +49,7 @@ public static class StorageServiceCollectionExtensions
 
         services.AddScoped<AccountService>();
         services.AddScoped<SceneTemplateService>();
+        services.AddScoped<LessonPublicationService>();
         services.AddScoped<AuditService>();
         return services;
     }

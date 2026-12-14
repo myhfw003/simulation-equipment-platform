@@ -37,6 +37,27 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public void 同名输入按组件分别索引_冲突后保留原连线()
+    {
+        SimulationEngine engine = new(0.1, Start);
+        SinkComponent near = new("near");
+        SinkComponent far = new("far");
+        engine.Add(new CounterComponent("source"));
+        engine.Add(near);
+        engine.Add(far);
+        engine.Connect(new Connection("source", "out", "near", "in"));
+        engine.Connect(new Connection("source", "out", "far", "in"));
+        engine.Advance(3);
+        engine.Add(new CounterComponent("second")); // 迟三步启动，误覆盖就会读到不同的数。
+        Assert.Throws<InvalidOperationException>(() =>
+            engine.Connect(new Connection("second", "out", "near", "in")));
+
+        engine.Advance(3);
+        Assert.Equal(0.4, near.LastInput, 9);
+        Assert.Equal(near.LastInput, far.LastInput);
+    }
+
+    [Fact]
     public void 外部写入立即生效_读回即为新值()
     {
         var engine = new SimulationEngine(0.1, Start);

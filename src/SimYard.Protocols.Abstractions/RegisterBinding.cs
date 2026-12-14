@@ -1,3 +1,5 @@
+using SimYard.Core;
+
 namespace SimYard.Protocols.Abstractions;
 
 /// <summary>Modbus 寄存器区。</summary>
@@ -73,4 +75,13 @@ public sealed record RegisterBinding
 
     /// <summary>按本绑定约定显示给学生看的地址。</summary>
     public int DisplayAddress => AreaOffset(Area) + StartAddress + AddressBase;
+
+    /// <summary>映射跨越的协议地址数：寄存器区以字计，位区的布尔点占一位。</summary>
+    public static int WordCount(DataType type) => type switch
+    {
+        DataType.Bool or DataType.Int16 or DataType.UInt16 => 1,
+        DataType.Int32 or DataType.UInt32 or DataType.Float32 => 2,
+        DataType.Float64 => 4,
+        _ => throw new ArgumentOutOfRangeException(nameof(type)),
+    };
 }

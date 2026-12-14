@@ -134,12 +134,7 @@ public sealed class SceneBuilder
                 throw new SceneValidationException($"绑定 {item.Component}.{item.Tag} 不是布尔点位，不能用于位区域。");
             }
 
-            int width = tag.DataType switch
-            {
-                DataType.Float64 => 4,
-                DataType.Float32 or DataType.Int32 or DataType.UInt32 => 2,
-                _ => 1,
-            };
+            int width = RegisterBinding.WordCount(tag.DataType);
             if (item.Base is not (0 or 1) || item.Address < 0 || item.Address > ushort.MaxValue - width + 1)
             {
                 throw new SceneValidationException($"绑定 {item.Component}.{item.Tag} 的 address 或 base 超出范围。");

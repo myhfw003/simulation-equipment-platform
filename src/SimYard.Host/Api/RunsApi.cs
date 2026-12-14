@@ -20,6 +20,7 @@ public static class RunsApi
         group.MapGet("/", List);
         group.MapGet("/{runId}", Get);
         group.MapGet("/{runId}/connection-info", GetConnectionInfo);
+        group.MapGet("/{runId}/wiring", GetWiring);
         group.MapPost("/{runId}/stop", Stop);
         group.MapPost("/{runId}/activate", Activate);
         group.MapPost("/{runId}/deactivate", Deactivate);
@@ -144,6 +145,7 @@ public static class RunsApi
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
+        context.Response.Headers.CacheControl = "private, no-store";
         var info = run.Context.ConnectionInfo;
 
         return Results.Ok(new ConnectionInfoDto(
@@ -155,6 +157,35 @@ public static class RunsApi
             info.MqttUserName,
             info.MqttPassword,
             info.MqttTopicPrefix));
+    }
+
+    private static IResult GetWiring(string runId, string? format, HttpContext context, RunManager manager)
+    {
+        string? user = CurrentUserResolver.Resolve(context);
+        if (user is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (!LessonAccess.CanReadWiring(user, run.OwnerId))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        context.Response.Headers.CacheControl = "private, no-store";
+        WiringSheet sheet = WiringSheet.From(run.Context, run.LessonId, run.SnapshotHash);
+        return format?.ToLowerInvariant() switch
+        {
+            null or "json" => Results.Ok(sheet),
+            "csv" => Results.File(sheet.ToCsv(), "text/csv; charset=utf-8", $"wiring-{run.Id}.csv"),
+            _ => Results.Problem(detail: "点表格式仅支持 json 或 csv。", statusCode: StatusCodes.Status400BadRequest),
+        };
     }
 
     private static async Task<IResult> Stop(
@@ -182,7 +213,7 @@ public static class RunsApi
     }
 
     /// <summary>取场景模板。未指定时用内置的温室模板。</summary>
-    private static async Task<SceneTemplate> ResolveTemplateAsync(
+    internal static async Task<SceneTemplate> ResolveTemplateAsync(
         int? sceneTemplateId,
         SceneTemplateService templates,
         string owner,
@@ -199,7 +230,7 @@ public static class RunsApi
             throw new KeyNotFoundException($"场景模板 {sceneTemplateId} 不存在");
         }
 
-        if (!record.IsPublic && !record.OwnerId.Equals(owner, StringComparison.Ordinal))
+        if (!LessonAccess.CanUseTemplate(owner, record))
         {
             throw new UnauthorizedAccessException("无权使用该场景模板");
         }

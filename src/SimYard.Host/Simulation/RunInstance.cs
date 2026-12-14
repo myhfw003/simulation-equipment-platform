@@ -75,6 +75,11 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>归属用户。资源归属校验的依据。</summary>
     public string OwnerId { get; }
 
+    /// <summary>课堂实例的发布版本；自由练习不关联课次。</summary>
+    public int? LessonId { get; internal init; }
+
+    public string? SnapshotHash { get; internal init; }
+
     /// <summary>创建时间。</summary>
     public DateTimeOffset CreatedAt { get; }
 

@@ -1,0 +1,59 @@
+import { useEffect, useRef, useState } from 'react';
+
+function describe(error: unknown) {
+  return error instanceof Error ? error.message : '操作失败，请重试。';
+}
+
+export function useLoad<T>(load: () => Promise<T>) {
+  const [version, setVersion] = useState(0);
+  const [result, setResult] = useState<{ data?: T; error?: string }>({});
+  useEffect(() => {
+    let live = true;
+    setResult({});
+    load().then(
+      data => { if (live) setResult({ data }); },
+      error => { if (live) setResult({ error: describe(error) }); },
+    );
+    return () => { live = false; };
+  }, [load, version]);
+  return { ...result, reload: () => setVersion(v => v + 1) };
+}
+
+export function useAction() {
+  const lock = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  async function run(action: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true;
+    setPending(true);
+    setError('');
+    try {
+      await action();
+    } catch (error) {
+      setError(describe(error));
+    } finally {
+      lock.current = false;
+      setPending(false);
+    }
+  }
+  return { pending, error, run };
+}
+
+export function Loading({ error, reload }: { error?: string; reload: () => void }) {
+  return error
+    ? <div className="feedback" role="alert">{error} <button onClick={reload} type="button">重试</button></div>
+    : <p className="muted" role="status">正在加载…</p>;
+}
+
+export function Version({ hash }: { hash: string }) {
+  return <code className="version" title={hash}>版本 {hash.slice(0, 10)}</code>;
+}
+
+export function Brand() {
+  return <div className="brand">
+    <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path d="M3 11 16 3l13 8v10l-13 8-13-8Z M3 11l13 8 13-8 M16 19v10 M10 7l13 8" />
+    </svg>SimYard
+  </div>;
+}

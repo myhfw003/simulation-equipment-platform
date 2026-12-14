@@ -70,6 +70,61 @@ namespace SimYard.Storage.Migrations.Postgres
                     b.ToTable("AuditEntries");
                 });
 
+            modelBuilder.Entity("SimYard.Storage.LessonPublicationRow", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Instructions")
+                        .IsRequired()
+                        .HasMaxLength(4096)
+                        .HasColumnType("character varying(4096)");
+
+                    b.Property<int>("OwnerAccountId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SnapshotHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("SnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerAccountId");
+
+                    b.ToTable("LessonPublications", (string)null);
+                });
+
+            modelBuilder.Entity("SimYard.Storage.LessonRecipient", b =>
+                {
+                    b.Property<int>("PublicationId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("StudentAccountId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("PublicationId", "StudentAccountId");
+
+                    b.HasIndex("StudentAccountId", "PublicationId");
+
+                    b.ToTable("LessonRecipients", (string)null);
+                });
+
             modelBuilder.Entity("SimYard.Storage.SceneTemplateRecord", b =>
                 {
                     b.Property<int>("Id")
@@ -154,6 +209,39 @@ namespace SimYard.Storage.Migrations.Postgres
                         .IsUnique();
 
                     b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("SimYard.Storage.LessonPublicationRow", b =>
+                {
+                    b.HasOne("SimYard.Storage.UserAccount", "Owner")
+                        .WithMany()
+                        .HasForeignKey("OwnerAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Owner");
+                });
+
+            modelBuilder.Entity("SimYard.Storage.LessonRecipient", b =>
+                {
+                    b.HasOne("SimYard.Storage.LessonPublicationRow", null)
+                        .WithMany("Recipients")
+                        .HasForeignKey("PublicationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SimYard.Storage.UserAccount", "Student")
+                        .WithMany()
+                        .HasForeignKey("StudentAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Student");
+                });
+
+            modelBuilder.Entity("SimYard.Storage.LessonPublicationRow", b =>
+                {
+                    b.Navigation("Recipients");
                 });
 #pragma warning restore 612, 618
         }

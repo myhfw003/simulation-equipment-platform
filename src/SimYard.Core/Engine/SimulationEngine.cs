@@ -19,6 +19,7 @@ public sealed class SimulationEngine
     private readonly List<IComponent> _components = [];
     private readonly Dictionary<string, IComponent> _componentsById = new(StringComparer.Ordinal);
     private readonly List<Connection> _connections = [];
+    private readonly HashSet<(string ComponentId, string Port)> _connectedInputs = [];
 
     private readonly Dictionary<string, Tag> _tagDefinitions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TagQuality> _tagQualities = new(StringComparer.Ordinal);
@@ -114,8 +115,7 @@ public sealed class SimulationEngine
                 throw new InvalidOperationException($"端口类型不匹配：{source.Name} → {target.Name}。");
             }
 
-            if (_connections.Any(c => c.TargetComponentId == connection.TargetComponentId
-                && c.TargetPort == connection.TargetPort))
+            if (!_connectedInputs.Add((connection.TargetComponentId, connection.TargetPort)))
             {
                 throw new InvalidOperationException($"输入端口已连接：{connection.TargetComponentId}.{target.Name}。");
             }

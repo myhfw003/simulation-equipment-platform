@@ -51,9 +51,7 @@ internal sealed class MqttDeviceClient
         _run.Engine.TagChanged += OnTagChanged;
     }
 
-    private string Expand(string template) => template
-        .Replace("{run}", _run.RunId, StringComparison.Ordinal)
-        .Replace("{device}", _binding.DeviceId, StringComparison.Ordinal);
+    private string Expand(string template) => _binding.ExpandTopic(template, _run.RunId);
 
     public async Task ConnectAsync(CancellationToken cancellationToken)
     {

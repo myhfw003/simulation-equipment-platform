@@ -10,6 +10,12 @@ namespace SimYard.DeviceTypes.Greenhouse;
 /// </remarks>
 public sealed record GreenhouseParameters
 {
+    /// <summary>初始室温（℃）；未指定时沿用原场景，从室外温度起步。</summary>
+    public double? InitialTemperature { get; init; }
+
+    /// <summary>每个相邻温区的传热系数（W/K），单温室默认为零。</summary>
+    public double NeighborConductance { get; init; }
+
     /// <summary>有效热容（J/K）。</summary>
     public double ThermalCapacity { get; init; } = 1.5e4;
 

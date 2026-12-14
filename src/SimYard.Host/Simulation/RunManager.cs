@@ -8,7 +8,7 @@ using SimYard.Storage;
 namespace SimYard.Host.Simulation;
 
 /// <summary>管理实例、端口、凭据及全宿主唯一的到期巡检。</summary>
-public sealed class RunManager : IHostedService, IAsyncDisposable
+public sealed partial class RunManager : IHostedService, IAsyncDisposable
 {
     private readonly MqttBroker _broker;
     private readonly PortPool _ports;
@@ -66,11 +66,19 @@ public sealed class RunManager : IHostedService, IAsyncDisposable
     }
 
     /// <summary>先构建和验证，成功后才预留配额、租约、凭据。</summary>
-    public async Task<RunInstance> CreateAsync(
+    public Task<RunInstance> CreateAsync(
         string ownerId,
         string name,
         SceneTemplate template,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        StartNewAsync(ownerId, name, template, null, cancellationToken);
+
+    private async Task<RunInstance> StartNewAsync(
+        string ownerId,
+        string name,
+        SceneTemplate template,
+        LessonPublication? lesson,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
         cancellationToken.ThrowIfCancellationRequested();
@@ -81,16 +89,16 @@ public sealed class RunManager : IHostedService, IAsyncDisposable
         {
             if (_stopping is not null)
             {
-                throw new InvalidOperationException("服务正在停止。");
+                throw new RunConflictException("服务正在停止。");
             }
 
             if (_runs.Values.Count(run => run.OwnerId == ownerId) >= MaxRunsPerUser)
             {
-                throw new InvalidOperationException($"每个用户最多创建 {MaxRunsPerUser} 个运行实例。");
+                throw new RunConflictException($"每个用户最多创建 {MaxRunsPerUser} 个运行实例。");
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene);
+            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, lesson);
             startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         }
 
@@ -111,7 +119,7 @@ public sealed class RunManager : IHostedService, IAsyncDisposable
     }
 
     // 在 _gate 内预留；Created 占配额，但不会通过查询接口提前公布。
-    private RunInstance Reserve(string ownerId, string name, BuiltScene scene)
+    private RunInstance Reserve(string ownerId, string name, BuiltScene scene, LessonPublication? lesson)
     {
         string runId;
         do
@@ -122,7 +130,7 @@ public sealed class RunManager : IHostedService, IAsyncDisposable
 
         if (!_ports.TryAllocate(out int port))
         {
-            throw new InvalidOperationException("Modbus 端口池已耗尽，请稍后再试或联系管理员。");
+            throw new RunConflictException("Modbus 端口池已耗尽，请稍后再试或联系管理员。");
         }
 
         try
@@ -146,7 +154,11 @@ public sealed class RunManager : IHostedService, IAsyncDisposable
                 MqttBindings = MqttDeviceBindings.For(scene.Engine),
             };
 
-            RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release, _clock, _logger);
+            RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release, _clock, _logger)
+            {
+                LessonId = lesson?.Id,
+                SnapshotHash = lesson?.SnapshotHash,
+            };
             _runs.Add(runId, instance);
             return instance;
         }
@@ -178,7 +190,7 @@ public sealed class RunManager : IHostedService, IAsyncDisposable
         lock (_gate)
         {
             RunInstance? instance = _runs.GetValueOrDefault(runId);
-            return instance?.State == RunState.Running ? instance : null;
+            return instance is not null && IsPublished(instance) ? instance : null;
         }
     }
 
@@ -187,7 +199,7 @@ public sealed class RunManager : IHostedService, IAsyncDisposable
         lock (_gate)
         {
             return _runs.Values
-                .Where(run => run.OwnerId == ownerId && run.State == RunState.Running)
+                .Where(run => run.OwnerId == ownerId && IsPublished(run))
                 .OrderBy(run => run.CreatedAt)
                 .ToList();
         }
@@ -210,7 +222,7 @@ public sealed class RunManager : IHostedService, IAsyncDisposable
                 RunInstance[] snapshot;
                 lock (_gate)
                 {
-                    snapshot = _runs.Values.Where(run => run.State == RunState.Running).ToArray();
+                    snapshot = _runs.Values.Where(IsPublished).ToArray();
                 }
 
                 DateTimeOffset now = _clock.GetUtcNow();

@@ -17,4 +17,9 @@ public sealed record MqttBinding
 
     /// <summary>状态主题模板。</summary>
     public string StatusTopicTemplate { get; init; } = "sim/{run}/{device}/status";
+
+    /// <summary>用当前实例和设备标识展开主题，设备客户端和接线单共用。</summary>
+    public string ExpandTopic(string template, string runId) => template
+        .Replace("{run}", runId, StringComparison.Ordinal)
+        .Replace("{device}", DeviceId, StringComparison.Ordinal);
 }

@@ -15,7 +15,7 @@ namespace SimYard.Scenes;
 /// <item>00001 风机启停（bool）</item>
 /// </list>
 /// </remarks>
-public static class GreenhouseTemplate
+public static partial class GreenhouseTemplate
 {
     /// <summary>创建一个已注册温室组件的场景构建器。</summary>
     public static SceneBuilder CreateBuilder()
@@ -29,6 +29,7 @@ public static class GreenhouseTemplate
                 Id = component.Id,
             });
 
+        builder.Register("TemperatureProbe", BuildProbe);
         builder.Register("TempHumiditySensor", (template, component) => new TemperatureHumiditySensor(
                 sampleSeconds: SamplePeriod(template, component),
                 temperatureNoise: Parameter(component, "temperatureNoise", 0.1),
@@ -115,7 +116,10 @@ public static class GreenhouseTemplate
         double value = component.Parameters.GetValueOrDefault(name, fallback);
         bool valid = name switch
         {
-            "rampSeconds" or "travelSeconds" or "thermalCapacity" or "referenceLight"
+            "initialTemperature" => value is >= -40 and <= 80,
+            "calibration" => value is >= -120 and <= 120,
+            "outdoorFraction" or "fanFraction" => value is >= 0 and <= 1,
+            "rampSeconds" or "travelSeconds" or "thermalCapacity" or "referenceLight" or "responseSeconds"
                 or "photosynthesisCutoff" => value > 0,
             "ratedPower" or "heaterRatedPower" or "growLightPower" => value is > 0 and <= ushort.MaxValue,
             "shadeBlockingRatio" or "solarToSensibleRatio" => value is >= 0 and <= 1,
@@ -123,6 +127,37 @@ public static class GreenhouseTemplate
             _ => value >= 0,
         };
         return valid ? value : throw new SceneValidationException($"组件 {component.Id} 的 {name} 超出有效范围。");
+    }
+
+    private static TemperatureProbe BuildProbe(SceneTemplate template, ComponentTemplate component)
+    {
+        int steps = (int)Math.Round(SamplePeriod(template, component) / template.StepSeconds);
+        double phase = Parameter(component, "phaseSteps", 0);
+        if (phase >= steps || phase != Math.Truncate(phase))
+        {
+            throw new SceneValidationException($"组件 {component.Id} 的 phaseSteps 必须是采样周期内的整数步。");
+        }
+
+        double outdoor = Parameter(component, "outdoorFraction", 0);
+        double fan = Parameter(component, "fanFraction", 0);
+        if (outdoor + fan > 1)
+        {
+            throw new SceneValidationException($"组件 {component.Id} 的混风比例之和不能超过 1。");
+        }
+
+        return new TemperatureProbe
+        {
+            Id = component.Id,
+            SampleSteps = steps,
+            PhaseSteps = (int)phase,
+            ResponseSeconds = Parameter(component, "responseSeconds", 3),
+            OutdoorFraction = outdoor,
+            FanFraction = fan,
+            SolarRise = Parameter(component, "solarRise", 0),
+            Calibration = Parameter(component, "calibration", 0),
+            NoiseSigma = Parameter(component, "temperatureNoise", 0.03),
+            Seed = (ulong)Parameter(component, "seed", 20260101),
+        };
     }
 
     private static double SamplePeriod(SceneTemplate template, ComponentTemplate component)
@@ -197,6 +232,9 @@ public static class GreenhouseTemplate
 
         return new GreenhouseParameters
         {
+            InitialTemperature = component.Parameters.ContainsKey("initialTemperature")
+                ? Parameter(component, "initialTemperature", 0) : null,
+            NeighborConductance = Parameter(component, "neighborConductance", defaults.NeighborConductance),
             ThermalCapacity = Parameter(component, "thermalCapacity", defaults.ThermalCapacity),
             EnvelopeLoss = Parameter(component, "envelopeLoss", defaults.EnvelopeLoss),
             FloorArea = Parameter(component, "floorArea", defaults.FloorArea),
