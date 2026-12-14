@@ -78,6 +78,9 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>Modbus 端口是否已激活（正在监听）。</summary>
     public bool IsActivated => Modbus is not null;
 
+    /// <summary>最后一次有客户端连上的时间。未激活时为 null。</summary>
+    public DateTimeOffset? LastConnectionAt { get; private set; }
+
     /// <summary>MQTT 适配器。</summary>
     public MqttAdapter Mqtt { get; }
 
@@ -115,6 +118,8 @@ public sealed class RunInstance : IAsyncDisposable
 
         if (Modbus is not null)
         {
+            // 已激活：只更新绑定 IP。
+            LastConnectionAt = DateTimeOffset.UtcNow;
             return;
         }
 
@@ -122,10 +127,12 @@ public sealed class RunInstance : IAsyncDisposable
         {
             UnitId = Context.ConnectionInfo.UnitId,
             AuthorizeClient = AuthorizeClient,
+            OnClientConnected = _ => LastConnectionAt = DateTimeOffset.UtcNow,
         });
 
         await adapter.StartAsync(Context, _cts.Token);
         Modbus = adapter;
+        LastConnectionAt = DateTimeOffset.UtcNow;
     }
 
     /// <summary>撤销激活：停止监听，端口重新变得不可见。</summary>
@@ -141,6 +148,7 @@ public sealed class RunInstance : IAsyncDisposable
         await Modbus.StopAsync(CancellationToken.None);
         await Modbus.DisposeAsync();
         Modbus = null;
+        LastConnectionAt = null;
     }
 
     private bool AuthorizeClient(string ipAddress) =>

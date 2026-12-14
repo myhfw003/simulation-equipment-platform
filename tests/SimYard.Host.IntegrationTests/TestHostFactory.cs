@@ -19,7 +19,13 @@ public class TestHostFactory : WebApplicationFactory<Program>
         Path.Combine(Path.GetTempPath(), $"simyard-test-{Guid.NewGuid():N}.db");
 
     // 并行运行的测试各自用一段不同的 Modbus 端口，避免互相抢端口。
-    private readonly int _modbusPortStart = Random.Shared.Next(10000, 19000);
+    // 静态计数器保证同一进程内各测试类的端口段不重叠。
+    private static int _nextPortBase = Random.Shared.Next(10000, 15000);
+
+    private readonly int _modbusPortStart = Interlocked.Add(ref _nextPortBase, 200);
+
+    /// <summary>激活后多久没连接就自动撤销。默认两小时。</summary>
+    protected virtual int ActivationTimeoutMinutes => 120;
 
     /// <inheritdoc />
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -35,6 +41,8 @@ public class TestHostFactory : WebApplicationFactory<Program>
                 ["ConnectionStrings:SimYard"] = $"Data Source={_databasePath}",
                 ["Modbus:PortStart"] = _modbusPortStart.ToString(),
                 ["Modbus:PortEnd"] = (_modbusPortStart + 99).ToString(),
+                ["Modbus:ActivationTimeoutMinutes"] = ActivationTimeoutMinutes.ToString(),
+                ["Modbus:ActivationCheckSeconds"] = "1",
             });
         });
     }

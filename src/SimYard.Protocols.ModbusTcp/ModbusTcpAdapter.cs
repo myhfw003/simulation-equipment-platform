@@ -102,6 +102,9 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
                 break;
             }
 
+            var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? string.Empty;
+            _options.OnClientConnected?.Invoke(remote);
+
             _ = Task.Run(() => HandleClientAsync(client, cancellationToken), CancellationToken.None);
         }
     }

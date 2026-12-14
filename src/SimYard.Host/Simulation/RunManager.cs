@@ -1,8 +1,10 @@
 using System.Security.Cryptography;
+using Microsoft.Extensions.DependencyInjection;
 using SimYard.Protocols.Abstractions;
 using SimYard.Protocols.ModbusTcp;
 using SimYard.Protocols.Mqtt;
 using SimYard.Scenes;
+using SimYard.Storage;
 
 namespace SimYard.Host.Simulation;
 
@@ -16,18 +18,32 @@ public sealed class RunManager : IAsyncDisposable
 {
     private readonly MqttBroker _broker;
     private readonly PortPool _ports;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly Dictionary<string, RunInstance> _runs = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+    private readonly CancellationTokenSource _watchdog = new();
 
     /// <summary>创建管理器。</summary>
-    public RunManager(MqttBroker broker, PortPool? ports = null)
+    public RunManager(MqttBroker broker, IServiceScopeFactory scopeFactory, PortPool? ports = null)
     {
         _broker = broker;
+        _scopeFactory = scopeFactory;
         _ports = ports ?? new PortPool();
     }
 
     /// <summary>每个用户最多可创建的实例数。</summary>
     public int MaxRunsPerUser { get; init; } = 2;
+
+    /// <summary>
+    /// 激活后多久没有客户端连接就自动撤销。默认 2 小时。
+    /// </summary>
+    /// <remarks>
+    /// 学生上完课忘了撤销，端口会一直开着；而端口开着就意味着隔离有洞。
+    /// </remarks>
+    public int ActivationTimeoutMinutes { get; init; } = 120;
+
+    /// <summary>看门狗的检查间隔（秒）。默认 30 秒。</summary>
+    public int ActivationCheckSeconds { get; init; } = 30;
 
     /// <summary>当前实例数。</summary>
     public int Count
@@ -114,6 +130,8 @@ public sealed class RunManager : IAsyncDisposable
             _runs[runId] = instance;
         }
 
+        _ = Task.Run(() => WatchdogAsync(_watchdog.Token), CancellationToken.None);
+
         return instance;
     }
 
@@ -160,9 +178,61 @@ public sealed class RunManager : IAsyncDisposable
         return true;
     }
 
+    /// <summary>定期检查：激活后长时间没有客户端连上的实例，自动撤销激活。</summary>
+    private async Task WatchdogAsync(CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, ActivationCheckSeconds)), cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            await ExpireIdleActivationsAsync();
+        }
+    }
+
+    private async Task ExpireIdleActivationsAsync()
+    {
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(-Math.Max(0, ActivationTimeoutMinutes));
+
+        List<RunInstance> candidates;
+        lock (_gate)
+        {
+            candidates = _runs.Values.ToList();
+        }
+
+        foreach (var instance in candidates)
+        {
+            if (!instance.IsActivated
+                || instance.LastConnectionAt is null
+                || instance.LastConnectionAt > deadline)
+            {
+                continue;
+            }
+
+            await instance.DeactivateAsync();
+
+            using var scope = _scopeFactory.CreateScope();
+            var audit = scope.ServiceProvider.GetRequiredService<AuditService>();
+            await audit.RecordAsync(
+                "run.deactivate.timeout",
+                instance.OwnerId,
+                "run",
+                instance.Id,
+                $"{ActivationTimeoutMinutes} 分钟没有客户端连接",
+                null);
+        }
+    }
+
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
+        await _watchdog.CancelAsync();
         List<RunInstance> instances;
         lock (_gate)
         {

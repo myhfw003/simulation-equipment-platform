@@ -21,6 +21,12 @@ public sealed record ModbusTcpOptions
     /// 这层限制是平台能提供的隔离手段。
     /// </remarks>
     public Func<string, bool>? AuthorizeClient { get; init; }
+
+    /// <summary>
+    /// 有客户端连上时被调用，参数是来源 IP。用于记录最后活动时间，
+    /// 以便「长时间无人连接就自动撤销激活」。
+    /// </summary>
+    public Action<string>? OnClientConnected { get; init; }
 }
 
 /// <summary>

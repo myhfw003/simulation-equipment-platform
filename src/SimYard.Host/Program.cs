@@ -75,7 +75,13 @@ builder.Services.AddSingleton(serviceProvider =>
         configuration.GetValue<int?>("Modbus:PortStart") ?? 1502,
         configuration.GetValue<int?>("Modbus:PortEnd") ?? 1699);
 });
-builder.Services.AddSingleton<RunManager>();
+builder.Services.AddSingleton(serviceProvider => new RunManager(
+    serviceProvider.GetRequiredService<MqttBroker>(),
+    serviceProvider.GetRequiredService<IServiceScopeFactory>())
+{
+    ActivationTimeoutMinutes = builder.Configuration.GetValue<int?>("Modbus:ActivationTimeoutMinutes") ?? 120,
+    ActivationCheckSeconds = builder.Configuration.GetValue<int?>("Modbus:ActivationCheckSeconds") ?? 30,
+});
 
 var app = builder.Build();
 
