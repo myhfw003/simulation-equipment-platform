@@ -2,7 +2,6 @@ using System.Net;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
 using SimYard.Host.Api;
-using SimYard.Host.Contracts;
 using SimYard.Host.Hubs;
 using SimYard.Host.Simulation;
 using SimYard.Protocols.Mqtt;
@@ -15,6 +14,10 @@ if (ConsoleSimulation.IsRequested(args))
 }
 
 var builder = WebApplication.CreateBuilder(args);
+if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
+{
+    builder.WebHost.UseUrls("http://127.0.0.1:8080");
+}
 
 // provider 在注册时就要定下来（迁移按 provider 生成），连接串在服务解析时才读。
 var databaseProvider = builder.Configuration["Database:Provider"] ?? "Sqlite";
@@ -31,6 +34,7 @@ builder.Services
         options.Cookie.SameSite = SameSiteMode.Lax;
         options.ExpireTimeSpan = TimeSpan.FromHours(8);
         options.SlidingExpiration = true;
+        options.Events.OnValidatePrincipal = AuthApi.ValidateSessionAsync;
 
         // API 要的是状态码，不是登录页跳转。
         options.Events.OnRedirectToLogin = context =>
@@ -51,49 +55,56 @@ builder.Services.AddAuthorization();
 builder.Services.AddSignalR();
 builder.Services.AddEndpointsApiExplorer();
 
-// 配置在服务解析时才读：顶层直接读 builder.Configuration 会漏掉宿主启动后
-// 才追加的配置源（集成测试就是通过 ConfigureAppConfiguration 注入的）。
-builder.Services.AddSingleton(serviceProvider =>
+// 配置在服务解析时才读，以便测试宿主注入独立的回环地址和端口段。
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(services =>
 {
-    var configuration = serviceProvider.GetRequiredService<IConfiguration>();
-    var options = new MqttBrokerOptions
+    IConfiguration config = services.GetRequiredService<IConfiguration>();
+    return new MqttBroker(new MqttBrokerOptions
     {
-        Port = configuration.GetValue<int?>("Mqtt:Port") ?? 1883,
-        BoundAddress = IPAddress.Any,
-    };
-
-    var broker = new MqttBroker(options);
-    broker.StartAsync().GetAwaiter().GetResult();
-    return broker;
+        Port = config.GetValue<int?>("Mqtt:Port") ?? 1883,
+        BoundAddress = BindAddress(config, "Mqtt"),
+    });
 });
 
-// Modbus 端口池。端口范围可配置，便于在测试或多实例部署中避开冲突。
-builder.Services.AddSingleton(serviceProvider =>
+builder.Services.AddSingleton(services =>
 {
-    var configuration = serviceProvider.GetRequiredService<IConfiguration>();
+    IConfiguration config = services.GetRequiredService<IConfiguration>();
     return new PortPool(
-        configuration.GetValue<int?>("Modbus:PortStart") ?? 1502,
-        configuration.GetValue<int?>("Modbus:PortEnd") ?? 1699);
+        config.GetValue<int?>("Modbus:PortStart") ?? 1502,
+        config.GetValue<int?>("Modbus:PortEnd") ?? 1699,
+        BindAddress(config, "Modbus"));
 });
-builder.Services.AddSingleton(serviceProvider => new RunManager(
-    serviceProvider.GetRequiredService<MqttBroker>(),
-    serviceProvider.GetRequiredService<IServiceScopeFactory>())
+builder.Services.AddSingleton(services =>
 {
-    ActivationTimeoutMinutes = builder.Configuration.GetValue<int?>("Modbus:ActivationTimeoutMinutes") ?? 120,
-    ActivationCheckSeconds = builder.Configuration.GetValue<int?>("Modbus:ActivationCheckSeconds") ?? 30,
+    IConfiguration config = services.GetRequiredService<IConfiguration>();
+    return new RunManager(
+        services.GetRequiredService<MqttBroker>(),
+        services.GetRequiredService<IServiceScopeFactory>(),
+        services.GetRequiredService<PortPool>(),
+        services.GetRequiredService<ILogger<RunManager>>(),
+        services.GetRequiredService<TimeProvider>())
+    {
+        ModbusPublicHost = PublicHost(config, "Modbus"),
+        MqttPublicHost = PublicHost(config, "Mqtt"),
+        MaxRunsPerUser = config.GetValue<int?>("Runs:MaxPerUser") ?? 2,
+        MaxDurationMinutes = config.GetValue<int?>("Runs:MaxDurationMinutes") ?? 240,
+        ActivationTimeoutMinutes = config.GetValue<int?>("Modbus:ActivationTimeoutMinutes") ?? 120,
+        ActivationCheckSeconds = config.GetValue<int?>("Modbus:ActivationCheckSeconds") ?? 30,
+    };
 });
+builder.Services.AddHostedService(services => services.GetRequiredService<RunManager>());
 
 var app = builder.Build();
+bool hasFrontend = app.Environment.WebRootFileProvider.GetFileInfo("index.html").Exists;
+if (hasFrontend)
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+}
 
 app.UseAuthentication();
 app.UseAuthorization();
-
-// 退出时停掉 Broker。
-app.Lifetime.ApplicationStopping.Register(() =>
-{
-    var broker = app.Services.GetRequiredService<MqttBroker>();
-    broker.StopAsync().GetAwaiter().GetResult();
-});
 
 // 建库并准备初始账号。
 await using (var scope = app.Services.CreateAsyncScope())
@@ -101,10 +112,9 @@ await using (var scope = app.Services.CreateAsyncScope())
     var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await database.Database.MigrateAsync();
 
-    await SeedAdminAsync(scope.ServiceProvider, builder.Configuration);
+    await AdminBootstrap.InitializeAsync(scope.ServiceProvider, builder.Configuration, app.Environment);
 }
 
-// M0 期间只有骨架路由，M1 起按 docs/02-架构设计.md §7.1 补全。
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 
 app.MapAuthEndpoints();
@@ -113,24 +123,38 @@ app.MapRunEndpoints();
 
 app.MapHub<RunHub>("/hubs/run");
 
+if (hasFrontend)
+{
+    // 未匹配的服务端路由不能落到 SPA 首页。
+    app.MapFallback("/api/{**path}", () => Results.NotFound());
+    app.MapFallback("/hubs/{**path}", () => Results.NotFound());
+    app.MapFallbackToFile("index.html");
+}
+
 app.Run();
 
-// 第一个管理员账号。
-static async Task SeedAdminAsync(IServiceProvider services, IConfiguration configuration)
+static IPAddress BindAddress(IConfiguration config, string protocol)
 {
-    var accounts = services.GetRequiredService<AccountService>();
-    if (await accounts.CountAsync() > 0)
+    string address = config[$"{protocol}:BindAddress"] ?? "127.0.0.1";
+    if (IPAddress.TryParse(address, out IPAddress? parsed)
+        && parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
     {
-        return;
+        return parsed;
     }
 
-    var password = configuration["Database:AdminPassword"] ?? "admin123";
-    await accounts.CreateAsync("admin", "平台管理员", password, UserRole.Admin, "初始化");
+    throw new InvalidOperationException($"{protocol}:BindAddress 必须是本机 IPv4 监听地址。");
+}
 
-    Console.WriteLine("已创建初始管理员账号：admin");
-    Console.WriteLine(configuration["Database:AdminPassword"] is null
-        ? "初始密码是默认的 admin123，请立即用配置项 Database:AdminPassword 覆盖并重启。"
-        : "初始密码来自配置项 Database:AdminPassword。");
+// 公开地址由部署方配置，既不信任请求 Host，也不影响模拟设备连接本机 Broker。
+static string PublicHost(IConfiguration config, string protocol)
+{
+    string host = config[$"{protocol}:PublicHost"] ?? config["SimYard:PublicHost"] ?? "127.0.0.1";
+    if (Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4) || host == "0.0.0.0")
+    {
+        throw new InvalidOperationException($"{protocol}:PublicHost 必须是可用的主机名或 IPv4 地址。");
+    }
+
+    return host;
 }
 
 /// <summary>供集成测试引用的入口标记。</summary>

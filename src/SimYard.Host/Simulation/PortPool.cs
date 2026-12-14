@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 
 namespace SimYard.Host.Simulation;
 
@@ -14,8 +15,10 @@ public sealed class PortPool
     private readonly object _gate = new();
 
     /// <summary>创建端口池，范围为 [start, end]。</summary>
-    public PortPool(int start = 1502, int end = 1699)
+    public PortPool(int start = 1502, int end = 1699, IPAddress? boundAddress = null)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(start, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(end, IPEndPoint.MaxPort);
         if (start > end)
         {
             throw new ArgumentOutOfRangeException(nameof(start), "端口池起始端口不能大于结束端口");
@@ -23,7 +26,11 @@ public sealed class PortPool
 
         _start = start;
         _end = end;
+        BoundAddress = boundAddress ?? IPAddress.Loopback;
     }
+
+    /// <summary>探测和正式监听必须使用同一地址。</summary>
+    public IPAddress BoundAddress { get; }
 
     /// <summary>已分配的端口数。</summary>
     public int UsedCount
@@ -46,8 +53,11 @@ public sealed class PortPool
     {
         lock (_gate)
         {
-            for (var candidate = _start; candidate <= _end; candidate++)
+            int count = _end - _start + 1;
+            int offset = RandomNumberGenerator.GetInt32(count);
+            for (int i = 0; i < count; i++)
             {
+                int candidate = _start + ((offset + i) % count);
                 if (_used.Contains(candidate) || !IsFree(candidate))
                 {
                     continue;
@@ -64,11 +74,11 @@ public sealed class PortPool
     }
 
     /// <summary>端口是否空闲。探一下就释放，探测与真正绑定之间仍有极小的竞争窗口。</summary>
-    private static bool IsFree(int port)
+    private bool IsFree(int port)
     {
         try
         {
-            var probe = new TcpListener(IPAddress.Loopback, port);
+            var probe = new TcpListener(BoundAddress, port);
             probe.Start();
             probe.Stop();
             return true;

@@ -58,6 +58,7 @@ public sealed class TemperatureHumiditySensor : IComponent
             DisplayName = "温度",
             DataType = DataType.Int16,
             Scale = 0.1,
+            InitialQuality = TagQuality.Uncertain,
             Min = -40,
             Max = 80,
             Unit = "℃",
@@ -69,6 +70,7 @@ public sealed class TemperatureHumiditySensor : IComponent
             DisplayName = "湿度",
             DataType = DataType.UInt16,
             Scale = 0.1,
+            InitialQuality = TagQuality.Uncertain,
             Min = 0,
             Max = 100,
             Unit = "%RH",
@@ -92,8 +94,15 @@ public sealed class TemperatureHumiditySensor : IComponent
 
         _ticksSinceSample = 0;
 
-        var temperature = Read("temperature") + _random.NextGaussian(_temperatureNoise);
-        var humidity = Read("humidity") + _random.NextGaussian(_humidityNoise);
+        // 第一步还没有上一轮发布的输入；此时保留 Uncertain，不把缺失输入当成零。
+        if (!_context.Inputs.TryGetValue("temperature", out double sourceTemperature)
+            || !_context.Inputs.TryGetValue("humidity", out double sourceHumidity))
+        {
+            return;
+        }
+
+        double temperature = sourceTemperature + _random.NextGaussian(_temperatureNoise);
+        double humidity = sourceHumidity + _random.NextGaussian(_humidityNoise);
 
         _context.WriteTag("temperature", Math.Clamp(temperature, -40, 80));
         _context.WriteTag("humidity", Math.Clamp(humidity, 0, 100));
@@ -103,7 +112,4 @@ public sealed class TemperatureHumiditySensor : IComponent
     public void ApplyState(double dt)
     {
     }
-
-    private double Read(string portName) =>
-        _context.Inputs.TryGetValue(portName, out var value) ? value : 0;
 }

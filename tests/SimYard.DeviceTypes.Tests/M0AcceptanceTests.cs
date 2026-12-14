@@ -28,10 +28,13 @@ public sealed class M0AcceptanceTests
 
         var before = MovingAverage(harness);
 
+        DateTimeOffset started = harness.Engine.SimTime;
         harness.Write("fan", "run", 1);
-        harness.Advance(30);
+        harness.Advance(20);
 
+        // MovingAverage 会再推进 10 秒；比较的是启动后第 21 至 30 秒的样本。
         var after = MovingAverage(harness);
+        Assert.Equal(started.AddSeconds(30), harness.Engine.SimTime);
 
         Assert.True(after < before - 0.3,
             $"开风机后 30 秒内 10 秒滑动平均温度应下降 0.3℃ 以上：{before:F2} → {after:F2}");
@@ -46,9 +49,10 @@ public sealed class M0AcceptanceTests
         harness.Advance(10);
 
         Assert.Equal(100, harness.Fan.ActualSpeed, 6);
+        Assert.Equal(100, harness.Read("fan", "speedActual"), 6);
     }
 
-    /// <summary>最近 10 秒的平均温度。</summary>
+    /// <summary>推进 10 秒，返回这 10 个传感器样本的平均温度。</summary>
     private static double MovingAverage(GreenhouseHarness harness)
     {
         var readings = new List<double>();
@@ -56,7 +60,7 @@ public sealed class M0AcceptanceTests
         for (var i = 0; i < 10; i++)
         {
             harness.Advance(1);
-            readings.Add(harness.Process.Temperature);
+            readings.Add(harness.Read("th", "temperature"));
         }
 
         return readings.Average();

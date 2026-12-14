@@ -14,6 +14,31 @@ public sealed class SceneTemplateApiTests : IClassFixture<TestHostFactory>
     public SceneTemplateApiTests(TestHostFactory factory) => _factory = factory;
 
     [Fact]
+    public async Task 管理员更新模板后可回读并查到完整的增改删审计()
+    {
+        using HttpClient admin = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        using HttpResponseMessage created = await admin.PostAsJsonAsync(
+            "/api/scene-templates", GreenhouseTemplate.CreateDefault("初版"));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        SceneTemplateSummary? summary = await created.Content.ReadFromJsonAsync<SceneTemplateSummary>();
+        Assert.NotNull(summary);
+        string path = $"/api/scene-templates/{summary.Id}";
+        using HttpResponseMessage updated = await admin.PutAsJsonAsync(path, GreenhouseTemplate.CreateDefault("新版"));
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal("新版", (await admin.GetFromJsonAsync<SceneTemplate>(path))?.Name);
+        using HttpResponseMessage deleted = await admin.DeleteAsync(path);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+
+        List<AuditEntryDto>? entries = await admin.GetFromJsonAsync<List<AuditEntryDto>>("/api/admin/audit");
+        Assert.NotNull(entries);
+        foreach (string action in new[] { "scene-template.create", "scene-template.update", "scene-template.delete" })
+        {
+            Assert.Single(entries, entry => entry.TargetId == summary.Id.ToString()
+                && entry.UserId == "admin" && entry.Action == action);
+        }
+    }
+
+    [Fact]
     public async Task 教师可以创建模板且学生可以选用()
     {
         var teacherName = await _factory.ImportUserAsync("王老师", "teacher123", "teacher");

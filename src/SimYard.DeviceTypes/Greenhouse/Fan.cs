@@ -51,6 +51,8 @@ public sealed class Fan : IComponent
             DisplayName = "转速给定",
             DataType = DataType.UInt16,
             Access = TagAccess.Write,
+            Min = 0,
+            Max = 100,
             Unit = "%",
         }, 100);
 
@@ -60,6 +62,8 @@ public sealed class Fan : IComponent
             DisplayName = "实际转速",
             DataType = DataType.UInt16,
             Access = TagAccess.Read,
+            Min = 0,
+            Max = 100,
             Unit = "%",
         });
     }

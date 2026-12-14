@@ -1,7 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using Microsoft.Extensions.DependencyInjection;
 using SimYard.Host.Contracts;
+using SimYard.Host.Simulation;
+using SimYard.Protocols.Mqtt;
+using SimYard.Scenes;
 
 namespace SimYard.Host.IntegrationTests;
 
@@ -94,5 +98,56 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
 
         await alice.PostAsync($"/api/runs/{detail.Id}/stop", null);
+    }
+
+    [Fact]
+    public async Task 端口被占时并发激活仅更换一次且保持单一租约()
+    {
+        RunManager manager = _factory.Services.GetRequiredService<RunManager>();
+        PortPool ports = _factory.Services.GetRequiredService<PortPool>();
+        int before = ports.UsedCount;
+        await using RunInstance run = await manager.CreateAsync("sameRun", "并发激活", GreenhouseTemplate.CreateDefault());
+        int original = run.Port;
+        using TcpListener occupied = new(IPAddress.Loopback, original);
+        occupied.Start();
+
+        TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool> ActivateAsync()
+        {
+            await ready.Task;
+            return await run.ActivateAsync(IPAddress.Loopback.ToString());
+        }
+
+        Task<bool>[] attempts = [ActivateAsync(), ActivateAsync()];
+        ready.SetResult();
+        Assert.All(await Task.WhenAll(attempts), succeeded => Assert.True(succeeded));
+        Assert.NotEqual(original, run.Port);
+        Assert.Equal(run.Port, run.Modbus?.BoundPort);
+        Assert.Equal(before + 1, ports.UsedCount);
+
+        Assert.True(await run.StopAsync());
+        Assert.False(await run.ActivateAsync(IPAddress.Loopback.ToString()));
+        Assert.Equal(before, ports.UsedCount);
+    }
+
+    [Fact]
+    public async Task 退出宿主同时停止活跃实例和未激活实例()
+    {
+        await using TestHostFactory host = new();
+        RunManager manager = host.Services.GetRequiredService<RunManager>();
+        PortPool ports = host.Services.GetRequiredService<PortPool>();
+        MqttBroker broker = host.Services.GetRequiredService<MqttBroker>();
+        RunInstance first = await manager.CreateAsync("a", "激活", GreenhouseTemplate.CreateDefault());
+        RunInstance second = await manager.CreateAsync("b", "未激活", GreenhouseTemplate.CreateDefault());
+        await first.ActivateAsync(IPAddress.Loopback.ToString());
+
+        await Task.WhenAll(manager.StopAsync(CancellationToken.None), manager.StopAsync(CancellationToken.None));
+        Assert.Equal(RunState.Stopped, first.State);
+        Assert.Equal(RunState.Stopped, second.State);
+        Assert.False(first.IsActivated);
+        Assert.Equal(0, manager.Count);
+        Assert.Equal(0, ports.UsedCount);
+        Assert.Null(broker.GetTopicPrefix(first.Context.ConnectionInfo.MqttUserName));
+        Assert.Null(broker.GetTopicPrefix(second.Context.ConnectionInfo.MqttUserName));
     }
 }

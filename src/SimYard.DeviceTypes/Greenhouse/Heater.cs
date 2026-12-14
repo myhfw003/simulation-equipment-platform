@@ -54,6 +54,8 @@ public sealed class Heater : IComponent
             DisplayName = "功率给定",
             DataType = DataType.UInt16,
             Access = TagAccess.Write,
+            Min = 0,
+            Max = RatedPower,
             Unit = "W",
         });
 
@@ -63,6 +65,8 @@ public sealed class Heater : IComponent
             DisplayName = "实际功率",
             DataType = DataType.UInt16,
             Access = TagAccess.Read,
+            Min = 0,
+            Max = RatedPower,
             Unit = "W",
         });
     }

@@ -53,7 +53,10 @@ internal sealed class ModbusServerFixture : IAsyncDisposable
             ],
         };
 
-        Adapter = new ModbusTcpAdapter(options);
+        Adapter = new ModbusTcpAdapter((options ?? new ModbusTcpOptions()) with
+        {
+            BoundAddress = System.Net.IPAddress.Loopback,
+        });
         Adapter.StartAsync(Run, _cts.Token).GetAwaiter().GetResult();
     }
 
@@ -63,8 +66,8 @@ internal sealed class ModbusServerFixture : IAsyncDisposable
 
     public RunContext Run { get; }
 
-    public async Task<ModbusTestClient> ConnectAsync() =>
-        new("127.0.0.1", Adapter.BoundPort!.Value);
+    public Task<ModbusTestClient> ConnectAsync() =>
+        Task.FromResult(new ModbusTestClient("127.0.0.1", Adapter.BoundPort!.Value));
 
     public async ValueTask DisposeAsync()
     {

@@ -1,8 +1,5 @@
-using System.Text.Json;
 using MQTTnet;
 using MQTTnet.Protocol;
-using SimYard.Core;
-using SimYard.Core.Engine;
 using SimYard.Protocols.Abstractions;
 
 namespace SimYard.Protocols.Mqtt;
@@ -31,12 +28,11 @@ public sealed class MqttAdapter : IProtocolAdapter
 {
     private readonly MqttAdapterOptions _options;
     private readonly MqttClientFactory _clientFactory = new();
-    private readonly List<DeviceClient> _devices = [];
-
-    private RunContext? _run;
-    private CancellationTokenSource? _publishing;
-    private Task? _publishLoop;
-    private Task? _reconnectLoop;
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
+    private readonly List<MqttDeviceClient> _devices = [];
+    private CancellationTokenSource? _lifetime;
+    private Task _workers = Task.CompletedTask;
+    private bool _disposed;
 
     /// <summary>创建适配器。</summary>
     public MqttAdapter(MqttAdapterOptions? options = null) => _options = options ?? new MqttAdapterOptions();
@@ -50,360 +46,103 @@ public sealed class MqttAdapter : IProtocolAdapter
     /// <inheritdoc />
     public async Task StartAsync(RunContext run, CancellationToken cancellationToken)
     {
-        _run = run;
-        run.Engine.TagChanged += OnTagChanged;
-
-        foreach (var binding in run.MqttBindings)
+        await _lifecycle.WaitAsync(cancellationToken);
+        try
         {
-            var owners = BuildTagOwners(run, binding);
-            var client = _clientFactory.CreateMqttClient();
-            var device = new DeviceClient(client, binding, owners, _options);
-
-            // 每个设备单独挂处理器：命令必须由「收到这条消息的那台设备」来解析，
-            // 否则不同设备上同名的点位会被解析到别的组件上去。
-            client.ApplicationMessageReceivedAsync += args => OnMessageAsync(device, args);
-            client.DisconnectedAsync += _ =>
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_lifetime is not null)
             {
-                device.MarkDisconnected();
-                return Task.CompletedTask;
-            };
+                throw new InvalidOperationException("MQTT 适配器已启动。");
+            }
 
-            await ConnectAsync(device, run, binding, cancellationToken);
-            _devices.Add(device);
-        }
-
-        // 周期上报：真实设备不管数据变没变都定时发，学生的程序才能稳定地轮询到数据。
-        _publishing = new CancellationTokenSource();
-        _publishLoop = PublishLoopAsync(run, _publishing.Token);
-        _reconnectLoop = ReconnectLoopAsync(_publishing.Token);
-    }
-
-    /// <inheritdoc />
-    public async Task StopAsync(CancellationToken cancellationToken)
-    {
-        if (_run is not null)
-        {
-            _run.Engine.TagChanged -= OnTagChanged;
-        }
-
-        if (_publishing is not null)
-        {
-            await _publishing.CancelAsync();
-        }
-
-        if (_publishLoop is not null)
-        {
-            await _publishLoop;
-            _publishLoop = null;
-        }
-
-        if (_reconnectLoop is not null)
-        {
-            await _reconnectLoop;
-            _reconnectLoop = null;
-        }
-
-        foreach (var device in _devices)
-        {
-            await device.DisconnectAsync();
-        }
-
-        _devices.Clear();
-    }
-
-    /// <inheritdoc />
-    public async ValueTask DisposeAsync()
-    {
-        foreach (var device in _devices)
-        {
-            await device.DisposeAsync();
-        }
-
-        _devices.Clear();
-    }
-
-    /// <summary>重连循环。设备掉线后按指数退避重连。</summary>
-    /// <remarks>
-    /// 教学中「拔网线」是常见操作，设备必须自己爬回来，而不是要教师重启实例。
-    /// </remarks>
-    private async Task ReconnectLoopAsync(CancellationToken cancellationToken)
-    {
-        while (!cancellationToken.IsCancellationRequested)
-        {
+            _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-
-            if (_run is null)
-            {
-                continue;
-            }
-
-            foreach (var device in _devices)
-            {
-                if (device.IsConnected || !device.NeedsReconnect)
+                foreach (MqttBinding binding in run.MqttBindings)
                 {
-                    continue;
+                    MqttDeviceClient device = new(_clientFactory, run, binding, _options);
+                    _devices.Add(device);
+                    await device.ConnectAsync(_lifetime.Token);
                 }
 
-                try
-                {
-                    await Task.Delay(device.ReconnectDelay, cancellationToken);
-                    await ConnectAsync(device, _run, device.Binding, cancellationToken);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                catch (Exception exception)
-                {
-                    // 还没连上：退避时间翻倍，下一轮再试。
-                    Console.WriteLine($"[MqttAdapter] 重连失败：{exception.GetType().Name} {exception.Message}");
-                    device.BackOff();
-                }
+                CancellationToken token = _lifetime.Token;
+                _workers = Task.WhenAll(_devices.Select(device => device.RunAsync(token))
+                    .Append(PublishLoopAsync(token)));
             }
+            catch
+            {
+                await StopCoreAsync();
+                throw;
+            }
+        }
+        finally
+        {
+            _lifecycle.Release();
         }
     }
 
-    private async Task PublishLoopAsync(RunContext run, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public Task StopAsync(CancellationToken cancellationToken) => StopAsync(false, cancellationToken);
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync() => new(StopAsync(true, CancellationToken.None));
+
+    private async Task StopAsync(bool dispose, CancellationToken cancellationToken)
     {
-        var interval = TimeSpan.FromSeconds(Math.Max(0.1, _options.TelemetryIntervalSeconds));
+        await _lifecycle.WaitAsync(cancellationToken);
+        try
+        {
+            _disposed |= dispose;
+            await StopCoreAsync();
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    private async Task StopCoreAsync()
+    {
+        if (_lifetime is null)
+        {
+            return;
+        }
+
+        foreach (MqttDeviceClient device in _devices)
+        {
+            device.StopReceiving();
+        }
 
         try
         {
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                await Task.Delay(interval, cancellationToken);
-
-                foreach (var device in _devices)
-                {
-                    device.Publish(run, _options.TelemetryQoS);
-                }
-            }
+            await _lifetime.CancelAsync();
+            await _workers;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
-            // 正常退出。
+            // 所有设备的发布、重连均已退出后，再发送离线状态。
         }
-    }
-
-    /// <summary>收集该设备组件上的点位，建立「点位名 → 组件」的归属表。</summary>
-    private static Dictionary<string, string> BuildTagOwners(RunContext run, MqttBinding binding)
-    {
-        var owners = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        foreach (var (tagKey, _) in run.Engine.TagDefinitions)
+        finally
         {
-            var separator = tagKey.IndexOf('.', StringComparison.Ordinal);
-            if (separator <= 0)
-            {
-                continue;
-            }
-
-            if (tagKey[..separator].Equals(binding.ComponentId, StringComparison.Ordinal))
-            {
-                owners[tagKey[(separator + 1)..]] = binding.ComponentId;
-            }
-        }
-
-        return owners;
-    }
-
-    /// <summary>建立连接、订阅命令主题、发布在线状态。</summary>
-    private async Task ConnectAsync(
-        DeviceClient device,
-        RunContext run,
-        MqttBinding binding,
-        CancellationToken cancellationToken)
-    {
-        var client = device.Client;
-        var clientId = $"sim-{run.RunId}-{binding.DeviceId}";
-
-        var options = _clientFactory.CreateClientOptionsBuilder()
-            .WithClientId(clientId)
-            .WithTcpServer(run.ConnectionInfo.MqttHost ?? "127.0.0.1", run.ConnectionInfo.MqttPort)
-            .WithCredentials(run.ConnectionInfo.MqttUserName, run.ConnectionInfo.MqttPassword)
-            .WithWillTopic(Expand(run, binding.StatusTopicTemplate, binding))
-            .WithWillPayload(MqttPayloads.Status(false))
-            .WithWillQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
-            // 心跳：服务端重启后连接已经死了，客户端要能自己发现，
-            // 否则它会一直以为自己连着，永远不触发重连。
-            .WithKeepAlivePeriod(TimeSpan.FromSeconds(15))
-            .Build();
-
-        await client.ConnectAsync(options, cancellationToken);
-
-        var commandTopic = Expand(run, binding.CommandTopicTemplate, binding);
-        var subscribeOptions = new MqttClientSubscribeOptionsBuilder()
-            .WithTopicFilter(commandTopic, _options.CommandQoS)
-            .Build();
-
-        await client.SubscribeAsync(subscribeOptions, cancellationToken);
-
-        // 上线状态用保留消息发布：订阅者一连上就能看到设备当前在线与否。
-        await client.PublishAsync(
-            new MqttApplicationMessageBuilder()
-                .WithTopic(Expand(run, binding.StatusTopicTemplate, binding))
-                .WithPayload(MqttPayloads.Status(true))
-                .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
-                .WithRetainFlag(true)
-                .Build(),
-            cancellationToken);
-
-        device.MarkConnected();
-    }
-
-    private async Task OnMessageAsync(DeviceClient device, MqttApplicationMessageReceivedEventArgs args)
-    {
-        var payload = args.ApplicationMessage.ConvertPayloadToString();
-        var commands = MqttPayloads.ParseCommands(payload);
-
-        if (_run is null || commands.Count == 0)
-        {
-            return;
-        }
-
-        foreach (var (key, value) in commands)
-        {
-            var (componentId, tagName) = ResolveTarget(device, key);
-            _run.EnqueueWrite(componentId, tagName, value, ProtocolId);
-        }
-
-        await Task.CompletedTask;
-    }
-
-    /// <summary>命令里的键可以是 <c>tagName</c>（本设备内）或 <c>component.tagName</c>（显式指定）。</summary>
-    private static (string ComponentId, string TagName) ResolveTarget(DeviceClient device, string key)
-    {
-        var separator = key.IndexOf('.', StringComparison.Ordinal);
-        if (separator > 0)
-        {
-            return (key[..separator], key[(separator + 1)..]);
-        }
-
-        // 未指定组件时，先按本设备的点位表解析；查不到则默认写本设备所属组件。
-        return device.TagOwners.TryGetValue(key, out var componentId)
-            ? (componentId, key)
-            : (device.Binding.ComponentId, key);
-    }
-
-    private void OnTagChanged(TagState state)
-    {
-        if (_run is null)
-        {
-            return;
-        }
-
-        foreach (var device in _devices)
-        {
-            if (!device.Binding.ComponentId.Equals(state.ComponentId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            device.TryPublish(_run, _options.PublishIntervalSeconds);
+            _lifetime.Dispose();
+            _lifetime = null;
+            _workers = Task.CompletedTask;
+            MqttDeviceClient[] devices = _devices.ToArray();
+            _devices.Clear();
+            await Task.WhenAll(devices.Select(device => device.CloseAsync()));
         }
     }
 
-    private static string Expand(RunContext run, string template, MqttBinding binding) =>
-        template
-            .Replace("{run}", run.RunId, StringComparison.Ordinal)
-            .Replace("{device}", binding.DeviceId, StringComparison.Ordinal);
-
-    /// <summary>一个虚拟设备的 MQTT 连接。</summary>
-    private sealed class DeviceClient(
-        IMqttClient client,
-        MqttBinding binding,
-        Dictionary<string, string> tagOwners,
-        MqttAdapterOptions options)
+    private async Task PublishLoopAsync(CancellationToken cancellationToken)
     {
-        private DateTimeOffset _lastPublish = DateTimeOffset.MinValue;
-        private bool _reconnectRequested;
-        private TimeSpan _reconnectDelay = TimeSpan.FromSeconds(1);
-
-        public IMqttClient Client { get; } = client;
-
-        public MqttBinding Binding { get; } = binding;
-
-        /// <summary>连接是否还在。</summary>
-        public bool IsConnected => Client.IsConnected;
-
-        /// <summary>是否需要重连。</summary>
-        public bool NeedsReconnect => _reconnectRequested && !Client.IsConnected;
-
-        /// <summary>本次重连前要等多久。退避上限 30 秒。</summary>
-        public TimeSpan ReconnectDelay => _reconnectDelay;
-
-        /// <summary>记录掉线，等待重连。</summary>
-        public void MarkDisconnected() => _reconnectRequested = true;
-
-        /// <summary>连接成功，退避时间复位。</summary>
-        public void MarkConnected()
+        TimeSpan interval = TimeSpan.FromSeconds(Math.Max(0.1, _options.TelemetryIntervalSeconds));
+        using PeriodicTimer timer = new(interval);
+        while (await timer.WaitForNextTickAsync(cancellationToken))
         {
-            _reconnectRequested = false;
-            _reconnectDelay = TimeSpan.FromSeconds(1);
-        }
-
-        /// <summary>退避时间翻倍。</summary>
-        public void BackOff()
-        {
-            var next = _reconnectDelay * 2;
-            _reconnectDelay = next > TimeSpan.FromSeconds(30) ? TimeSpan.FromSeconds(30) : next;
-        }
-
-        /// <summary>本设备组件上的点位表：点位名 → 组件 Id。</summary>
-        public Dictionary<string, string> TagOwners { get; } = tagOwners;
-
-        private MqttAdapterOptions Options { get; } = options;
-
-        /// <summary>是否到了发布时刻。返回 true 表示已发布。</summary>
-        public bool TryPublish(RunContext context, double intervalSeconds)
-        {
-            var now = DateTimeOffset.UtcNow;
-
-            if (_lastPublish != DateTimeOffset.MinValue && (now - _lastPublish).TotalSeconds < intervalSeconds)
+            foreach (MqttDeviceClient device in _devices)
             {
-                return false;
+                device.RequestPublish();
             }
-
-            _lastPublish = now;
-            Publish(context, Options.TelemetryQoS);
-            return true;
-        }
-
-        /// <summary>无条件发布一次遥测。</summary>
-        public void Publish(RunContext context, MqttQualityOfServiceLevel qos)
-        {
-            var now = DateTimeOffset.UtcNow;
-            var states = context.Engine.Snapshot(Binding.ComponentId);
-            var payload = MqttPayloads.Telemetry(now, states);
-
-            var message = new MqttApplicationMessageBuilder()
-                .WithTopic(Expand(context, Binding.TelemetryTopicTemplate, Binding))
-                .WithPayload(payload)
-                .WithQualityOfServiceLevel(qos)
-                .Build();
-
-            _ = Client.PublishAsync(message);
-        }
-
-        public async Task DisconnectAsync()
-        {
-            if (Client.IsConnected)
-            {
-                await Client.DisconnectAsync();
-            }
-        }
-
-        public async Task DisposeAsync()
-        {
-            Client.Dispose();
-            await Task.CompletedTask;
         }
     }
 }

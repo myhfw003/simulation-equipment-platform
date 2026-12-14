@@ -69,6 +69,8 @@ public sealed class EngineTests
         engine.Add(new CounterComponent("counter"));
 
         engine.EnqueueWrite(new TagWriteCommand("counter", "value", 42, "test"));
+        Assert.True(engine.TryGetTagValue("counter", "value", out double immediate));
+        Assert.Equal(0, immediate);
         engine.Advance(1);
 
         Assert.True(engine.TryGetTagValue("counter", "value", out var value));
@@ -139,7 +141,7 @@ internal sealed class CounterComponent(string id) : IComponent
     }
 }
 
-/// <summary>测试用给定值组件：声明一个只允许外部写入的点位，自身不写。</summary>
+/// <summary>测试用给定值组件：尝试覆盖外部给定，内核必须拒绝。</summary>
 internal sealed class SetpointComponent(string id) : IComponent
 {
     private IComponentContext _context = null!;
@@ -154,9 +156,7 @@ internal sealed class SetpointComponent(string id) : IComponent
         _context.DeclareTag(new Tag { Name = "target", Access = TagAccess.Write, DisplayName = "给定值" });
     }
 
-    public void ComputeOutputs(double dt)
-    {
-    }
+    public void ComputeOutputs(double dt) => _context.WriteTag("target", 7);
 
     public void ApplyState(double dt)
     {

@@ -1,6 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
+using SimYard.Core;
+using SimYard.Core.Components;
 using SimYard.Host.Contracts;
+using SimYard.Host.Simulation;
+using SimYard.Protocols.Mqtt;
+using SimYard.Scenes;
 
 namespace SimYard.Host.IntegrationTests;
 
@@ -126,10 +132,112 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
 
         var info = await client.GetFromJsonAsync<ConnectionInfoDto>($"/api/runs/{detail.Id}/connection-info");
         Assert.NotNull(info);
-        Assert.True(info.Port >= 1502);
+        Assert.InRange(info.Port, _factory.ModbusPortStart, _factory.ModbusPortStart + 99);
+        Assert.Equal("classroom.example.test", info.Host);
+        Assert.Equal("broker.example.test", info.MqttHost);
+        RunInstance instance = _factory.Services.GetRequiredService<RunManager>().Find(detail.Id)!;
+        Assert.Equal("127.0.0.1", instance.Context.ConnectionInfo.MqttHost);
+        Assert.Equal(6, instance.Mqtt.DeviceCount);
         Assert.False(string.IsNullOrEmpty(info.MqttUserName));
         Assert.StartsWith("sim/", info.MqttTopicPrefix);
 
         await client.PostAsync($"/api/runs/{detail.Id}/stop", null);
+    }
+
+    [Fact]
+    public async Task 并发创建按预留名额计数且重复停止只回收一次()
+    {
+        using HttpClient client = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        PortPool ports = _factory.Services.GetRequiredService<PortPool>();
+        int before = ports.UsedCount;
+        HttpResponseMessage[] results = await Task.WhenAll(Enumerable.Range(0, 4)
+            .Select(index => client.PostAsJsonAsync("/api/runs", new { name = $"并行{index}" })));
+        Assert.Equal(2, results.Count(result => result.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(2, results.Count(result => result.StatusCode == HttpStatusCode.Conflict));
+        Assert.Equal(before + 2, ports.UsedCount);
+
+        foreach (HttpResponseMessage response in results.Where(result => result.IsSuccessStatusCode))
+        {
+            RunDetail? detail = await response.Content.ReadFromJsonAsync<RunDetail>();
+            Assert.NotNull(detail);
+            string stop = $"/api/runs/{detail.Id}/stop";
+            HttpResponseMessage[] stopped = await Task.WhenAll(client.PostAsync(stop, null), client.PostAsync(stop, null));
+            Assert.Single(stopped, result => result.StatusCode == HttpStatusCode.NoContent);
+            Assert.Single(stopped, result => result.StatusCode == HttpStatusCode.NotFound);
+        }
+
+        Assert.Equal(before, ports.UsedCount);
+    }
+
+    [Fact]
+    public async Task 场景构建失败和已取消的启动均不占配额与端口()
+    {
+        RunManager manager = _factory.Services.GetRequiredService<RunManager>();
+        PortPool ports = _factory.Services.GetRequiredService<PortPool>();
+        int runs = manager.Count;
+        int used = ports.UsedCount;
+        SceneTemplate invalid = GreenhouseTemplate.CreateDefault();
+        invalid.Components.Add(invalid.Components[0]);
+        await Assert.ThrowsAsync<SceneValidationException>(() => manager.CreateAsync("test", "配置错误", invalid));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            manager.CreateAsync("test", "取消", GreenhouseTemplate.CreateDefault(), new CancellationToken(true)));
+        Assert.Equal(runs, manager.Count);
+        Assert.Equal(used, ports.UsedCount);
+    }
+
+    [Fact]
+    public async Task 自定义设备绑定按实际组件生成且长步长仍会推进()
+    {
+        RunManager manager = _factory.Services.GetRequiredService<RunManager>();
+        SceneTemplate template = new()
+        {
+            Name = "单风机",
+            StepSeconds = 2,
+            Components = [new ComponentTemplate { Id = "fanB", Type = "Fan" }],
+        };
+        await using RunInstance run = await manager.CreateAsync("custom", template.Name, template);
+        Assert.Equal("fanB", Assert.Single(run.Context.MqttBindings).DeviceId);
+        Assert.Equal(1, run.Mqtt.DeviceCount);
+
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
+        while (run.Engine.StepCount == 0)
+        {
+            await Task.Delay(50, timeout.Token);
+        }
+
+        Assert.True(run.Engine.SimTime >= SceneBuilder.ParseStartTime(template.StartTime).AddSeconds(2));
+    }
+
+    [Fact]
+    public async Task 推进故障后自动回收实例端口和凭据()
+    {
+        RunManager manager = _factory.Services.GetRequiredService<RunManager>();
+        PortPool ports = _factory.Services.GetRequiredService<PortPool>();
+        MqttBroker broker = _factory.Services.GetRequiredService<MqttBroker>();
+        int used = ports.UsedCount;
+        await using RunInstance run = await manager.CreateAsync("fault", "异常组件", GreenhouseTemplate.CreateDefault());
+        string? user = run.Context.ConnectionInfo.MqttUserName;
+        Assert.NotNull(broker.GetTopicPrefix(user));
+        run.Engine.Add(new FaultingComponent());
+
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
+        while (manager.Count != 0)
+        {
+            await Task.Delay(50, timeout.Token);
+        }
+
+        Assert.Null(manager.Find(run.Id));
+        Assert.Equal(RunState.Stopped, run.State);
+        Assert.Equal(used, ports.UsedCount);
+        Assert.Null(broker.GetTopicPrefix(user));
+    }
+
+    private sealed class FaultingComponent : IComponent
+    {
+        public string Id => "testComponent";
+        public IReadOnlyList<Port> Ports => [];
+        public void Initialize(IComponentContext context) { }
+        public void ComputeOutputs(double dt) => throw new InvalidOperationException("模拟组件计算失败");
+        public void ApplyState(double dt) { }
     }
 }

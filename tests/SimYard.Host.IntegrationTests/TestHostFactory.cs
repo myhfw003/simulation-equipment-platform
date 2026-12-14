@@ -8,7 +8,7 @@ namespace SimYard.Host.IntegrationTests;
 
 /// <summary>
 /// 测试宿主。每个实例一个独立的 SQLite 文件与随机端口，环境设为 Production
-/// （开发环境的身份请求头占位在正式环境必须失效，这一点本身就是被测内容）。
+/// （使用真实认证与测试专用初始账号）。
 /// </summary>
 public class TestHostFactory : WebApplicationFactory<Program>
 {
@@ -24,6 +24,8 @@ public class TestHostFactory : WebApplicationFactory<Program>
 
     private readonly int _modbusPortStart = Interlocked.Add(ref _nextPortBase, 200);
 
+    public int ModbusPortStart => _modbusPortStart;
+
     /// <summary>激活后多久没连接就自动撤销。默认两小时。</summary>
     protected virtual int ActivationTimeoutMinutes => 120;
 
@@ -35,10 +37,15 @@ public class TestHostFactory : WebApplicationFactory<Program>
         {
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["Logging:LogLevel:Default"] = "Warning",
                 ["Mqtt:Port"] = "0",
+                ["Mqtt:BindAddress"] = "127.0.0.1",
+                ["Modbus:BindAddress"] = "127.0.0.1",
+                ["SimYard:PublicHost"] = "classroom.example.test",
+                ["Mqtt:PublicHost"] = "broker.example.test",
                 ["Database:Provider"] = "Sqlite",
                 ["Database:AdminPassword"] = AdminPassword,
-                ["ConnectionStrings:SimYard"] = $"Data Source={_databasePath}",
+                ["ConnectionStrings:SimYard"] = $"Data Source={_databasePath};Pooling=False",
                 ["Modbus:PortStart"] = _modbusPortStart.ToString(),
                 ["Modbus:PortEnd"] = (_modbusPortStart + 99).ToString(),
                 ["Modbus:ActivationTimeoutMinutes"] = ActivationTimeoutMinutes.ToString(),

@@ -10,6 +10,65 @@ namespace SimYard.Protocols.Mqtt.Tests;
 public sealed class MqttAdapterTests
 {
     [Fact]
+    public async Task 同设备限定键可以下发并整批生效()
+    {
+        await using var fixture = new MqttServerFixture();
+        using var client = await fixture.ConnectClientAsync(
+            fixture.Credentials.UserName, fixture.Credentials.Password, "qualified-controller");
+        TaskCompletionSource<bool> committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Engine.TagChanged += state =>
+        {
+            if (state.ComponentId == "fan")
+            {
+                committed.TrySetResult(fixture.Engine.TryGetTagValue("fan", "run", out double run) && run == 1
+                    && fixture.Engine.TryGetTagValue("fan", "speedSetpoint", out double speed) && speed == 45);
+            }
+        };
+
+        await client.PublishAsync(new MqttApplicationMessageBuilder()
+            .WithTopic($"sim/{fixture.Run.RunId}/fan/command")
+            .WithPayload("""{"tags":{"fan.run":1,"fan.speedSetpoint":45}}""")
+            .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build());
+
+        Assert.True(await committed.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 正常停机与直接释放均更新离线保留状态且可重复清理(bool disposeDirectly)
+    {
+        await using var fixture = new MqttServerFixture();
+        if (!disposeDirectly)
+        {
+            await fixture.Adapter.StopAsync(CancellationToken.None);
+        }
+
+        await fixture.Adapter.DisposeAsync();
+        await fixture.Adapter.DisposeAsync();
+        Assert.Equal(0, fixture.Adapter.DeviceCount);
+
+        using var observer = await fixture.ConnectClientAsync(
+            fixture.Credentials.UserName, fixture.Credentials.Password, "late-observer");
+        TaskCompletionSource<MqttApplicationMessage> received = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        observer.ApplicationMessageReceivedAsync += args =>
+        {
+            received.TrySetResult(args.ApplicationMessage);
+            return Task.CompletedTask;
+        };
+
+        await observer.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
+            .WithTopicFilter($"sim/{fixture.Run.RunId}/fan/status", MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build());
+
+        MqttApplicationMessage state = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(state.Retain);
+        using JsonDocument payload = JsonDocument.Parse(state.ConvertPayloadToString());
+        Assert.False(payload.RootElement.GetProperty("online").GetBoolean());
+    }
+
+    [Fact]
     public async Task 遥测按采样周期发布到遥测主题()
     {
         await using var fixture = new MqttServerFixture();

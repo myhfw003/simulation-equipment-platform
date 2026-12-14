@@ -18,6 +18,9 @@ public enum RunState
     /// <summary>已暂停。</summary>
     Paused,
 
+    /// <summary>正在关闭协议连接并回收资源。</summary>
+    Stopping,
+
     /// <summary>已停止。终态。</summary>
     Stopped,
 }
@@ -30,7 +33,14 @@ public sealed class RunInstance : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly SimulationRunner _runner;
     private readonly PortPool _ports;
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
+    private readonly object _clients = new();
+    private readonly Action<RunInstance> _release;
+    private readonly TimeProvider _clock;
+    private readonly ILogger _logger;
+    private int _connected;
     private Task? _runnerTask;
+    private volatile RunState _state = RunState.Created;
 
     internal RunInstance(
         string id,
@@ -39,7 +49,9 @@ public sealed class RunInstance : IAsyncDisposable
         RunContext context,
         MqttAdapter mqtt,
         PortPool ports,
-        int port)
+        Action<RunInstance> release,
+        TimeProvider clock,
+        ILogger logger)
     {
         Id = id;
         Name = name;
@@ -47,8 +59,10 @@ public sealed class RunInstance : IAsyncDisposable
         Context = context;
         Mqtt = mqtt;
         _ports = ports;
-        Port = port;
-        CreatedAt = DateTimeOffset.UtcNow;
+        _release = release;
+        _clock = clock;
+        _logger = logger;
+        CreatedAt = clock.GetUtcNow();
         _runner = new SimulationRunner(context.Engine);
     }
 
@@ -65,7 +79,7 @@ public sealed class RunInstance : IAsyncDisposable
     public DateTimeOffset CreatedAt { get; }
 
     /// <summary>分配到的 Modbus TCP 端口。激活时若端口被占会换一个。</summary>
-    public int Port { get; private set; }
+    public int Port => Context.ConnectionInfo.Port;
 
     /// <summary>协议层的运行句柄。</summary>
     public RunContext Context { get; }
@@ -82,140 +96,247 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>Modbus 端口是否已激活（正在监听）。</summary>
     public bool IsActivated => Modbus is not null;
 
-    /// <summary>最后一次有客户端连上的时间。未激活时为 null。</summary>
+    /// <summary>激活或最后一个已准入客户端断开的时间。未激活时为 null。</summary>
     public DateTimeOffset? LastConnectionAt { get; private set; }
+
+    /// <summary>当前通过准入校验的 Modbus 会话数。</summary>
+    public int ConnectedClients
+    {
+        get
+        {
+            lock (_clients)
+            {
+                return _connected;
+            }
+        }
+    }
 
     /// <summary>MQTT 适配器。</summary>
     public MqttAdapter Mqtt { get; }
 
     /// <summary>当前状态。</summary>
-    public RunState State { get; private set; } = RunState.Created;
+    public RunState State => _state;
 
-    /// <summary>启动仿真推进与 MQTT 接入。Modbus 端口此时不监听。</summary>
-    public async Task StartAsync()
+    /// <summary>请求令牌只影响启动，不拥有已提交实例的生命周期。</summary>
+    public async Task StartAsync(CancellationToken cancellationToken = default)
     {
-        if (State != RunState.Created)
+        await _lifecycle.WaitAsync(cancellationToken);
+        try
         {
-            return;
-        }
+            if (State != RunState.Created)
+            {
+                throw new InvalidOperationException("实例已启动或停止。");
+            }
 
-        await Mqtt.StartAsync(Context, _cts.Token);
-        _runnerTask = Task.Run(() => _runner.RunAsync(_cts.Token), CancellationToken.None);
-        State = RunState.Running;
+            await Mqtt.StartAsync(Context, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            _runnerTask = Task.Run(() => _runner.RunAsync(_cts.Token), CancellationToken.None);
+            _state = RunState.Running;
+            _ = ObserveRunnerAsync(_runnerTask);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
     }
 
-    /// <summary>
-    /// 激活 Modbus 连接：开始监听，并只接受来自指定 IP 的连接。
-    /// </summary>
-    /// <remarks>
-    /// 端口在创建时就分配好了，但默认不监听——这样扫描端口池看不到任何东西。
-    /// 学生在 Web 上点「激活连接」时才会打开端口。
-    /// </remarks>
-    public async Task ActivateAsync(string ipAddress)
+    private async Task ObserveRunnerAsync(Task runner)
     {
-        if (State == RunState.Stopped)
+        await runner.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (runner.IsFaulted)
         {
-            return;
+            _logger.LogError(runner.Exception, "实例 {RunId} 推进失败，自动停止", Id);
+            await StopAsync();
         }
+    }
 
-        AllowedIp = ipAddress;
-
-        if (Modbus is not null)
+    /// <summary>激活、换端口、撤销及停止共享同一把异步锁。</summary>
+    public async Task<bool> ActivateAsync(string ipAddress)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ipAddress);
+        await _lifecycle.WaitAsync();
+        try
         {
-            // 已激活：只更新绑定 IP。
-            LastConnectionAt = DateTimeOffset.UtcNow;
-            return;
-        }
-
-        // 端口在实例创建时就分配好了，但那之后可能被别人占走。
-        // 真绑不上就换一个，最多试三次。
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            var adapter = new ModbusTcpAdapter(new ModbusTcpOptions
+            if (State != RunState.Running)
             {
-                UnitId = Context.ConnectionInfo.UnitId,
-                AuthorizeClient = AuthorizeClient,
-                OnClientConnected = _ => LastConnectionAt = DateTimeOffset.UtcNow,
-            });
-
-            try
-            {
-                await adapter.StartAsync(Context, _cts.Token);
+                return false;
             }
-            catch (SocketException)
-            {
-                await adapter.DisposeAsync();
 
-                if (!_ports.TryAllocate(out var next))
+            lock (_clients)
+            {
+                AllowedIp = ipAddress;
+                LastConnectionAt = _clock.GetUtcNow();
+            }
+
+            if (Modbus is not null)
+            {
+                return true;
+            }
+
+            for (int attempt = 1; ; attempt++)
+            {
+                ModbusTcpAdapter adapter = new(new ModbusTcpOptions
                 {
+                    BoundAddress = _ports.BoundAddress,
+                    UnitId = Context.ConnectionInfo.UnitId,
+                    AuthorizeClient = Admit,
+                    OnClientDisconnected = _ => Disconnected(),
+                });
+
+                try
+                {
+                    await adapter.StartAsync(Context, _cts.Token);
+                    Modbus = adapter;
+                    return true;
+                }
+                catch (SocketException exception)
+                {
+                    await adapter.DisposeAsync();
+                    if (attempt >= 3 || !_ports.TryAllocate(out int next))
+                    {
+                        throw new InvalidOperationException("Modbus 端口暂时不可用，请稍后重试。", exception);
+                    }
+
+                    int previous = Port;
+                    Context.ConnectionInfo.Port = next;
+                    _ports.Release(previous);
+                }
+                catch
+                {
+                    await adapter.DisposeAsync();
                     throw;
                 }
-
-                _ports.Release(Context.ConnectionInfo.Port);
-                Context.ConnectionInfo.Port = next;
-                Port = next;
-                continue;
+            }
+        }
+        finally
+        {
+            if (Modbus is null)
+            {
+                lock (_clients)
+                {
+                    AllowedIp = null;
+                    LastConnectionAt = null;
+                }
             }
 
-            Modbus = adapter;
-            LastConnectionAt = DateTimeOffset.UtcNow;
-            return;
+            _lifecycle.Release();
         }
-
-        throw new InvalidOperationException($"实例 {Id} 的 Modbus 端口连续三次绑定失败。");
     }
 
-    /// <summary>撤销激活：停止监听，端口重新变得不可见。</summary>
-    public async Task DeactivateAsync()
+    // 准入与计数不能分开，否则超时检查可能在两者之间撤销刚接入的会话。
+    private bool Admit(string ipAddress)
     {
-        AllowedIp = null;
-
-        if (Modbus is null)
+        lock (_clients)
         {
-            return;
-        }
+            if (!ipAddress.Equals(AllowedIp, StringComparison.Ordinal))
+            {
+                return false;
+            }
 
-        await Modbus.StopAsync(CancellationToken.None);
-        await Modbus.DisposeAsync();
-        Modbus = null;
-        LastConnectionAt = null;
+            _connected++;
+            return true;
+        }
     }
 
-    private bool AuthorizeClient(string ipAddress) =>
-        AllowedIp is null || ipAddress.Equals(AllowedIp, StringComparison.Ordinal);
-
-    /// <summary>停止实例，释放端口与 MQTT 凭据由管理器负责。</summary>
-    public async Task StopAsync()
+    private void Disconnected()
     {
-        if (State == RunState.Stopped)
+        lock (_clients)
         {
-            return;
+            if (--_connected == 0 && AllowedIp is not null)
+            {
+                LastConnectionAt = _clock.GetUtcNow();
+            }
+        }
+    }
+
+    /// <summary>传入截止时刻时，在锁内重新检查空闲条件。</summary>
+    public async Task<bool> DeactivateAsync(DateTimeOffset? idleDeadline = null)
+    {
+        await _lifecycle.WaitAsync();
+        try
+        {
+            return await CloseListenerAsync(idleDeadline);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    private async Task<bool> CloseListenerAsync(DateTimeOffset? idleDeadline)
+    {
+        if (Modbus is not { } adapter)
+        {
+            return false;
         }
 
-        await _cts.CancelAsync();
-        await DeactivateAsync();
-        await Mqtt.StopAsync(CancellationToken.None);
-
-        if (_runnerTask is not null)
+        lock (_clients)
         {
+            if (idleDeadline.HasValue && (_connected != 0 || LastConnectionAt > idleDeadline))
+            {
+                return false;
+            }
+
+            AllowedIp = null;
+            LastConnectionAt = null;
+            Modbus = null;
+        }
+
+        await adapter.DisposeAsync();
+        return true;
+    }
+
+    /// <summary>停止只执行一次；某个清理步骤失败不应阻止其余资源回收。</summary>
+    public async Task<bool> StopAsync()
+    {
+        await _lifecycle.WaitAsync();
+        try
+        {
+            if (State == RunState.Stopped)
+            {
+                return false;
+            }
+
+            _state = RunState.Stopping;
             try
             {
-                await _runnerTask;
-            }
-            catch (OperationCanceledException)
-            {
-                // 正常退出。
-            }
-        }
+                await CleanupAsync(_cts.CancelAsync);
+                await CleanupAsync(() => CloseListenerAsync(null));
+                if (_runnerTask is not null)
+                {
+                    await _runnerTask.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                }
 
-        State = RunState.Stopped;
+                await CleanupAsync(() => Mqtt.StopAsync(CancellationToken.None));
+                await CleanupAsync(() => Mqtt.DisposeAsync().AsTask());
+            }
+            finally
+            {
+                _state = RunState.Stopped;
+                _cts.Dispose();
+                _release(this);
+            }
+
+            return true;
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    private async Task CleanupAsync(Func<Task> cleanup)
+    {
+        try
+        {
+            await cleanup();
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "实例 {RunId} 释放资源时发生异常", Id);
+        }
     }
 
     /// <inheritdoc />
-    public async ValueTask DisposeAsync()
-    {
-        await StopAsync();
-        await Mqtt.DisposeAsync();
-        _cts.Dispose();
-    }
+    public ValueTask DisposeAsync() => new(StopAsync());
 }

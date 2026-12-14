@@ -6,14 +6,16 @@
 
 ## 项目状态
 
-**v0.1 开发中，尚未发布。** 仿真内核（固定步长、双缓冲、确定性推进）、温室工艺模型、Modbus TCP 从站与 MQTT 协议层已经实现并通过测试；运行实例管理、Web 控制台尚未实现。
+**v0.1 开发中，尚未发布。** 想在本机看温室数据，先[跑一个仿真实例](#跑一个仿真实例)；需要账号、模板和多人实例时，再启动[服务端 API](#运行实例-api)。两种模式默认都用 MQTT 1883，不要同时启动。
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
-| M0 | 打通最窄链路：仿真内核 + 温室模型 + Modbus TCP 从站 | 基本完成（内核、模型、从站、命令行入口、pymodbus 与 NModbus4 互操作矩阵已完成；Modbus Poll 手测改为 Linux 等价方案，见 docs/07；与真实仪表的点表核对待做） |
-| M1 | 多用户隔离 + MQTT + 运行实例管理 | 已完成（MQTT 协议层、运行实例管理、端口池与配额、归属校验、Cookie 认证与三角色、账号 CSV 导入、存储层、场景模板存储、Modbus 激活绑定 IP 含自动撤销、审计日志、设备断线重连、MQTT 3.1.1 兼容） |
-| M2 | Web 控制台 | 未开始 |
-| M3 | 可发布 v0.1：部署、文档、示例、CI | 未开始 |
+| M0 | 仿真内核、温室、Modbus TCP | 已有控制台和自动化测试。仿真步进不等于客户端连续轮询 10 分钟；真实仪表手册核对、Windows Modbus Poll 手测仍待做 |
+| M1 | 多用户、MQTT、实例管理 | 部分实现。已有账号、模板、创建和停止、端口池、激活与超时管理。暂停、恢复、复位、调速等接口未交付；跨机隔离和 MQTTX P99 待验 |
+| M2 | Web 控制台 | 仅有 React 页面骨架和 SignalR 占位入口，没有班级管理、实时曲线或可操作的控制台 |
+| M3 | 发布与运维 | 已有构建、CI 和部署文件。干净 Debian 部署、整班负载、长稳及备份恢复仍待验 |
+
+[验收矩阵](docs/03-MVP计划.md)区分需求、已有实现与待验项。下方协议报告记录的是当次测试，不代表当前版本完整复验。
 
 ## 文档
 
@@ -29,36 +31,40 @@
 
 ## 开发环境
 
-- .NET 10 SDK（`global.json` 锁定 10.0.x 特性带）
-- Node.js 22+（仅前端需要）
+以下命令从仓库根目录执行。默认使用 Bash；登录示例使用 PowerShell。
+
+- 后端：.NET 10 SDK（`global.json` 从 10.0.100 起允许同一 10.0 系列的更新特性带）。
+- 前端：Node.js 22 和 npm。开发服务器在 5173，代理 `/healthz`、`/api`、`/hubs` 到本机 8080，不会自动启动服务端。
+- 互操作：Python 3.12；pymodbus 与 mbpoll 按需安装。仅使用隔离的本机开发环境，先确认没有指向真实设备或共享数据库的配置。
 
 ```bash
-# 后端：编译与测试
-dotnet build SimYard.slnx
-dotnet test SimYard.slnx
+dotnet build SimYard.slnx -c Release
+dotnet test SimYard.slnx -c Release --no-build
+(cd web && npm ci && npm run build)
+# 需要查看开发骨架时，另开终端：cd web && npm run dev
+```
 
-# 前端
-cd web && npm install && npm run dev   # 开发服务器在 5173，API 代理到 8080
+[互操作脚本](tests/interop/README.md)会自行构建和启动仓内 Host，在回环动态端口上读写仿真点位；无需手动开从站。先还原依赖，移除旧的 `SIMYARD_PORT`、`SIMYARD_PROJECT` 环境变量。就绪超时可用 `SIMYARD_TIMEOUT` 设置（秒，默认 90，范围 1–600）。
 
-# 互操作：用第三方客户端验证 Modbus 从站（脚本自行拉起从站）
-pip install pymodbus
+```bash
+dotnet restore src/SimYard.Host/SimYard.Host.csproj
+python -m unittest discover -s tests/interop/python  # 仅检查测试入口
+python -m pip install pymodbus==3.16.3
 python tests/interop/python/interop_pymodbus.py
+bash tests/interop/shell/interop_mbpoll.sh          # Linux，另需 mbpoll
 ```
 
-没有 Windows 时，用自带的浏览器脚本代替 Modbus Poll（持续轮询 + 随手写点）：
-
-```bash
-pip install pymodbus
-python samples/python-pymodbus/modbus_browser.py --host 127.0.0.1 --port 1502
-```
+手动观察请先启动下方控制台，再按[手测说明](docs/07-Modbus手测与点表核对.md)连接。寄存器浏览器会连接指定端口，与上述自动脚本不同。
 
 ### 跑一个仿真实例
 
+控制台只启动单个仿真和两个回环协议端口，不启用 Web、账号或数据库。输出含本次 MQTT 凭据，请勿转发。按 Ctrl+C 停止。
+
 ```bash
-dotnet run --project src/SimYard.Host -- --console --port 1502 --mqtt-port 1883
+dotnet run --project src/SimYard.Host --no-launch-profile -- --console --port 1502 --mqtt-port 1883
 ```
 
-启动后控制台会打印连接信息与寄存器表，用任意 Modbus 客户端连 `127.0.0.1:1502`（单元号 1）即可：
+确认启动成功，再用 Modbus 客户端连接控制台给出的地址（本例为 `127.0.0.1:1502`，单元号 1）。默认模板使用以下点表；采用零基地址的客户端用功能码 03 从 0 读 4 个保持寄存器。
 
 | 地址 | 点位 | 类型 | 换算 | 读写 |
 | --- | --- | --- | --- | --- |
@@ -68,17 +74,17 @@ dotnet run --project src/SimYard.Host -- --console --port 1502 --mqtt-port 1883
 | 40004 | 风机实际转速 | uint16 | ×1 | 读 |
 | 00001 | 风机启停 | bool | — | 写 |
 
-密闭状态下室内持续升温；写 `00001` 启动风机后，风机 5 秒内升到全速，室内外温差超过 8℃ 后温度开始下降。
+首次有效采样前温湿度质量为 `Uncertain`，Modbus 点表不含质量位。默认风机给定 100%，先等室内比室外高至少 8℃（约 6 分钟），再写 `00001` 启动。观察 `40004` 在约 5 秒内升至 100，再比较开机前后均温。过早开机时室温仍可能上升。
 
-同一进程还会启动内置 MQTT Broker（默认 1883），控制台会打印用户名、密码与主题表。用 MQTTX 按这些凭据连接即可：
+内置 MQTT Broker 默认监听 `127.0.0.1:1883`。使用本次控制台凭据，`{device}` 替换为组件 ID（如 `th`、`fan`）：
 
 | 主题 | 方向 | 说明 |
 | --- | --- | --- |
-| `sim/console/{device}/telemetry` | 平台 → 学生 | 遥测，每秒一条，QoS 0 |
-| `sim/console/{device}/command` | 学生 → 平台 | 命令，QoS 1，载荷 `{"tags":{"speedSetpoint":80}}` |
-| `sim/console/{device}/status` | 平台 → 学生 | 在线状态，保留消息，掉线时 LWT 发 `{"online":false}` |
+| `sim/console/{device}/telemetry` | 平台 → 学生 | 周期 1 秒，变化可额外触发，QoS 0 |
+| `sim/console/{device}/command` | 学生 → 平台 | QoS 1；风机示例 `{"tags":{"run":1,"speedSetpoint":80}}` |
+| `sim/console/{device}/status` | 平台 → 学生 | 保留在线状态，异常断开由遗嘱消息（LWT）通知离线 |
 
-遥测载荷形如 `{"ts":"2026-12-14T08:00:00.000Z","tags":{"temperature":25.3,"humidity":60.1}}`，质量非 Good 时追加 `"quality"`。命令载荷的键可以是 `tagName`（本设备内）或 `component.tagName`（显式指定）。
+遥测示例：`{"ts":"2026-12-14T08:00:00.000Z","tags":{"temperature":25.3,"humidity":60.1}}`。质量非 Good 时追加 `quality`。命令使用工程量，键限当前设备的点位名或同设备的 `组件ID.点位名`。没有业务回执，请核对后续遥测中的实际值。
 
 ## 仓库结构
 
@@ -86,6 +92,7 @@ dotnet run --project src/SimYard.Host -- --console --port 1502 --mqtt-port 1883
 src/
   SimYard.Core/                    仿真内核（纯类库，不依赖任何其他项目）
   SimYard.DeviceTypes/            内置设备类型与工艺模型
+  SimYard.Scenes/                  场景模板、校验与构建器
   SimYard.Protocols.Abstractions/ 协议适配抽象与绑定模型
   SimYard.Protocols.ModbusTcp/    Modbus TCP 从站
   SimYard.Protocols.Mqtt/         MQTT Broker 与设备客户端
@@ -101,73 +108,116 @@ docs/                             需求、架构、计划
 
 ## 运行实例 API
 
-服务形态（不加 `--console`）提供运行实例的 REST 接口：
+服务启动时会执行数据库迁移。先停掉控制台，确认使用独立测试库、没有遗留的公网监听配置。已有库先备份；只想体验单实例时无需启动这里的服务。
+
+### 本机启动
+
+所有环境在账号表为空时都必须显式提供非空白的初始管理员口令。以下示例使用独立的临时 SQLite 目录；记录目录便于复用，重做 `mktemp` 会创建另一套空库。请勿开启命令跟踪或把口令写进命令行。
 
 ```bash
-dotnet run --project src/SimYard.Host
+(
+  set -e
+  umask 077
+  dbdir=$(mktemp -d)
+  printf '测试库目录：%s\n' "$dbdir"
+  export Database__Provider=Sqlite ConnectionStrings__SimYard="Data Source=$dbdir/simyard.db"
+  read -rsp '初始管理员口令：' Database__AdminPassword
+  printf '\n'
+  export Database__AdminPassword
+  dotnet run --project src/SimYard.Host --no-launch-profile -- --urls http://127.0.0.1:8080
+)
 ```
+
+首个账号是 `admin`。账号已存在时，改变初始化配置不会重置密码。复用同一数据库时，原生进程无需再提供初始化口令；Compose 的变量要求见下文。用本机另一终端检查：
 
 ```bash
-# 登录（首次启动会自动创建管理员 admin，密码来自配置 Database:AdminPassword）
-curl -c cookies.txt -X POST http://localhost:8080/api/auth/login \
-  -H 'Content-Type: application/json' -d '{"userName":"admin","password":"admin123"}'
-
-# 批量导入学生账号（CSV：用户名,显示名,初始密码,角色）
-curl -b cookies.txt -X POST http://localhost:8080/api/admin/users/import \
-  --data-binary $'s001,张三,stu123,student\ns002,李四,stu123,student'
-
-# 教师下发自定义场景模板（教师或管理员身份）
-curl -b cookies.txt -X POST http://localhost:8080/api/scene-templates \
-  -H 'Content-Type: application/json' -d @scene-template.json
-
-# 创建实例（sceneTemplateId 留空则用内置的温室模板）
-curl -b cookies.txt -X POST http://localhost:8080/api/runs \
-  -H 'Content-Type: application/json' -d '{"name":"一班温室"}'
-
-# 查询自己的实例
-curl -b cookies.txt http://localhost:8080/api/runs
-
-# 取连接信息（Modbus 端口与 MQTT 凭据）
-curl -b cookies.txt http://localhost:8080/api/runs/{id}/connection-info
-
-# 激活 Modbus 连接：端口开始监听，并只接受来自你这个 IP 的连接
-curl -b cookies.txt -X POST http://localhost:8080/api/runs/{id}/activate
-
-# 撤销激活：端口停止监听
-curl -b cookies.txt -X POST http://localhost:8080/api/runs/{id}/deactivate
-
-# 审计记录（管理员）
-curl -b cookies.txt http://localhost:8080/api/admin/audit
+curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-Modbus 端口在实例创建时就分配好了，但**默认不监听**：不激活的话，扫描端口池看不到任何东西。激活后从站只接受绑定 IP 的连接，名单外的连接会被直接断开。
+预期为 `{"status":"ok"}`。这只检查 HTTP 服务；没有 `wwwroot/index.html` 时访问根路径不会显示页面。
 
-身份用 Cookie 认证；访问他人实例返回 403，未登录返回 401。
+### 登录与创建
 
-### 配置项
+下面用 PowerShell 在本机测试，口令交互输入，Cookie 只保留在会话中。在同一窗口执行，避免把连接详情或会话对象写入日志。
 
-| 配置项 | 默认值 | 说明 |
-| --- | --- | --- |
-| `Database:Provider` | `Sqlite` | `Sqlite` 或 `PostgreSql` |
-| `ConnectionStrings:SimYard` | `Data Source=simyard.db` | 数据库连接串 |
-| `Database:AdminPassword` | `admin123` | 首次启动创建的管理员密码，生产环境务必覆盖 |
-| `Mqtt:Port` | `1883` | MQTT 端口，0 表示系统分配 |
-| `Modbus:PortStart` / `Modbus:PortEnd` | `1502` / `1699` | Modbus 端口池范围 |
-| `Modbus:ActivationTimeoutMinutes` | `120` | 激活后多久没有客户端连接就自动撤销 |
+```powershell
+$base = 'http://127.0.0.1:8080/api'
+$login = Get-Credential -UserName admin -Message '输入本机测试账号的口令'
+$body = @{ userName = $login.UserName; password = $login.GetNetworkCredential().Password } | ConvertTo-Json
+try {
+  Invoke-RestMethod "$base/auth/login" -Method Post -SessionVariable session -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+} finally {
+  $body = $null
+  $login = $null
+}
+$run = Invoke-RestMethod "$base/runs" -Method Post -WebSession $session -ContentType 'application/json' -Body '{"name":"demo"}'
+$uri = "$base/runs/$($run.id)"
+Invoke-RestMethod "$uri/activate" -Method Post -WebSession $session
+$info = Invoke-RestMethod "$uri/connection-info" -WebSession $session
+$info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
+# 若未显示端口或连接信息，请勿尝试写点。体验结束后在同一窗口执行：
+# Invoke-RestMethod "$uri/stop" -Method Post -WebSession $session
+# Invoke-RestMethod "$base/auth/logout" -Method Post -WebSession $session
+```
+
+- **实例只归创建人。** 学生、教师和管理员都只能列出、读取和操作自己的实例。未登录返回 401；他人实例通常返回 403，停止他人实例与不存在的实例都返回 404。所有环境使用登录 Cookie。
+- **激活与停止不同。** 创建时预留 Modbus 端口但不监听。所有者应从与控制程序同一来源 IP 的机器激活；若端口被占用，激活后可能换端口，以最新响应为准。撤销只关 Modbus，停止才释放实例资源。服务重启后实例不恢复。
+- **连接信息只给本人。** MQTT 使用实例专属凭据及主题前缀，凭据不能转发。服务实例须把示例中的 `sim/console` 换成实际前缀。连接响应不含自定义寄存器清单，须另查对应模板。
+
+| 操作 | 请求与限制 |
+| --- | --- |
+| 本人改密 | `POST /api/auth/change-password`，JSON 字段 `currentPassword`、`newPassword`。新口令至少 12 个字符且不同于原口令。成功 204 后重新登录；旧会话在后续请求时失效 |
+| 批量导入 | `POST /api/admin/users/import`，请求体为 UTF-8 CSV，可选表头 `用户名,显示名,初始密码,角色`。每行四列，用户名和显示名各最多 64 字符，口令非空白。教师只可导入 Student；管理员还可导入 Teacher、Admin。核对 `created`、`skipped`、`failed`，HTTP 200 不代表每行成功 |
+| 提交模板 | 教师或管理员 `POST /api/scene-templates`，请求体见[模板示例](docs/02-架构设计.md#场景模板-json-示例)。新模板公开可见，勿写入敏感信息 |
+| 选择模板 | `POST /api/runs` 可传数字 `sceneTemplateId`，省略则用内置温室。模板校验失败返回 400，配额或端口池耗尽返回 409 |
+| 查询与撤销 | `GET /api/runs` 列出本人实例；`POST /api/runs/{id}/deactivate` 撤销激活 |
+| 审计 | 管理员 `GET /api/admin/audit`。管理操作日志不等于协议逐条读写日志 |
+
+### 服务配置
+
+环境变量用双下划线代替冒号，例如 `Runs__MaxPerUser`。以下是服务模式默认值，不用于控制台。
+
+| 配置项 | 默认值与用途 |
+| --- | --- |
+| `ASPNETCORE_URLS` 或 `--urls` | 未指定时 `http://127.0.0.1:8080` |
+| `Database:Provider`、`ConnectionStrings:SimYard` | `Sqlite`、`Data Source=simyard.db`；改用 `PostgreSql` 时配套提供连接串 |
+| `Database:AdminPassword` | 无默认口令；空库首次启动必填 |
+| `Modbus:BindAddress`、`Mqtt:BindAddress` | 各自监听的本机 IPv4，默认 `127.0.0.1` |
+| `SimYard:PublicHost` | 返回给学生的主机名或 IPv4，默认 `127.0.0.1`；`Modbus:PublicHost`、`Mqtt:PublicHost` 可分别覆盖，不填协议和端口 |
+| `Mqtt:Port` | 1883；0 由系统分配 |
+| `Modbus:PortStart`、`Modbus:PortEnd` | 1502–1699，含两端 |
+| `Modbus:ActivationTimeoutMinutes` | 120。未接入时从激活开始，接入过则从最后一个已准入连接断开开始 |
+| `Runs:MaxPerUser`、`Runs:MaxDurationMinutes` | 每人 2 个，创建起 240 分钟到期停止；与端口空闲无关 |
+| `Modbus:ActivationCheckSeconds` | 30。空闲撤销和实例到期共用检查周期，不保证精确到秒 |
 
 ## 部署
 
-目标平台是 Debian 12 及以上，两条路径：
+目标 Debian 12 及以上。下面是部署步骤，尚非干净机器验收报告。HTTP、Modbus、MQTT 示例只用于受控网络，不要直接暴露到公网。共享出口、反向代理或容器转发可能改变服务端看到的来源 IP；若不能区分学生，不能把 IP 限制当作人员隔离。
+
+**Docker Compose**：在 `deploy/` 中仅首次从 `.env.example` 创建私有 `.env`，分别填写强随机的 `POSTGRES_PASSWORD` 和 `ADMIN_PASSWORD`。两项在 Compose 配置解析时均必填，勿提交该文件。确认目标数据卷后执行：
 
 ```bash
-# 方式一：Docker Compose（推荐）
-cd deploy && cp .env.example .env && docker compose up -d
-
-# 方式二：原生部署
-dotnet publish src/SimYard.Host/SimYard.Host.csproj -c Release -o /opt/simyard
+(cd deploy && docker compose up -d --build && docker compose ps)
 ```
 
-需开放的端口：8080（Web）、1883（MQTT）、1502–1699（Modbus 端口池）。
+容器内监听所有接口，宿主机映射默认只限回环。向实训局域网提供服务时，同时设置 `SIMYARD_BIND_IP` 为宿主机具体局域网 IPv4、`SIMYARD_PUBLIC_HOST` 为学生可达的主机名或 IPv4。只向授权网段开放 8080、1883 和所配端口池；修改端口时同步修改映射。更改初始化变量不会轮换已有账号。
+
+**原生试运行**：需 .NET 10 SDK、ASP.NET Core 10 运行时和 Node.js 22。先通过受保护的运行环境提供上表中的测试库配置和首次口令。用新的输出目录构建前端、发布后端并启动：
+
+```bash
+(
+  set -e
+  out=$(mktemp -d)
+  (cd web && npm ci && npm run build)
+  dotnet publish src/SimYard.Host/SimYard.Host.csproj -c Release -o "$out"
+  mkdir -p "$out/wwwroot"
+  cp -R web/dist/. "$out/wwwroot/"
+  cd "$out"
+  dotnet SimYard.Host.dll
+)
+```
+
+原生跨机访问需显式设置 Web、两个协议的监听地址和学生可达的 `PublicHost`。上线前还要落实持久目录、服务托管、访问控制、传输保护和备份。分别检查 `/healthz`、首页和静态资源、学生机取得的地址及协议连接；页面目前仅为骨架。
 
 ## 参与开发
 

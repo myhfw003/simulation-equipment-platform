@@ -55,9 +55,12 @@ public sealed class GreenhouseCausalityTests
         var harness = new GreenhouseHarness();
         harness.Advance(60);
 
+        GreenhouseHarness control = new();
+        control.Advance(120);
         var before = harness.Process.Light;
         harness.Write("shade", "position", 100);
         harness.Advance(60);
+        Assert.True(harness.Process.Temperature < control.Process.Temperature);
 
         Assert.True(harness.Process.Light < before,
             $"展开遮阳帘后光照应下降：{before:F0} → {harness.Process.Light:F0}");
@@ -73,6 +76,9 @@ public sealed class GreenhouseCausalityTests
         harness.Write("heater", "run", 1);
         harness.Write("heater", "powerSetpoint", 800);
         harness.Advance(60);
+        GreenhouseHarness control = new();
+        control.Advance(360);
+        Assert.True(harness.Process.Temperature > control.Process.Temperature);
 
         Assert.True(harness.Process.Temperature > before,
             $"开加热器后温度应上升：{before:F2} → {harness.Process.Temperature:F2}");
@@ -87,6 +93,10 @@ public sealed class GreenhouseCausalityTests
         var before = harness.Process.Humidity;
         harness.Write("valve", "open", 1);
         harness.Advance(60);
+        GreenhouseHarness control = new();
+        control.Advance(360);
+        Assert.True(harness.Process.Humidity > control.Process.Humidity);
+        Assert.True(harness.Process.Temperature < control.Process.Temperature);
 
         Assert.True(harness.Process.Humidity > before,
             $"开喷淋阀后湿度应上升：{before:F2} → {harness.Process.Humidity:F2}");
@@ -102,6 +112,9 @@ public sealed class GreenhouseCausalityTests
         harness.Write("lamp", "on", 1);
         harness.Write("lamp", "power", 200);
         harness.Advance(10);
+        GreenhouseHarness control = new();
+        control.Advance(70);
+        Assert.True(harness.Process.Temperature > control.Process.Temperature);
 
         Assert.True(harness.Process.Light > before,
             $"开补光灯后光照应上升：{before:F0} → {harness.Process.Light:F0}");
@@ -110,8 +123,14 @@ public sealed class GreenhouseCausalityTests
     [Fact]
     public void 室外更热_室内温度更高()
     {
-        var cold = new GreenhouseHarness(new OutdoorConditions { Temperature = 20, Light = 0, Humidity = 60, Co2 = 420 });
-        var warm = new GreenhouseHarness(new OutdoorConditions { Temperature = 26, Light = 0, Humidity = 60, Co2 = 420 });
+        // Temperature 设定相同初始室温；日变化模式取常数均温，关闭太阳得热。
+        OutdoorConditions baseline = new()
+        {
+            Mode = "diurnal", Temperature = 20, MeanTemperature = 20, TemperatureAmplitude = 0, PeakLight = 0,
+        };
+        GreenhouseHarness cold = new(baseline);
+        GreenhouseHarness warm = new(baseline with { MeanTemperature = 26 });
+        Assert.Equal(cold.Process.Temperature, warm.Process.Temperature);
 
         cold.Advance(300);
         warm.Advance(300);

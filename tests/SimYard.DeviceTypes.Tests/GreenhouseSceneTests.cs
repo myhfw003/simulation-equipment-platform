@@ -1,4 +1,6 @@
+using SimYard.Core;
 using SimYard.Core.Engine;
+using SimYard.DeviceTypes.Greenhouse;
 using SimYard.Scenes;
 
 namespace SimYard.DeviceTypes.Tests;
@@ -69,20 +71,41 @@ public sealed class GreenhouseSceneTests
         var first = Build();
         var second = Build();
 
-        first.Engine.Advance(10000);
-        second.Engine.Advance(10000);
+        GreenhouseProcess firstProcess = first.Engine.Components.OfType<GreenhouseProcess>().Single();
+        GreenhouseProcess secondProcess = second.Engine.Components.OfType<GreenhouseProcess>().Single();
 
-        var firstSnapshot = first.Engine.Snapshot();
-        var secondSnapshot = second.Engine.Snapshot();
-
-        Assert.Equal(firstSnapshot.Count, secondSnapshot.Count);
-        for (var i = 0; i < firstSnapshot.Count; i++)
+        for (int step = 0; step < 10000; step++)
         {
-            Assert.Equal(firstSnapshot[i].ComponentId, secondSnapshot[i].ComponentId);
-            Assert.Equal(firstSnapshot[i].TagName, secondSnapshot[i].TagName);
-            Assert.Equal(firstSnapshot[i].Value, secondSnapshot[i].Value);
-            Assert.Equal(firstSnapshot[i].Timestamp, secondSnapshot[i].Timestamp);
+            if (step is 3700 or 6000)
+            {
+                TagWriteCommand command = new("fan", "run", step == 3700 ? 1 : 0, "replay");
+                first.Engine.EnqueueWrite(command);
+                second.Engine.EnqueueWrite(command);
+            }
+
+            first.Engine.Advance();
+            second.Engine.Advance();
+            Assert.Equal(first.Engine.SimTime, second.Engine.SimTime);
+            AssertBits(firstProcess.Temperature, secondProcess.Temperature);
+            AssertBits(firstProcess.Humidity, secondProcess.Humidity);
+            AssertBits(firstProcess.Co2, secondProcess.Co2);
+            AssertBits(firstProcess.Light, secondProcess.Light);
+
+            IReadOnlyList<TagState> a = first.Engine.Snapshot();
+            IReadOnlyList<TagState> b = second.Engine.Snapshot();
+            Assert.Equal(a.Count, b.Count);
+            for (int i = 0; i < a.Count; i++)
+            {
+                Assert.Equal(a[i].ComponentId, b[i].ComponentId);
+                Assert.Equal(a[i].TagName, b[i].TagName);
+                Assert.Equal(a[i].Quality, b[i].Quality);
+                Assert.Equal(a[i].Timestamp, b[i].Timestamp);
+                AssertBits(a[i].Value, b[i].Value);
+            }
         }
+
+        static void AssertBits(double a, double b) =>
+            Assert.Equal(BitConverter.DoubleToInt64Bits(a), BitConverter.DoubleToInt64Bits(b));
     }
 
     [Fact]
@@ -101,6 +124,33 @@ public sealed class GreenhouseSceneTests
         // 读回来的模板仍能构建出可运行的场景。
         var scene = GreenhouseTemplate.CreateBuilder().Build(restored);
         Assert.NotEmpty(scene.Engine.Components);
+    }
+
+    [Fact]
+    public void 首次有效采样前不可把零值标为正常()
+    {
+        SimulationEngine engine = Build().Engine;
+        Assert.All(engine.Snapshot("th"), state => Assert.Equal(TagQuality.Uncertain, state.Quality));
+        engine.Advance(9);
+        Assert.All(engine.Snapshot("th"), state => Assert.Equal(TagQuality.Uncertain, state.Quality));
+        engine.Advance();
+        Assert.All(engine.Snapshot("th"), state =>
+        {
+            Assert.Equal(TagQuality.Good, state.Quality);
+            Assert.True(state.Value > 0);
+        });
+    }
+
+    [Fact]
+    public void 每步采样也须等到首次信号发布()
+    {
+        SceneTemplate template = GreenhouseTemplate.CreateDefault();
+        template.Components.Single(c => c.Id == "th").Parameters["sampleSeconds"] = template.StepSeconds;
+        SimulationEngine engine = GreenhouseTemplate.CreateBuilder().Build(template).Engine;
+        engine.Advance();
+        Assert.All(engine.Snapshot("th"), state => Assert.Equal(TagQuality.Uncertain, state.Quality));
+        engine.Advance();
+        Assert.All(engine.Snapshot("th"), state => Assert.Equal(TagQuality.Good, state.Quality));
     }
 
     private static BuiltScene Build()

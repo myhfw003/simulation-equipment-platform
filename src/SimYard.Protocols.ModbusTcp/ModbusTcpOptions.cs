@@ -1,8 +1,13 @@
+using System.Net;
+
 namespace SimYard.Protocols.ModbusTcp;
 
 /// <summary>Modbus TCP 从站的行为开关。</summary>
 public sealed record ModbusTcpOptions
 {
+    /// <summary>从站监听地址。仅限本机的实例使用回环地址。</summary>
+    public IPAddress BoundAddress { get; init; } = IPAddress.Any;
+
     /// <summary>单元号（从站地址）。</summary>
     public int UnitId { get; init; } = 1;
 
@@ -23,10 +28,12 @@ public sealed record ModbusTcpOptions
     public Func<string, bool>? AuthorizeClient { get; init; }
 
     /// <summary>
-    /// 有客户端连上时被调用，参数是来源 IP。用于记录最后活动时间，
-    /// 以便「长时间无人连接就自动撤销激活」。
+    /// 连接通过准入后调用，参数是来源 IP。
     /// </summary>
     public Action<string>? OnClientConnected { get; init; }
+
+    /// <summary>已准入的连接结束时调用，与 OnClientConnected 配对。</summary>
+    public Action<string>? OnClientDisconnected { get; init; }
 }
 
 /// <summary>

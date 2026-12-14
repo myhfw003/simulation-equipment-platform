@@ -1,6 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using SimYard.Host.Contracts;
+using SimYard.Storage;
 
 namespace SimYard.Host.IntegrationTests;
 
@@ -10,6 +14,29 @@ public sealed class AuditTests : IClassFixture<TestHostFactory>
     private readonly TestHostFactory _factory;
 
     public AuditTests(TestHostFactory factory) => _factory = factory;
+
+    [Fact]
+    public async Task 未提交的模板和审计在同一事务中一起回滚()
+    {
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync();
+        DbContextOptions<AppDbContext> options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(connection).Options;
+        await using AppDbContext database = new(options);
+        await database.Database.EnsureCreatedAsync();
+        SceneTemplateService templates = new(database);
+        AuditService audit = new(database);
+        await using (IDbContextTransaction transaction = await audit.BeginTransactionAsync())
+        {
+            SceneTemplateRecord record = await templates.CreateAsync("临时模板", 1, "{}", "owner", true);
+            await audit.RecordAsync("scene-template.create", record.OwnerId, "scene-template", record.Id.ToString());
+            Assert.Single(await templates.ListAsync());
+            Assert.Single(await audit.ListAsync());
+        }
+
+        Assert.Empty(await templates.ListAsync());
+        Assert.Empty(await audit.ListAsync());
+    }
 
     [Fact]
     public async Task 关键操作会被记录下来()

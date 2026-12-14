@@ -36,6 +36,7 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
 
     private MqttServer? _server;
     private int? _assignedPort;
+    private int _connectedClientCount;
 
     /// <summary>创建 Broker。</summary>
     public MqttBroker(MqttBrokerOptions? options = null) => _options = options ?? new MqttBrokerOptions();
@@ -47,7 +48,7 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
     public int BoundPort { get; private set; }
 
     /// <summary>当前连着的客户端数。</summary>
-    public int ConnectedClientCount { get; private set; }
+    public int ConnectedClientCount => Volatile.Read(ref _connectedClientCount);
 
     /// <summary>启动 Broker。</summary>
     /// <remarks>
@@ -61,15 +62,18 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
 
         // 端口一旦分配就记下来：重启时用同一个端口，设备端的重连才对得上。
         var reuseAssignedPort = _assignedPort is not null;
-        var candidate = _options.Port == 0 ? (_assignedPort ?? FreePort.Allocate()) : _options.Port;
+        var candidate = _options.Port == 0 ? (_assignedPort ?? FreePort.Allocate(_options.BoundAddress)) : _options.Port;
 
         for (var attempt = 1; ; attempt++)
         {
             var port = candidate;
 
+            // MQTTnet 分别配置两个地址族；未选择的一侧必须显式停用。
+            bool ipv4 = _options.BoundAddress.AddressFamily == AddressFamily.InterNetwork;
             var options = _factory.CreateServerOptionsBuilder()
                 .WithDefaultEndpoint()
-                .WithDefaultEndpointBoundIPAddress(_options.BoundAddress)
+                .WithDefaultEndpointBoundIPAddress(ipv4 ? _options.BoundAddress : IPAddress.None)
+                .WithDefaultEndpointBoundIPV6Address(ipv4 ? IPAddress.None : _options.BoundAddress)
                 .WithDefaultEndpointPort(port)
                 .Build();
 
@@ -79,37 +83,56 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
             server.InterceptingSubscriptionAsync += OnInterceptingSubscriptionAsync;
             server.ClientConnectedAsync += _ =>
             {
-                ConnectedClientCount++;
-                return Task.CompletedTask;
-            };
-            server.ClientDisconnectedAsync += args =>
-            {
-                ConnectedClientCount--;
-
                 lock (_gate)
                 {
-                    _protocolByClient.Remove(args.ClientId ?? string.Empty);
+                    if (ReferenceEquals(_server, server))
+                    {
+                        _connectedClientCount++;
+                    }
                 }
 
                 return Task.CompletedTask;
             };
+            server.ClientDisconnectedAsync += args =>
+            {
+                lock (_gate)
+                {
+                    // 停服后的旧连接回调可能晚于下一轮启动，不得污染新一轮统计。
+                    if (ReferenceEquals(_server, server))
+                    {
+                        _connectedClientCount--;
+                        _protocolByClient.Remove(args.ClientId ?? string.Empty);
+                    }
+                }
+
+                return Task.CompletedTask;
+            };
+
+            lock (_gate)
+            {
+                _server = server;
+            }
 
             try
             {
                 await server.StartAsync();
             }
             catch (Exception exception)
-                when (_options.Port == 0 && !reuseAssignedPort && attempt < maxAttempts && IsAddressInUse(exception))
             {
-                // 端口刚被别人抢走：往后挪一个再试。
+                ClearServer();
                 server.Dispose();
-                candidate = candidate + 1 > 59999 ? FreePort.Allocate() : candidate + 1;
+                if (_options.Port != 0 || reuseAssignedPort || attempt >= maxAttempts || !IsAddressInUse(exception))
+                {
+                    throw;
+                }
+
+                // 端口刚被别人抢走：往后挪一个再试。
+                candidate = candidate + 1 > 59999 ? FreePort.Allocate(_options.BoundAddress) : candidate + 1;
                 Console.WriteLine($"[MqttBroker] 端口 {port} 被占用，换到 {candidate} 重试。");
                 await Task.Delay(20, cancellationToken);
                 continue;
             }
 
-            _server = server;
             BoundPort = port;
             _assignedPort = port;
             return;
@@ -128,7 +151,17 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
         // 客户端会一直以为自己连着，也就不会触发重连。
         await _server.StopAsync(new MqttServerStopOptions());
         _server.Dispose();
-        _server = null;
+        ClearServer();
+    }
+
+    private void ClearServer()
+    {
+        lock (_gate)
+        {
+            _server = null;
+            _connectedClientCount = 0;
+            _protocolByClient.Clear();
+        }
     }
 
     /// <inheritdoc />

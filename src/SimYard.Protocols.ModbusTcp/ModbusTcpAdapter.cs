@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using SimYard.Core;
+using SimYard.Core.Engine;
 using SimYard.Protocols.Abstractions;
 
 namespace SimYard.Protocols.ModbusTcp;
@@ -19,9 +20,13 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     private const int MaxPduLength = 253;
 
     private readonly ModbusTcpOptions _options;
+    private readonly object _lifecycle = new();
+    private Task? _shutdown;
 
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
+    private Task? _acceptLoop;
+    private readonly HashSet<Task> _connections = [];
     private BindingIndex? _index;
     private RunContext? _run;
 
@@ -35,43 +40,82 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     public int? BoundPort { get; private set; }
 
     /// <inheritdoc />
-    public async Task StartAsync(RunContext run, CancellationToken cancellationToken)
+    public Task StartAsync(RunContext run, CancellationToken cancellationToken)
+    {
+        lock (_lifecycle)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_cts is not null || _shutdown is { IsCompleted: false })
+            {
+                throw new InvalidOperationException("Modbus 从站已启动。");
+            }
+
+            _shutdown = null;
+            Start(run, cancellationToken);
+            return Task.CompletedTask;
+        }
+    }
+
+    private void Start(RunContext run, CancellationToken cancellationToken)
     {
         _run = run;
         _index = new BindingIndex(run.RegisterBindings, run.FindTag);
 
-        _listener = new TcpListener(IPAddress.Any, run.ConnectionInfo.Port);
-        _listener.Start();
+        _listener = new TcpListener(_options.BoundAddress, run.ConnectionInfo.Port);
+        try
+        {
+            _listener.Start();
+        }
+        catch
+        {
+            _listener.Stop();
+            throw;
+        }
+
         BoundPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
-
         _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _ = Task.Run(() => AcceptLoopAsync(_cts.Token), CancellationToken.None);
+        _acceptLoop = AcceptLoopAsync(_cts.Token);
     }
 
     /// <inheritdoc />
-    public async Task StopAsync(CancellationToken cancellationToken)
+    public Task StopAsync(CancellationToken cancellationToken)
     {
-        if (_cts is not null)
+        lock (_lifecycle)
         {
-            await _cts.CancelAsync();
+            return (_shutdown ??= StopCoreAsync()).WaitAsync(cancellationToken);
+        }
+    }
+
+    private async Task StopCoreAsync()
+    {
+        if (_cts is null)
+        {
+            return;
         }
 
+        await _cts.CancelAsync();
         _listener?.Stop();
         BoundPort = null;
+        if (_acceptLoop is not null)
+        {
+            await _acceptLoop;
+        }
+
+        // 等待所有已准入连接的断开通知，再允许宿主释放端口。
+        Task[] remaining;
+        lock (_connections)
+        {
+            remaining = _connections.ToArray();
+        }
+
+        // RemoveWhenCompletedAsync 已经记录单条连接的异常，不阻塞其它连接的清理。
+        await Task.WhenAll(remaining).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        _cts.Dispose();
+        _cts = null;
     }
 
     /// <inheritdoc />
-    public async ValueTask DisposeAsync()
-    {
-        if (_cts is not null)
-        {
-            await _cts.CancelAsync();
-            _cts.Dispose();
-        }
-
-        _listener?.Stop();
-        BoundPort = null;
-    }
+    public ValueTask DisposeAsync() => new(StopAsync(CancellationToken.None));
 
     private async Task AcceptLoopAsync(CancellationToken cancellationToken)
     {
@@ -102,10 +146,32 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
                 break;
             }
 
-            var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? string.Empty;
-            _options.OnClientConnected?.Invoke(remote);
+            Task connection = HandleClientAsync(client, cancellationToken);
+            lock (_connections)
+            {
+                _connections.Add(connection);
+            }
 
-            _ = Task.Run(() => HandleClientAsync(client, cancellationToken), CancellationToken.None);
+            _ = RemoveWhenCompletedAsync(connection);
+        }
+    }
+
+    private async Task RemoveWhenCompletedAsync(Task connection)
+    {
+        try
+        {
+            await connection;
+        }
+        catch (Exception exception)
+        {
+            _run!.Log("Error", $"Modbus 连接处理失败：{exception.GetType().Name}");
+        }
+        finally
+        {
+            lock (_connections)
+            {
+                _connections.Remove(connection);
+            }
         }
     }
 
@@ -114,17 +180,15 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         using (client)
         {
             // 来源 IP 不在允许名单里：立刻断开，不做任何响应。
-            if (_options.AuthorizeClient is not null)
+            var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? string.Empty;
+            if (_options.AuthorizeClient is not null && !_options.AuthorizeClient(remote))
             {
-                var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? string.Empty;
-                if (!_options.AuthorizeClient(remote))
-                {
-                    return;
-                }
+                return;
             }
 
             try
             {
+                _options.OnClientConnected?.Invoke(remote);
                 var stream = client.GetStream();
                 var header = new byte[7];
 
@@ -180,6 +244,10 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             }
             catch (SocketException)
             {
+            }
+            finally
+            {
+                _options.OnClientDisconnected?.Invoke(remote);
             }
         }
     }
@@ -279,10 +347,11 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         response[0] = function;
         response[1] = (byte)byteCount;
 
+        var values = IndexValues(_run!.Engine.Snapshot());
         for (var i = 0; i < quantity; i++)
         {
             var entry = _index!.GetEntry(area, startAddress + i);
-            if (GetEngineeringValue(entry) != 0)
+            if (values[(entry.Binding.ComponentId, entry.Binding.TagName)] != 0)
             {
                 response[2 + (i / 8)] |= (byte)(1 << (i % 8));
             }
@@ -310,17 +379,16 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         response[0] = function;
         response[1] = (byte)(quantity * 2);
 
-        for (var i = 0; i < quantity; i++)
+        var values = IndexValues(_run!.Engine.Snapshot());
+        for (var i = 0; i < quantity;)
         {
             var address = startAddress + i;
             var entry = _index!.GetEntry(area, address);
-            var tag = entry.Tag;
-
-            var raw = TagValueConverter.ToRaw(tag, GetEngineeringValue(entry));
-            var words = RegisterCodec.EncodeWords(tag.DataType, raw, entry.Binding.ByteOrder);
-            var word = words[address - entry.Binding.StartAddress];
-
-            BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(2 + (i * 2)), word);
+            var words = EncodeCurrent(entry, values);
+            for (int word = address - entry.Binding.StartAddress; word < words.Length && i < quantity; word++, i++)
+            {
+                BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(2 + (i * 2)), words[word]);
+            }
         }
 
         return BuildResponse(transactionId, unitId, response);
@@ -336,8 +404,7 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             throw new ModbusException(ModbusExceptionCode.IllegalDataValue);
         }
 
-        var entry = _index!.GetEntry(RegisterArea.Coil, address);
-        EnqueueWrite(entry, TagValueConverter.ToEngineering(entry.Tag, value == 0xFF00 ? 1 : 0));
+        ApplyCoilWrite(address, 1, [(byte)(value == 0xFF00 ? 1 : 0)]);
 
         return BuildResponse(transactionId, unitId, pdu);
     }
@@ -363,19 +430,13 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             throw new ModbusException(ModbusExceptionCode.IllegalDataValue);
         }
 
-        if (byteCount != (quantity + 7) / 8)
+        if (byteCount != (quantity + 7) / 8 || pdu.Length != 6 + byteCount)
         {
             throw new ModbusException(ModbusExceptionCode.IllegalDataValue);
         }
 
-        for (var i = 0; i < quantity; i++)
-        {
-            var bit = (pdu[6 + (i / 8)] >> (i % 8)) & 1;
-            var entry = _index!.GetEntry(RegisterArea.Coil, startAddress + i);
-            EnqueueWrite(entry, TagValueConverter.ToEngineering(entry.Tag, bit));
-        }
-
-        return BuildResponse(transactionId, unitId, pdu);
+        ApplyCoilWrite(startAddress, quantity, pdu.AsSpan(6));
+        return BuildResponse(transactionId, unitId, pdu[..5]);
     }
 
     private byte[] WriteMultipleRegisters(ushort transactionId, byte unitId, byte[] pdu)
@@ -389,7 +450,7 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             throw new ModbusException(ModbusExceptionCode.IllegalDataValue);
         }
 
-        if (byteCount != quantity * 2)
+        if (byteCount != quantity * 2 || pdu.Length != 6 + byteCount)
         {
             throw new ModbusException(ModbusExceptionCode.IllegalDataValue);
         }
@@ -402,57 +463,94 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
 
         ApplyRegisterWrite(RegisterArea.HoldingRegister, startAddress, words);
 
-        return BuildResponse(transactionId, unitId, pdu);
+        return BuildResponse(transactionId, unitId, pdu[..5]);
     }
 
-    /// <summary>
-    /// 应用一次寄存器写入。多寄存器点位被部分写入时，先读出当前值再改写对应字。
-    /// </summary>
+    private void ApplyCoilWrite(int startAddress, int quantity, ReadOnlySpan<byte> bits)
+    {
+        List<TagWriteCommand> commands = [];
+        for (int i = 0; i < quantity; i++)
+        {
+            BindingIndex.Entry entry = _index!.GetEntry(RegisterArea.Coil, startAddress + i);
+            if (IsWritable(entry))
+            {
+                int bit = (bits[i / 8] >> (i % 8)) & 1;
+                commands.Add(Command(entry, bit));
+            }
+        }
+
+        if (commands.Count > 0 && !_run!.Engine.TryWriteBatch(commands))
+        {
+            throw new ModbusException(ModbusExceptionCode.IllegalDataValue);
+        }
+    }
+
+    /// <summary>先核对整段映射，再在引擎的同一把锁内完成多字点位的读改写。</summary>
     private void ApplyRegisterWrite(RegisterArea area, int startAddress, ushort[] words)
     {
-        var groups = new Dictionary<(string ComponentId, string TagName), List<(int Index, ushort Word)>>();
-        var entries = new Dictionary<(string ComponentId, string TagName), BindingIndex.Entry>();
-
-        for (var i = 0; i < words.Length; i++)
+        List<(BindingIndex.Entry Entry, int Source, int Offset, int Length)> parts = [];
+        for (int i = 0; i < words.Length;)
         {
-            var address = startAddress + i;
-            var entry = _index!.GetEntry(area, address);
-            var key = (entry.Binding.ComponentId, entry.Binding.TagName);
-
-            if (!groups.TryGetValue(key, out var items))
+            BindingIndex.Entry entry = _index!.GetEntry(area, startAddress + i);
+            int offset = startAddress + i - entry.Binding.StartAddress;
+            int length = Math.Min(words.Length - i, entry.Span - offset);
+            if (IsWritable(entry))
             {
-                items = [];
-                groups[key] = items;
-                entries[key] = entry;
+                parts.Add((entry, i, offset, length));
             }
 
-            items.Add((i, words[i]));
+            i += length;
         }
 
-        foreach (var (key, items) in groups)
+        if (parts.Count == 0)
         {
-            var entry = entries[key];
-            var tag = entry.Tag;
+            return;
+        }
 
-            var raw = TagValueConverter.ToRaw(tag, GetEngineeringValue(entry));
-            var currentWords = RegisterCodec.EncodeWords(tag.DataType, raw, entry.Binding.ByteOrder);
-
-            foreach (var (index, word) in items)
+        bool committed = _run!.Engine.TryWriteBatch(snapshot =>
+        {
+            var values = IndexValues(snapshot);
+            List<TagWriteCommand> commands = [];
+            foreach (var (entry, source, offset, length) in parts)
             {
-                var address = startAddress + index;
-                currentWords[address - entry.Binding.StartAddress] = word;
+                ushort[] current = EncodeCurrent(entry, values);
+                Array.Copy(words, source, current, offset, length);
+                double raw = RegisterCodec.DecodeWords(entry.Tag.DataType, current, entry.Binding.ByteOrder);
+                commands.Add(Command(entry, raw));
             }
 
-            var newRaw = RegisterCodec.DecodeWords(tag.DataType, currentWords, entry.Binding.ByteOrder);
-            EnqueueWrite(entry, TagValueConverter.ToEngineering(tag, newRaw));
+            return commands;
+        });
+
+        if (!committed)
+        {
+            throw new ModbusException(ModbusExceptionCode.IllegalDataValue);
         }
     }
 
-    private double GetEngineeringValue(BindingIndex.Entry entry) =>
-        _run!.TryGetTagValue(entry.Binding.ComponentId, entry.Binding.TagName, out var value) ? value : 0;
+    // 保持已公布的仪表行为：只读测量点忽略写入，不影响本次的可写点。
+    private bool IsWritable(BindingIndex.Entry entry)
+    {
+        if (entry.Tag.Access != TagAccess.Read)
+        {
+            return true;
+        }
 
-    private void EnqueueWrite(BindingIndex.Entry entry, double engineeringValue) =>
-        _run!.EnqueueWrite(entry.Binding.ComponentId, entry.Binding.TagName, engineeringValue, ProtocolId);
+        _run!.Log("Warn", $"忽略只读点位写入：{entry.Binding.ComponentId}.{entry.Binding.TagName}");
+        return false;
+    }
+
+    private TagWriteCommand Command(BindingIndex.Entry entry, double raw) =>
+        new(entry.Binding.ComponentId, entry.Binding.TagName, TagValueConverter.ToEngineering(entry.Tag, raw), ProtocolId);
+
+    private static Dictionary<(string, string), double> IndexValues(IReadOnlyList<TagState> snapshot) =>
+        snapshot.ToDictionary(state => (state.ComponentId, state.TagName), state => state.Value);
+
+    private static ushort[] EncodeCurrent(BindingIndex.Entry entry, Dictionary<(string, string), double> values)
+    {
+        double raw = TagValueConverter.ToRaw(entry.Tag, values[(entry.Binding.ComponentId, entry.Binding.TagName)]);
+        return RegisterCodec.EncodeWords(entry.Tag.DataType, raw, entry.Binding.ByteOrder);
+    }
 
     private static void RequireLength(byte[] pdu, int required)
     {

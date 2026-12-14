@@ -17,14 +17,15 @@ internal sealed class SimulationRunner(SimulationEngine engine)
     /// <summary>持续推进，直到取消。</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        var ticksPerSecond = (double)Math.Round(1.0 / engine.StepSeconds);
-        var ticksPerStep = Stopwatch.Frequency / ticksPerSecond;
+        // 与引擎累加的时间单位一致，不把每秒步数取整（例如步长 0.3 秒、3 秒）。
+        long ticksPerStep = TimeSpan.FromSeconds(engine.StepSeconds).Ticks;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ticksPerStep);
         var watch = Stopwatch.StartNew();
         long advanced = 0;
 
         while (!cancellationToken.IsCancellationRequested)
         {
-            var target = (long)(watch.ElapsedTicks / ticksPerStep);
+            long target = watch.Elapsed.Ticks / ticksPerStep;
 
             if (target > advanced)
             {

@@ -43,6 +43,9 @@ public sealed class Tag
     /// <summary>协议上的数据类型。</summary>
     public DataType DataType { get; init; } = DataType.Float32;
 
+    /// <summary>首次有效测量前的质量；需要预热或等待输入的传感器应声明为 Uncertain。</summary>
+    public TagQuality InitialQuality { get; init; } = TagQuality.Good;
+
     /// <summary>工程量程下限。</summary>
     public double Min { get; init; } = double.MinValue;
 

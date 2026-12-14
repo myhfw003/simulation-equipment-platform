@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.Http.HttpResults;
 using SimYard.Host.Contracts;
 using SimYard.Host.Simulation;
 using SimYard.Storage;
@@ -31,10 +30,9 @@ public static class RunsApi
         RunManager manager,
         SceneTemplateService templates,
         AuditService audit,
-        IHostEnvironment environment,
         CancellationToken cancellationToken)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             await audit.RecordAsync("run.create.denied", null, "run", null, "未登录", SourceIp(context), cancellationToken);
@@ -45,19 +43,36 @@ public static class RunsApi
 
         try
         {
-            var template = await ResolveTemplateAsync(request?.SceneTemplateId, templates, owner);
+            var template = await ResolveTemplateAsync(request?.SceneTemplateId, templates, owner, cancellationToken);
 
             var run = await manager.CreateAsync(owner, request?.Name ?? template.Name, template, cancellationToken);
-            await audit.RecordAsync(
-                "run.create",
-                owner,
-                "run",
-                run.Id,
-                $"端口 {run.Port}",
-                SourceIp(context),
-                cancellationToken);
+            try
+            {
+                await audit.RecordAsync(
+                    "run.create",
+                    owner,
+                    "run",
+                    run.Id,
+                    $"端口 {run.Port}",
+                    SourceIp(context),
+                    cancellationToken);
+            }
+            catch
+            {
+                // 审计是创建的一部分。写入失败或请求提前取消时补偿内存中的实例。
+                await run.StopAsync();
+                throw;
+            }
 
             return Results.Created($"/api/runs/{run.Id}", ToDetail(run));
+        }
+        catch (SceneValidationException exception)
+        {
+            return Results.BadRequest(exception.Message);
+        }
+        catch (JsonException)
+        {
+            return Results.BadRequest("场景模板格式无效。");
         }
         catch (InvalidOperationException exception)
         {
@@ -73,9 +88,9 @@ public static class RunsApi
         }
     }
 
-    private static IResult List(HttpContext context, RunManager manager, IHostEnvironment environment)
+    private static IResult List(HttpContext context, RunManager manager)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             return Results.Unauthorized();
@@ -85,9 +100,9 @@ public static class RunsApi
         return Results.Ok(runs);
     }
 
-    private static IResult Get(string runId, HttpContext context, RunManager manager, IHostEnvironment environment)
+    private static IResult Get(string runId, HttpContext context, RunManager manager)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             return Results.Unauthorized();
@@ -101,7 +116,6 @@ public static class RunsApi
 
         if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
         {
-            // 没有认证方案时 Results.Forbid() 会抛异常，这里直接给 403。
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
@@ -111,10 +125,9 @@ public static class RunsApi
     private static IResult GetConnectionInfo(
         string runId,
         HttpContext context,
-        RunManager manager,
-        IHostEnvironment environment)
+        RunManager manager)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             return Results.Unauthorized();
@@ -128,17 +141,16 @@ public static class RunsApi
 
         if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
         {
-            // 没有认证方案时 Results.Forbid() 会抛异常，这里直接给 403。
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
         var info = run.Context.ConnectionInfo;
 
         return Results.Ok(new ConnectionInfoDto(
-            info.Host,
+            manager.ModbusPublicHost,
             info.Port,
             info.UnitId,
-            info.MqttHost,
+            manager.MqttPublicHost,
             info.MqttPort,
             info.MqttUserName,
             info.MqttPassword,
@@ -150,10 +162,9 @@ public static class RunsApi
         HttpContext context,
         RunManager manager,
         AuditService audit,
-        IHostEnvironment environment,
         CancellationToken cancellationToken)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             return Results.Unauthorized();
@@ -174,14 +185,15 @@ public static class RunsApi
     private static async Task<SceneTemplate> ResolveTemplateAsync(
         int? sceneTemplateId,
         SceneTemplateService templates,
-        string owner)
+        string owner,
+        CancellationToken cancellationToken)
     {
         if (sceneTemplateId is null)
         {
             return GreenhouseTemplate.CreateDefault();
         }
 
-        var record = await templates.FindAsync(sceneTemplateId.Value);
+        var record = await templates.FindAsync(sceneTemplateId.Value, cancellationToken);
         if (record is null)
         {
             throw new KeyNotFoundException($"场景模板 {sceneTemplateId} 不存在");
@@ -202,10 +214,9 @@ public static class RunsApi
         HttpContext context,
         RunManager manager,
         AuditService audit,
-        IHostEnvironment environment,
         CancellationToken cancellationToken)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             return Results.Unauthorized();
@@ -223,7 +234,18 @@ public static class RunsApi
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
-        await run.ActivateAsync(SourceIp(context));
+        try
+        {
+            if (!await run.ActivateAsync(SourceIp(context)))
+            {
+                return Results.NotFound();
+            }
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Results.Problem(exception.Message, statusCode: StatusCodes.Status409Conflict);
+        }
+
         await audit.RecordAsync(
             "run.activate",
             owner,
@@ -246,10 +268,9 @@ public static class RunsApi
         HttpContext context,
         RunManager manager,
         AuditService audit,
-        IHostEnvironment environment,
         CancellationToken cancellationToken)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             return Results.Unauthorized();
@@ -267,8 +288,10 @@ public static class RunsApi
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
-        await run.DeactivateAsync();
-        await audit.RecordAsync("run.deactivate", owner, "run", runId, null, SourceIp(context), cancellationToken);
+        if (await run.DeactivateAsync())
+        {
+            await audit.RecordAsync("run.deactivate", owner, "run", runId, null, SourceIp(context), cancellationToken);
+        }
 
         return Results.Ok(new ConnectionActivationDto(
             run.Id,
@@ -277,14 +300,12 @@ public static class RunsApi
             run.AllowedIp));
     }
 
-    /// <summary>
-    /// 调用方的来源 IP。反向代理后面要用 X-Forwarded-For，
-    /// 取不到时按本机处理——总比不激活强。
-    /// </summary>
-    private static string SourceIp(HttpContext context) =>
-        context.Connection.RemoteIpAddress?.ToString()
-        ?? context.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
-        ?? "127.0.0.1";
+    // 只使用宿主解析的远端地址，不直接采信客户端提供的转发头。
+    private static string SourceIp(HttpContext context)
+    {
+        System.Net.IPAddress? address = context.Connection.RemoteIpAddress;
+        return address?.IsIPv4MappedToIPv6 == true ? address.MapToIPv4().ToString() : address?.ToString() ?? "127.0.0.1";
+    }
 
     private static RunDetail ToDetail(RunInstance run) => new(
         run.Id,

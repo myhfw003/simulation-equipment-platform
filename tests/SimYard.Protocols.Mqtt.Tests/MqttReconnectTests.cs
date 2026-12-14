@@ -43,6 +43,19 @@ public sealed class MqttReconnectTests
             fixture.Credentials.Password,
             "test-reconnect-2");
 
+        // TCP 接入不等于订阅已恢复；收到设备上线通知后再确认命令通道。
+        TaskCompletionSource<bool> online = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        reconnected.ApplicationMessageReceivedAsync += args =>
+        {
+            using JsonDocument status = JsonDocument.Parse(args.ApplicationMessage.ConvertPayloadToString());
+            online.TrySetResult(status.RootElement.GetProperty("online").GetBoolean());
+            return Task.CompletedTask;
+        };
+        await reconnected.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
+            .WithTopicFilter($"sim/{fixture.Run.RunId}/fan/status", MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build());
+        Assert.True(await online.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+
         await PublishFanCommandAsync(reconnected, fixture, 45);
         await WaitForValueAsync(fixture, 45);
     }

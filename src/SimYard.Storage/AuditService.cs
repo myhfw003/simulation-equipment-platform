@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace SimYard.Storage;
 
@@ -36,6 +37,10 @@ public sealed class AuditEntry
 /// <summary>审计服务。记录谁在什么时候做了什么。</summary>
 public sealed class AuditService(AppDbContext database)
 {
+    /// <summary>业务服务和审计在同一作用域共用数据库上下文；两笔写入必须一起提交。</summary>
+    public Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default) =>
+        database.Database.BeginTransactionAsync(cancellationToken);
+
     /// <summary>记一条。</summary>
     public async Task RecordAsync(
         string action,
@@ -49,15 +54,26 @@ public sealed class AuditService(AppDbContext database)
         database.AuditEntries.Add(new AuditEntry
         {
             OccurredAt = DateTime.UtcNow,
-            UserId = userId ?? string.Empty,
+            UserId = Limit(userId, 64),
             Action = action,
             TargetType = targetType,
-            TargetId = targetId ?? string.Empty,
-            Detail = detail ?? string.Empty,
-            IpAddress = ipAddress ?? string.Empty,
+            TargetId = Limit(targetId, 128),
+            Detail = Limit(detail, 512),
+            IpAddress = Limit(ipAddress, 64),
         });
 
         await database.SaveChangesAsync(cancellationToken);
+    }
+
+    // 来自请求的字段未必匹配 PostgreSQL 的列宽，截断时保留完整的 Unicode 字符。
+    private static string Limit(string? value, int maximum)
+    {
+        if (value is null || value.Length <= maximum)
+        {
+            return value ?? string.Empty;
+        }
+
+        return value[..(char.IsHighSurrogate(value[maximum - 1]) ? maximum - 1 : maximum)];
     }
 
     /// <summary>按时间倒序查最近的记录。</summary>
