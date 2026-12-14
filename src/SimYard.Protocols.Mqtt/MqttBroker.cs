@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using MQTTnet.Formatter;
 using MQTTnet.Protocol;
 using MQTTnet.Server;
 using SimYard.Protocols.Abstractions;
@@ -29,10 +30,12 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
     private readonly MqttBrokerOptions _options;
     private readonly MqttServerFactory _factory = new();
     private readonly Dictionary<string, CredentialEntry> _credentialsByUser = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MqttProtocolVersion> _protocolByClient = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _runIdByUser = new(StringComparer.Ordinal);
     private readonly object _gate = new();
 
     private MqttServer? _server;
+    private int? _assignedPort;
 
     /// <summary>创建 Broker。</summary>
     public MqttBroker(MqttBrokerOptions? options = null) => _options = options ?? new MqttBrokerOptions();
@@ -42,6 +45,9 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
 
     /// <summary>实际监听的端口。配置为 0 时由系统分配。</summary>
     public int BoundPort { get; private set; }
+
+    /// <summary>当前连着的客户端数。</summary>
+    public int ConnectedClientCount { get; private set; }
 
     /// <summary>启动 Broker。</summary>
     /// <remarks>
@@ -53,7 +59,9 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
     {
         const int maxAttempts = 20;
 
-        var candidate = _options.Port == 0 ? FreePort.Allocate() : _options.Port;
+        // 端口一旦分配就记下来：重启时用同一个端口，设备端的重连才对得上。
+        var reuseAssignedPort = _assignedPort is not null;
+        var candidate = _options.Port == 0 ? (_assignedPort ?? FreePort.Allocate()) : _options.Port;
 
         for (var attempt = 1; ; attempt++)
         {
@@ -69,13 +77,29 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
             server.ValidatingConnectionAsync += OnValidatingConnectionAsync;
             server.InterceptingPublishAsync += OnInterceptingPublishAsync;
             server.InterceptingSubscriptionAsync += OnInterceptingSubscriptionAsync;
+            server.ClientConnectedAsync += _ =>
+            {
+                ConnectedClientCount++;
+                return Task.CompletedTask;
+            };
+            server.ClientDisconnectedAsync += args =>
+            {
+                ConnectedClientCount--;
+
+                lock (_gate)
+                {
+                    _protocolByClient.Remove(args.ClientId ?? string.Empty);
+                }
+
+                return Task.CompletedTask;
+            };
 
             try
             {
                 await server.StartAsync();
             }
             catch (Exception exception)
-                when (_options.Port == 0 && attempt < maxAttempts && IsAddressInUse(exception))
+                when (_options.Port == 0 && !reuseAssignedPort && attempt < maxAttempts && IsAddressInUse(exception))
             {
                 // 端口刚被别人抢走：往后挪一个再试。
                 server.Dispose();
@@ -87,6 +111,7 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
 
             _server = server;
             BoundPort = port;
+            _assignedPort = port;
             return;
         }
     }
@@ -94,10 +119,16 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
     /// <summary>停止 Broker。</summary>
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
-        if (_server is not null)
+        if (_server is null)
         {
-            await _server.StopAsync(new MqttServerStopOptions());
+            return;
         }
+
+        // 停完还要 Dispose：只停监听的话，已经建立的连接不会立刻断，
+        // 客户端会一直以为自己连着，也就不会触发重连。
+        await _server.StopAsync(new MqttServerStopOptions());
+        _server.Dispose();
+        _server = null;
     }
 
     /// <inheritdoc />
@@ -157,6 +188,10 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
     {
         lock (_gate)
         {
+            // 记下这个客户端用的协议版本：3.1.1 没有订阅失败原因码，
+            // 越权订阅要用「断开连接」的方式拒绝。
+            _protocolByClient[args.ClientId ?? string.Empty] = args.ProtocolVersion;
+
             if (!_credentialsByUser.TryGetValue(args.UserName ?? string.Empty, out var entry)
                 || !string.Equals(entry.Password, args.Password, StringComparison.Ordinal))
             {
@@ -191,6 +226,15 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
         {
             // MQTTnet 的 ProcessSubscription=false 只表示「不处理」，客户端仍会收到 Granted。
             // 要真正拒绝，必须给出协议层原因码。
+            if (IsLegacyClient(args.ClientId))
+            {
+                // MQTT 3.1.1 的 SUBACK 没有原因码，只有成功与失败两种。
+                // 拒绝的办法是把连接断开——客户端既拿不到订阅，也收不到消息。
+                args.CloseConnection = true;
+                args.ReasonString = "无权订阅该主题";
+                return Task.CompletedTask;
+            }
+
             args.Response.ReasonCode = MqttSubscribeReasonCode.NotAuthorized;
             args.Response.ReasonString = "无权订阅该主题";
         }
@@ -214,6 +258,17 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
         }
 
         return false;
+    }
+
+    /// <summary>这个客户端是不是 MQTT 3.1.1 这类没有订阅原因码的老协议。</summary>
+    private bool IsLegacyClient(string? clientId)
+    {
+        lock (_gate)
+        {
+            return clientId is not null
+                && _protocolByClient.TryGetValue(clientId, out var version)
+                && version != MqttProtocolVersion.V500;
+        }
     }
 
     /// <summary>主题是否落在允许的前缀之下。前缀后面必须跟分隔符，避免 <c>sim/run1</c> 命中 <c>sim/run10</c>。</summary>

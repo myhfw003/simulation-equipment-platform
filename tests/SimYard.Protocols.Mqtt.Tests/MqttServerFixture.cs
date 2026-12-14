@@ -55,6 +55,12 @@ internal sealed class MqttServerFixture : IAsyncDisposable
 
     public MqttAdapter Adapter { get; }
 
+    /// <summary>停掉 Broker，模拟服务端掉线。端口会被释放。</summary>
+    public Task StopBrokerAsync() => Broker.StopAsync();
+
+    /// <summary>重新拉起 Broker，沿用原来的端口与凭据。</summary>
+    public Task StartBrokerAsync() => Broker.StartAsync();
+
     /// <summary>用指定凭据建立一个测试客户端。</summary>
     public async Task<IMqttClient> ConnectClientAsync(string userName, string password, string clientId)
     {

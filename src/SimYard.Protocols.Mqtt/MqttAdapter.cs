@@ -36,6 +36,7 @@ public sealed class MqttAdapter : IProtocolAdapter
     private RunContext? _run;
     private CancellationTokenSource? _publishing;
     private Task? _publishLoop;
+    private Task? _reconnectLoop;
 
     /// <summary>创建适配器。</summary>
     public MqttAdapter(MqttAdapterOptions? options = null) => _options = options ?? new MqttAdapterOptions();
@@ -55,19 +56,26 @@ public sealed class MqttAdapter : IProtocolAdapter
         foreach (var binding in run.MqttBindings)
         {
             var owners = BuildTagOwners(run, binding);
-            var client = await ConnectDeviceAsync(run, binding, cancellationToken);
+            var client = _clientFactory.CreateMqttClient();
             var device = new DeviceClient(client, binding, owners, _options);
 
             // 每个设备单独挂处理器：命令必须由「收到这条消息的那台设备」来解析，
             // 否则不同设备上同名的点位会被解析到别的组件上去。
             client.ApplicationMessageReceivedAsync += args => OnMessageAsync(device, args);
+            client.DisconnectedAsync += _ =>
+            {
+                device.MarkDisconnected();
+                return Task.CompletedTask;
+            };
 
+            await ConnectAsync(device, run, binding, cancellationToken);
             _devices.Add(device);
         }
 
         // 周期上报：真实设备不管数据变没变都定时发，学生的程序才能稳定地轮询到数据。
         _publishing = new CancellationTokenSource();
         _publishLoop = PublishLoopAsync(run, _publishing.Token);
+        _reconnectLoop = ReconnectLoopAsync(_publishing.Token);
     }
 
     /// <inheritdoc />
@@ -89,6 +97,12 @@ public sealed class MqttAdapter : IProtocolAdapter
             _publishLoop = null;
         }
 
+        if (_reconnectLoop is not null)
+        {
+            await _reconnectLoop;
+            _reconnectLoop = null;
+        }
+
         foreach (var device in _devices)
         {
             await device.DisconnectAsync();
@@ -106,6 +120,54 @@ public sealed class MqttAdapter : IProtocolAdapter
         }
 
         _devices.Clear();
+    }
+
+    /// <summary>重连循环。设备掉线后按指数退避重连。</summary>
+    /// <remarks>
+    /// 教学中「拔网线」是常见操作，设备必须自己爬回来，而不是要教师重启实例。
+    /// </remarks>
+    private async Task ReconnectLoopAsync(CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (_run is null)
+            {
+                continue;
+            }
+
+            foreach (var device in _devices)
+            {
+                if (device.IsConnected || !device.NeedsReconnect)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    await Task.Delay(device.ReconnectDelay, cancellationToken);
+                    await ConnectAsync(device, _run, device.Binding, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception exception)
+                {
+                    // 还没连上：退避时间翻倍，下一轮再试。
+                    Console.WriteLine($"[MqttAdapter] 重连失败：{exception.GetType().Name} {exception.Message}");
+                    device.BackOff();
+                }
+            }
+        }
     }
 
     private async Task PublishLoopAsync(RunContext run, CancellationToken cancellationToken)
@@ -152,11 +214,14 @@ public sealed class MqttAdapter : IProtocolAdapter
         return owners;
     }
 
-    private async Task<IMqttClient> ConnectDeviceAsync(
+    /// <summary>建立连接、订阅命令主题、发布在线状态。</summary>
+    private async Task ConnectAsync(
+        DeviceClient device,
         RunContext run,
         MqttBinding binding,
         CancellationToken cancellationToken)
     {
+        var client = device.Client;
         var clientId = $"sim-{run.RunId}-{binding.DeviceId}";
 
         var options = _clientFactory.CreateClientOptionsBuilder()
@@ -166,9 +231,10 @@ public sealed class MqttAdapter : IProtocolAdapter
             .WithWillTopic(Expand(run, binding.StatusTopicTemplate, binding))
             .WithWillPayload(MqttPayloads.Status(false))
             .WithWillQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
+            // 心跳：服务端重启后连接已经死了，客户端要能自己发现，
+            // 否则它会一直以为自己连着，永远不触发重连。
+            .WithKeepAlivePeriod(TimeSpan.FromSeconds(15))
             .Build();
-
-        var client = _clientFactory.CreateMqttClient();
 
         await client.ConnectAsync(options, cancellationToken);
 
@@ -189,7 +255,7 @@ public sealed class MqttAdapter : IProtocolAdapter
                 .Build(),
             cancellationToken);
 
-        return client;
+        device.MarkConnected();
     }
 
     private async Task OnMessageAsync(DeviceClient device, MqttApplicationMessageReceivedEventArgs args)
@@ -257,10 +323,38 @@ public sealed class MqttAdapter : IProtocolAdapter
         MqttAdapterOptions options)
     {
         private DateTimeOffset _lastPublish = DateTimeOffset.MinValue;
+        private bool _reconnectRequested;
+        private TimeSpan _reconnectDelay = TimeSpan.FromSeconds(1);
 
         public IMqttClient Client { get; } = client;
 
         public MqttBinding Binding { get; } = binding;
+
+        /// <summary>连接是否还在。</summary>
+        public bool IsConnected => Client.IsConnected;
+
+        /// <summary>是否需要重连。</summary>
+        public bool NeedsReconnect => _reconnectRequested && !Client.IsConnected;
+
+        /// <summary>本次重连前要等多久。退避上限 30 秒。</summary>
+        public TimeSpan ReconnectDelay => _reconnectDelay;
+
+        /// <summary>记录掉线，等待重连。</summary>
+        public void MarkDisconnected() => _reconnectRequested = true;
+
+        /// <summary>连接成功，退避时间复位。</summary>
+        public void MarkConnected()
+        {
+            _reconnectRequested = false;
+            _reconnectDelay = TimeSpan.FromSeconds(1);
+        }
+
+        /// <summary>退避时间翻倍。</summary>
+        public void BackOff()
+        {
+            var next = _reconnectDelay * 2;
+            _reconnectDelay = next > TimeSpan.FromSeconds(30) ? TimeSpan.FromSeconds(30) : next;
+        }
 
         /// <summary>本设备组件上的点位表：点位名 → 组件 Id。</summary>
         public Dictionary<string, string> TagOwners { get; } = tagOwners;
