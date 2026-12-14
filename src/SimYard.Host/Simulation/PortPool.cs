@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+
 namespace SimYard.Host.Simulation;
 
 /// <summary>
@@ -35,22 +38,45 @@ public sealed class PortPool
     }
 
     /// <summary>尝试分配一个端口。端口池耗尽时返回 false。</summary>
+    /// <remarks>
+    /// 分配前会真正试绑一下：这个端口有可能被本机其它进程占着，
+    /// 只是在池子里没被记过账。只记账不探测的话，等真正监听时才会炸。
+    /// </remarks>
     public bool TryAllocate(out int port)
     {
         lock (_gate)
         {
             for (var candidate = _start; candidate <= _end; candidate++)
             {
-                if (_used.Add(candidate))
+                if (_used.Contains(candidate) || !IsFree(candidate))
                 {
-                    port = candidate;
-                    return true;
+                    continue;
                 }
+
+                _used.Add(candidate);
+                port = candidate;
+                return true;
             }
         }
 
         port = 0;
         return false;
+    }
+
+    /// <summary>端口是否空闲。探一下就释放，探测与真正绑定之间仍有极小的竞争窗口。</summary>
+    private static bool IsFree(int port)
+    {
+        try
+        {
+            var probe = new TcpListener(IPAddress.Loopback, port);
+            probe.Start();
+            probe.Stop();
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
     }
 
     /// <summary>归还端口。</summary>

@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using SimYard.Core.Engine;
 using SimYard.Protocols.Abstractions;
 using SimYard.Protocols.ModbusTcp;
@@ -28,6 +29,7 @@ public sealed class RunInstance : IAsyncDisposable
 {
     private readonly CancellationTokenSource _cts = new();
     private readonly SimulationRunner _runner;
+    private readonly PortPool _ports;
     private Task? _runnerTask;
 
     internal RunInstance(
@@ -36,6 +38,7 @@ public sealed class RunInstance : IAsyncDisposable
         string ownerId,
         RunContext context,
         MqttAdapter mqtt,
+        PortPool ports,
         int port)
     {
         Id = id;
@@ -43,6 +46,7 @@ public sealed class RunInstance : IAsyncDisposable
         OwnerId = ownerId;
         Context = context;
         Mqtt = mqtt;
+        _ports = ports;
         Port = port;
         CreatedAt = DateTimeOffset.UtcNow;
         _runner = new SimulationRunner(context.Engine);
@@ -60,8 +64,8 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>创建时间。</summary>
     public DateTimeOffset CreatedAt { get; }
 
-    /// <summary>分配到的 Modbus TCP 端口。</summary>
-    public int Port { get; }
+    /// <summary>分配到的 Modbus TCP 端口。激活时若端口被占会换一个。</summary>
+    public int Port { get; private set; }
 
     /// <summary>协议层的运行句柄。</summary>
     public RunContext Context { get; }
@@ -123,16 +127,42 @@ public sealed class RunInstance : IAsyncDisposable
             return;
         }
 
-        var adapter = new ModbusTcpAdapter(new ModbusTcpOptions
+        // 端口在实例创建时就分配好了，但那之后可能被别人占走。
+        // 真绑不上就换一个，最多试三次。
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            UnitId = Context.ConnectionInfo.UnitId,
-            AuthorizeClient = AuthorizeClient,
-            OnClientConnected = _ => LastConnectionAt = DateTimeOffset.UtcNow,
-        });
+            var adapter = new ModbusTcpAdapter(new ModbusTcpOptions
+            {
+                UnitId = Context.ConnectionInfo.UnitId,
+                AuthorizeClient = AuthorizeClient,
+                OnClientConnected = _ => LastConnectionAt = DateTimeOffset.UtcNow,
+            });
 
-        await adapter.StartAsync(Context, _cts.Token);
-        Modbus = adapter;
-        LastConnectionAt = DateTimeOffset.UtcNow;
+            try
+            {
+                await adapter.StartAsync(Context, _cts.Token);
+            }
+            catch (SocketException)
+            {
+                await adapter.DisposeAsync();
+
+                if (!_ports.TryAllocate(out var next))
+                {
+                    throw;
+                }
+
+                _ports.Release(Context.ConnectionInfo.Port);
+                Context.ConnectionInfo.Port = next;
+                Port = next;
+                continue;
+            }
+
+            Modbus = adapter;
+            LastConnectionAt = DateTimeOffset.UtcNow;
+            return;
+        }
+
+        throw new InvalidOperationException($"实例 {Id} 的 Modbus 端口连续三次绑定失败。");
     }
 
     /// <summary>撤销激活：停止监听，端口重新变得不可见。</summary>

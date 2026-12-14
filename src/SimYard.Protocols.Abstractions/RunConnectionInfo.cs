@@ -6,8 +6,11 @@ public sealed record RunConnectionInfo
     /// <summary>服务器地址。</summary>
     public string Host { get; init; } = "127.0.0.1";
 
-    /// <summary>Modbus TCP 端口。</summary>
-    public int Port { get; init; }
+    /// <summary>
+    /// Modbus TCP 端口。端口在实例创建时就分配好，但默认不监听；
+    /// 激活时若发现端口被占，会换一个并更新这里。
+    /// </summary>
+    public int Port { get; set; }
 
     /// <summary>Modbus 单元号。</summary>
     public int UnitId { get; init; } = 1;
