@@ -11,7 +11,7 @@
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
 | M0 | 打通最窄链路：仿真内核 + 温室模型 + Modbus TCP 从站 | 基本完成（内核、模型、从站、命令行入口、pymodbus 与 NModbus4 互操作矩阵已完成；Modbus Poll 手测待做） |
-| M1 | 多用户隔离 + MQTT + 运行实例管理 | 进行中（MQTT 协议层已完成；运行实例管理、认证授权、存储、REST API 未开始） |
+| M1 | 多用户隔离 + MQTT + 运行实例管理 | 进行中（MQTT 协议层、运行实例的创建 / 查询 / 停止、端口池、配额与归属校验已完成；认证授权、场景模板存储、审计日志未开始） |
 | M2 | Web 控制台 | 未开始 |
 | M3 | 可发布 v0.1：部署、文档、示例、CI | 未开始 |
 
@@ -88,6 +88,27 @@ samples/                          学生侧示例客户端
 deploy/                           Dockerfile 与 docker-compose
 docs/                             需求、架构、计划
 ```
+
+## 运行实例 API
+
+服务形态（不加 `--console`）提供运行实例的 REST 接口：
+
+```bash
+dotnet run --project src/SimYard.Host
+```
+
+```bash
+# 创建实例（当前只有内置的温室模板）
+curl -X POST http://localhost:8080/api/runs -H 'Content-Type: application/json' -d '{"name":"一班温室"}'
+
+# 查询自己的实例
+curl http://localhost:8080/api/runs
+
+# 取连接信息（Modbus 端口与 MQTT 凭据）
+curl http://localhost:8080/api/runs/{id}/connection-info
+```
+
+认证落地前，身份用请求头 `X-SimYard-User` 指定（缺省为 `local`）；访问他人实例返回 403。
 
 ## 部署
 

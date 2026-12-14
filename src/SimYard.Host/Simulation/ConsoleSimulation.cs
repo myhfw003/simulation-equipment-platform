@@ -45,7 +45,7 @@ internal static class ConsoleSimulation
                 MqttTopicPrefix = credentials.TopicPrefix,
             },
             RegisterBindings = scene.RegisterBindings,
-            MqttBindings = BuildMqttBindings(),
+            MqttBindings = MqttDeviceBindings.Default,
         };
 
         var adapter = new ModbusTcpAdapter();
@@ -78,17 +78,6 @@ internal static class ConsoleSimulation
             await status;
         }
     }
-
-    /// <summary>可接入 MQTT 的设备。组件 Id 即设备 Id。</summary>
-    private static IReadOnlyList<MqttBinding> BuildMqttBindings() =>
-    [
-        new MqttBinding { ComponentId = "th", DeviceId = "th" },
-        new MqttBinding { ComponentId = "fan", DeviceId = "fan" },
-        new MqttBinding { ComponentId = "heater", DeviceId = "heater" },
-        new MqttBinding { ComponentId = "shade", DeviceId = "shade" },
-        new MqttBinding { ComponentId = "valve", DeviceId = "valve" },
-        new MqttBinding { ComponentId = "lamp", DeviceId = "lamp" },
-    ];
 
     private static int ParsePort(string[] args, string name, int fallback)
     {

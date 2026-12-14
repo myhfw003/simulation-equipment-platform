@@ -12,6 +12,9 @@ public interface IMqttBroker
     /// <summary>Broker 的对外地址。</summary>
     Uri Endpoint { get; }
 
+    /// <summary>实际监听的端口。配置为 0 时由系统分配。</summary>
+    int BoundPort { get; }
+
     /// <summary>为运行实例发放一组凭据。</summary>
     MqttCredentials IssueCredentials(string runId);
 

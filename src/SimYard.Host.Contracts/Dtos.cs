@@ -7,6 +7,30 @@ namespace SimYard.Host.Contracts;
 /// <param name="CreatedAt">创建时间。</param>
 public sealed record RunSummary(string Id, string Name, string State, DateTimeOffset CreatedAt);
 
+/// <summary>创建运行实例的请求。</summary>
+/// <param name="Name">实例名称，留空则用模板名。</param>
+/// <param name="SceneTemplateId">场景模板 Id，留空则用内置温室模板。</param>
+public sealed record CreateRunRequest(string? Name, string? SceneTemplateId);
+
+/// <summary>运行实例详情。</summary>
+/// <param name="Id">实例 Id。</param>
+/// <param name="Name">实例名称。</param>
+/// <param name="State">状态。</param>
+/// <param name="OwnerId">归属用户。</param>
+/// <param name="CreatedAt">创建时间。</param>
+/// <param name="ComponentCount">场景组件数。</param>
+/// <param name="StepSeconds">仿真步长（秒）。</param>
+/// <param name="SimTime">当前仿真时刻。</param>
+public sealed record RunDetail(
+    string Id,
+    string Name,
+    string State,
+    string OwnerId,
+    DateTimeOffset CreatedAt,
+    int ComponentCount,
+    double StepSeconds,
+    DateTimeOffset SimTime);
+
 /// <summary>点位当前值。</summary>
 /// <param name="ComponentId">组件 Id。</param>
 /// <param name="TagName">点位名。</param>
