@@ -3,6 +3,9 @@ namespace SimYard.Core.Components;
 /// <summary>组件与仿真内核之间的接口。由内核实现，组件只通过它访问外部。</summary>
 public interface IComponentContext
 {
+    /// <summary>当前仿真时刻。</summary>
+    DateTimeOffset SimTime { get; }
+
     /// <summary>输入端口的当前值，按端口名索引。</summary>
     IReadOnlyDictionary<string, double> Inputs { get; }
 
@@ -16,7 +19,7 @@ public interface IComponentContext
     IReadOnlyDictionary<string, double> Parameters { get; }
 
     /// <summary>声明一个对外暴露的点位，只能在 <see cref="IComponent.Initialize"/> 阶段调用。</summary>
-    void DeclareTag(Tag tag);
+    void DeclareTag(Tag tag, double initialValue = 0);
 
     /// <summary>写出本组件的输出端口值。</summary>
     void WriteOutput(string portName, double value);

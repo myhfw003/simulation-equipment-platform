@@ -14,8 +14,8 @@ public sealed class RunContext
     /// <summary>仿真内核。</summary>
     public required SimulationEngine Engine { get; init; }
 
-    /// <summary>该实例的全部点位定义。</summary>
-    public required IReadOnlyDictionary<string, Tag> Tags { get; init; }
+    /// <summary>该实例的全部点位定义，按「组件Id.点位名」索引。</summary>
+    public IReadOnlyDictionary<string, Tag> Tags => Engine.TagDefinitions;
 
     /// <summary>Modbus 寄存器绑定。</summary>
     public IReadOnlyList<RegisterBinding> RegisterBindings { get; init; } = [];
@@ -24,11 +24,19 @@ public sealed class RunContext
     public IReadOnlyList<MqttBinding> MqttBindings { get; init; } = [];
 
     /// <summary>对外公布的连接信息。</summary>
-    public required ConnectionInfo ConnectionInfo { get; init; }
+    public required RunConnectionInfo ConnectionInfo { get; init; }
 
     /// <summary>提交一条点位写入。命令在下一个仿真步生效。</summary>
     public void EnqueueWrite(string componentId, string tagName, double value, string source) =>
         Engine.EnqueueWrite(new TagWriteCommand(componentId, tagName, value, source));
+
+    /// <summary>查找点位定义。</summary>
+    public Tag? FindTag(string componentId, string tagName) =>
+        Engine.TryGetTag(componentId, tagName, out var tag) ? tag : null;
+
+    /// <summary>读取点位当前值。</summary>
+    public bool TryGetTagValue(string componentId, string tagName, out double value) =>
+        Engine.TryGetTagValue(componentId, tagName, out value);
 
     /// <summary>点位值变化事件。</summary>
     public event Action<TagState>? TagChanged;

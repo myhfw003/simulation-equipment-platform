@@ -4,7 +4,9 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SimYard.Core\SimYard.Core.csproj" />
+    <ProjectReference Include="..\SimYard.Scenes\SimYard.Scenes.csproj" />
     <ProjectReference Include="..\SimYard.Protocols.Abstractions\SimYard.Protocols.Abstractions.csproj" />
+    <ProjectReference Include="..\SimYard.Protocols.ModbusTcp\SimYard.Protocols.ModbusTcp.csproj" />
     <ProjectReference Include="..\SimYard.Host.Contracts\SimYard.Host.Contracts.csproj" />
   </ItemGroup>
 </Project>

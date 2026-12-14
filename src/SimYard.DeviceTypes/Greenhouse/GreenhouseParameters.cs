@@ -31,6 +31,9 @@ public sealed record GreenhouseParameters
     /// <summary>补光灯功率（W）。</summary>
     public double GrowLightPower { get; init; } = 200;
 
+    /// <summary>补光灯每瓦产生的光照（lux/W）。</summary>
+    public double GrowLightLuxPerWatt { get; init; } = 100;
+
     /// <summary>风机满速时的换热系数（W/K）。</summary>
     public double FanHeatTransfer { get; init; } = 60;
 
@@ -63,20 +66,4 @@ public sealed record GreenhouseParameters
 
     /// <summary>光合作用停止的 CO₂ 浓度阈值（ppm）。</summary>
     public double PhotosynthesisCutoff { get; init; } = 150;
-}
-
-/// <summary>室外条件。场景模板可在「恒定」与「日变化」两种模式间选择。</summary>
-public sealed record OutdoorConditions
-{
-    /// <summary>室外温度（℃）。</summary>
-    public double Temperature { get; init; } = 20;
-
-    /// <summary>室外光照（lux）。</summary>
-    public double Light { get; init; } = 60000;
-
-    /// <summary>室外相对湿度（%）。</summary>
-    public double Humidity { get; init; } = 60;
-
-    /// <summary>室外 CO₂ 浓度（ppm）。</summary>
-    public double Co2 { get; init; } = 420;
 }

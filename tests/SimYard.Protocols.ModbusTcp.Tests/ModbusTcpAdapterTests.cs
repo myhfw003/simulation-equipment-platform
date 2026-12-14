@@ -1,0 +1,138 @@
+using System.Buffers.Binary;
+
+namespace SimYard.Protocols.ModbusTcp.Tests;
+
+/// <summary>Modbus TCP 从站的协议行为测试。</summary>
+public sealed class ModbusTcpAdapterTests
+{
+    [Fact]
+    public async Task 读保持寄存器返回工程值换算后的原始值()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        // 地址 0 起读 2 个寄存器：温度 25.3℃（×0.1 → 253）、湿度 60.1%RH（×0.1 → 601）
+        var pdu = await client.SendAsync(1, [0x03, 0x00, 0x00, 0x00, 0x02]);
+
+        Assert.Equal(0x03, pdu[0]);
+        Assert.Equal(4, pdu[1]);
+        Assert.Equal(253, BinaryPrimitives.ReadUInt16BigEndian(pdu.AsSpan(2)));
+        Assert.Equal(601, BinaryPrimitives.ReadUInt16BigEndian(pdu.AsSpan(4)));
+    }
+
+    [Fact]
+    public async Task 输入寄存器区未映射点位时返回非法地址()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        var pdu = await client.SendAsync(1, [0x04, 0x00, 0x00, 0x00, 0x01]);
+
+        // 输入寄存器区没有映射任何点位，应返回非法数据地址。
+        Assert.Equal(0x84, pdu[0]);
+        Assert.Equal(0x02, pdu[1]);
+    }
+
+    [Fact]
+    public async Task 写单个线圈后在下一个仿真步生效()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        var pdu = await client.SendAsync(1, [0x05, 0x00, 0x00, 0xFF, 0x00]);
+
+        Assert.Equal(0x05, pdu[0]);
+
+        // 写入进入命令队列，尚未生效。
+        Assert.True(fixture.Engine.TryGetTagValue("device", "fanRun", out var before));
+        Assert.Equal(0, before);
+
+        fixture.Engine.Advance(1);
+
+        Assert.True(fixture.Engine.TryGetTagValue("device", "fanRun", out var after));
+        Assert.Equal(1, after);
+    }
+
+    [Fact]
+    public async Task 读线圈反映写入后的状态()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        await client.SendAsync(1, [0x05, 0x00, 0x00, 0xFF, 0x00]);
+        fixture.Engine.Advance(1);
+
+        var pdu = await client.SendAsync(1, [0x01, 0x00, 0x00, 0x00, 0x01]);
+
+        Assert.Equal(0x01, pdu[0]);
+        Assert.Equal(1, pdu[1]);
+        Assert.Equal(0x01, pdu[2]);
+    }
+
+    [Fact]
+    public async Task 部分写入多寄存器点位时保留另一个字()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        // 先把 32 位累计量设成 0x01020304。
+        fixture.Engine.EnqueueWrite(new Core.Engine.TagWriteCommand("device", "energy", 0x01020304, "test"));
+        fixture.Engine.Advance(1);
+
+        // 只写低字（地址 4），高字（地址 3）应保持不变。
+        var pdu = await client.SendAsync(1, [0x06, 0x00, 0x04, 0x11, 0x11]);
+
+        Assert.Equal(0x06, pdu[0]);
+
+        fixture.Engine.Advance(1);
+
+        Assert.True(fixture.Engine.TryGetTagValue("device", "energy", out var value));
+        Assert.Equal(0x01021111, (int)value);
+    }
+
+    [Fact]
+    public async Task 非法功能码返回异常01()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        var pdu = await client.SendAsync(1, [0x7F, 0x00]);
+
+        Assert.Equal(0xFF, pdu[0]);
+        Assert.Equal(0x01, pdu[1]);
+    }
+
+    [Fact]
+    public async Task 非法地址返回异常02()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        var pdu = await client.SendAsync(1, [0x03, 0x00, 0x64, 0x00, 0x01]);
+
+        Assert.Equal(0x83, pdu[0]);
+        Assert.Equal(0x02, pdu[1]);
+    }
+
+    [Fact]
+    public async Task 写线圈值非法返回异常03()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        var pdu = await client.SendAsync(1, [0x05, 0x00, 0x00, 0x12, 0x34]);
+
+        Assert.Equal(0x85, pdu[0]);
+        Assert.Equal(0x03, pdu[1]);
+    }
+
+    [Fact]
+    public async Task 单元号不匹配时不响应()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        await Assert.ThrowsAnyAsync<Exception>(
+            () => client.SendAsync(2, [0x03, 0x00, 0x00, 0x00, 0x01], timeoutMilliseconds: 500));
+    }
+}

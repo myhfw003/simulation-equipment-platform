@@ -17,6 +17,11 @@ dist/
 .vite/
 *.local
 
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
 # 环境与密钥
 .env
 .env.*

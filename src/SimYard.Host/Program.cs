@@ -1,5 +1,12 @@
 using SimYard.Host.Contracts;
 using SimYard.Host.Hubs;
+using SimYard.Host.Simulation;
+
+if (ConsoleSimulation.IsRequested(args))
+{
+    await ConsoleSimulation.RunAsync(args);
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(args);
 

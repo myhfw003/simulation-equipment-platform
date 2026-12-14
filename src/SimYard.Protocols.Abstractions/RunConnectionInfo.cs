@@ -1,7 +1,7 @@
 namespace SimYard.Protocols.Abstractions;
 
 /// <summary>运行实例对外公布的连接信息，直接展示给学生。</summary>
-public sealed record ConnectionInfo
+public sealed record RunConnectionInfo
 {
     /// <summary>服务器地址。</summary>
     public string Host { get; init; } = "127.0.0.1";

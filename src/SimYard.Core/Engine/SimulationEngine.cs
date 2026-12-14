@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using SimYard.Core.Components;
 
 namespace SimYard.Core.Engine;
@@ -20,7 +21,6 @@ public sealed class SimulationEngine
     private readonly List<Connection> _connections = [];
 
     private readonly Dictionary<string, Tag> _tagDefinitions = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, double> _tagValues = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TagQuality> _tagQualities = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _tagTimestamps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, double>> _tagValuesByComponent = new(StringComparer.Ordinal);
@@ -50,6 +50,18 @@ public sealed class SimulationEngine
 
     /// <summary>场景内的组件。</summary>
     public IReadOnlyList<IComponent> Components => _components;
+
+    /// <summary>全部点位定义，按「组件Id.点位名」索引。</summary>
+    public IReadOnlyDictionary<string, Tag> TagDefinitions
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return new Dictionary<string, Tag>(_tagDefinitions, StringComparer.Ordinal);
+            }
+        }
+    }
 
     /// <summary>创建引擎。</summary>
     /// <param name="stepSeconds">仿真步长（秒）。</param>
@@ -124,16 +136,19 @@ public sealed class SimulationEngine
     {
         lock (_gate)
         {
-            var result = new List<TagState>(_tagValues.Count);
-            foreach (var (key, value) in _tagValues)
+            var result = new List<TagState>();
+            foreach (var (componentId, values) in _tagValuesByComponent)
             {
-                var separator = key.IndexOf('.', StringComparison.Ordinal);
-                result.Add(new TagState(
-                    key[..separator],
-                    key[(separator + 1)..],
-                    value,
-                    _tagQualities[key],
-                    _tagTimestamps[key]));
+                foreach (var (tagName, value) in values)
+                {
+                    var key = Key(componentId, tagName);
+                    result.Add(new TagState(
+                        componentId,
+                        tagName,
+                        value,
+                        _tagQualities[key],
+                        _tagTimestamps[key]));
+                }
             }
 
             return result;
@@ -145,7 +160,22 @@ public sealed class SimulationEngine
     {
         lock (_gate)
         {
-            return _tagValues.TryGetValue(Key(componentId, tagName), out value);
+            if (_tagValuesByComponent.TryGetValue(componentId, out var values))
+            {
+                return values.TryGetValue(tagName, out value);
+            }
+
+            value = 0;
+            return false;
+        }
+    }
+
+    /// <summary>读取单个点位的定义。</summary>
+    public bool TryGetTag(string componentId, string tagName, [NotNullWhen(true)] out Tag? tag)
+    {
+        lock (_gate)
+        {
+            return _tagDefinitions.TryGetValue(Key(componentId, tagName), out tag);
         }
     }
 
@@ -207,9 +237,7 @@ public sealed class SimulationEngine
                 continue;
             }
 
-            _tagValues[key] = command.Value;
-            _tagQualities[key] = TagQuality.Good;
-            _tagTimestamps[key] = SimTime;
+            SetTagValue(command.ComponentId, command.TagName, command.Value);
             _changedTags.Add(new TagState(
                 command.ComponentId,
                 command.TagName,
@@ -264,13 +292,10 @@ public sealed class SimulationEngine
     internal IReadOnlyDictionary<string, double> GetTagValues(string componentId) =>
         _tagValuesByComponent.TryGetValue(componentId, out var values) ? values : EmptyNumbers;
 
-    internal void DeclareTag(string componentId, Tag tag)
+    internal void DeclareTag(string componentId, Tag tag, double initialValue = 0)
     {
-        var key = Key(componentId, tag.Name);
-        _tagDefinitions[key] = tag;
-        _tagValues.TryAdd(key, 0);
-        _tagQualities.TryAdd(key, TagQuality.Good);
-        _tagTimestamps.TryAdd(key, SimTime);
+        _tagDefinitions[Key(componentId, tag.Name)] = tag;
+        SetTagValue(componentId, tag.Name, initialValue);
     }
 
     internal void WriteOutput(string componentId, string portName, double value) =>
@@ -291,10 +316,24 @@ public sealed class SimulationEngine
             return;
         }
 
-        _tagValues[key] = value;
+        SetTagValue(componentId, tagName, value);
+        _changedTags.Add(new TagState(componentId, tagName, value, TagQuality.Good, SimTime));
+    }
+
+    /// <summary>更新点位值、质量与时间戳。唯一写入口，保证各视图一致。</summary>
+    private void SetTagValue(string componentId, string tagName, double value)
+    {
+        if (!_tagValuesByComponent.TryGetValue(componentId, out var values))
+        {
+            values = new Dictionary<string, double>(StringComparer.Ordinal);
+            _tagValuesByComponent[componentId] = values;
+        }
+
+        values[tagName] = value;
+
+        var key = Key(componentId, tagName);
         _tagQualities[key] = TagQuality.Good;
         _tagTimestamps[key] = SimTime;
-        _changedTags.Add(new TagState(componentId, tagName, value, TagQuality.Good, SimTime));
     }
 
     /// <summary>记录一条日志。</summary>

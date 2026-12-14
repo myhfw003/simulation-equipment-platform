@@ -6,4 +6,7 @@
     <ProjectReference Include="..\SimYard.Core\SimYard.Core.csproj" />
     <ProjectReference Include="..\SimYard.Protocols.Abstractions\SimYard.Protocols.Abstractions.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SimYard.Protocols.ModbusTcp.Tests" />
+  </ItemGroup>
 </Project>
