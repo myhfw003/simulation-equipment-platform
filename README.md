@@ -10,7 +10,7 @@
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
-| M0 | 打通最窄链路：仿真内核 + 温室模型 + Modbus TCP 从站 | 基本完成（内核、模型、从站、命令行入口、pymodbus 与 NModbus4 互操作矩阵已完成；Modbus Poll 手测待做） |
+| M0 | 打通最窄链路：仿真内核 + 温室模型 + Modbus TCP 从站 | 基本完成（内核、模型、从站、命令行入口、pymodbus 与 NModbus4 互操作矩阵已完成；Modbus Poll 手测改为 Linux 等价方案，见 docs/07；与真实仪表的点表核对待做） |
 | M1 | 多用户隔离 + MQTT + 运行实例管理 | 已完成（MQTT 协议层、运行实例管理、端口池与配额、归属校验、Cookie 认证与三角色、账号 CSV 导入、存储层、场景模板存储、Modbus 激活绑定 IP 含自动撤销、审计日志、设备断线重连、MQTT 3.1.1 兼容） |
 | M2 | Web 控制台 | 未开始 |
 | M3 | 可发布 v0.1：部署、文档、示例、CI | 未开始 |
@@ -24,6 +24,7 @@
 | [MVP 计划](docs/03-MVP计划.md) | 里程碑与验收标准、不做清单、设备库路线图、贡献路径 |
 | [Modbus 互操作测试报告](docs/05-互操作测试报告.md) | 第三方客户端（pymodbus、NModbus4）互操作结果与已修正的问题 |
 | [MQTT 接入验证](docs/06-MQTT接入验证.md) | MQTT 协议层的自动化用例、端到端验证与尚未覆盖项 |
+| [Modbus 手测与点表核对](docs/07-Modbus手测与点表核对.md) | 没有 Windows 时用什么替代 Modbus Poll，以及与真实仪表核对寄存器点表的清单 |
 
 ## 开发环境
 
@@ -41,6 +42,13 @@ cd web && npm install && npm run dev   # 开发服务器在 5173，API 代理到
 # 互操作：用第三方客户端验证 Modbus 从站（脚本自行拉起从站）
 pip install pymodbus
 python tests/interop/python/interop_pymodbus.py
+```
+
+没有 Windows 时，用自带的浏览器脚本代替 Modbus Poll（持续轮询 + 随手写点）：
+
+```bash
+pip install pymodbus
+python samples/python-pymodbus/modbus_browser.py --host 127.0.0.1 --port 1502
 ```
 
 ### 跑一个仿真实例
