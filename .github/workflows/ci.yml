@@ -39,3 +39,21 @@ jobs:
         run: npm ci
       - name: 类型检查与构建
         run: npm run build
+
+  interop:
+    name: Modbus 互操作（pymodbus）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装 pymodbus
+        run: pip install pymodbus
+      - name: 运行互操作脚本
+        run: python tests/interop/python/interop_pymodbus.py
+        env:
+          SIMYARD_PROJECT: src/SimYard.Host

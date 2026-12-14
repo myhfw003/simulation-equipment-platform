@@ -121,6 +121,22 @@ public sealed class GreenhouseCausalityTests
     }
 
     [Fact]
+    public void 写入立即生效_但设备反应在下一仿真步()
+    {
+        var harness = new GreenhouseHarness();
+        harness.Write("fan", "run", 1);
+
+        // 点位值立即更新。
+        Assert.Equal(1, harness.Read("fan", "run"));
+
+        // 但设备的行为还没反应，要等下一个仿真步。
+        Assert.Equal(0, harness.Fan.ActualSpeed);
+
+        harness.Advance(0.1);
+        Assert.True(harness.Fan.ActualSpeed > 0);
+    }
+
+    [Fact]
     public void 风机转速按爬升时间跟上给定值()
     {
         var harness = new GreenhouseHarness();

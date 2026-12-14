@@ -4,7 +4,7 @@ using SimYard.Core.Engine;
 namespace SimYard.Protocols.Abstractions;
 
 /// <summary>
-/// 运行实例在协议层看到的句柄。适配器通过它访问引擎、点位、绑定配置与命令队列。
+/// 运行实例在协议层看到的句柄。适配器通过它访问引擎、点位、绑定配置与写入入口。
 /// </summary>
 public sealed class RunContext
 {
@@ -26,7 +26,7 @@ public sealed class RunContext
     /// <summary>对外公布的连接信息。</summary>
     public required RunConnectionInfo ConnectionInfo { get; init; }
 
-    /// <summary>提交一条点位写入。命令在下一个仿真步生效。</summary>
+    /// <summary>提交一条点位写入。点位值立即生效，设备在下一个仿真步反应。</summary>
     public void EnqueueWrite(string componentId, string tagName, double value, string source) =>
         Engine.EnqueueWrite(new TagWriteCommand(componentId, tagName, value, source));
 

@@ -12,7 +12,7 @@ namespace SimYard.Protocols.ModbusTcp;
 /// <remarks>
 /// <para>实现的功能码：01 / 02 / 03 / 04 / 05 / 06 / 0F / 10。</para>
 /// <para>寄存器不落一份内存副本，按需从点位现算，因此写入外部程序后不需要额外同步。</para>
-/// <para>写入经命令队列提交，在下一个仿真步生效（最多一个步长，100ms）。</para>
+/// <para>写入立即生效（读回即为新值，符合 Modbus 语义），设备的行为反应在下一个仿真步。</para>
 /// </remarks>
 public sealed class ModbusTcpAdapter : IProtocolAdapter
 {

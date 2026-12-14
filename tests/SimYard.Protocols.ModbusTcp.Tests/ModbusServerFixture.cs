@@ -45,6 +45,11 @@ internal sealed class ModbusServerFixture : IAsyncDisposable
                     ComponentId = "device", TagName = "fanRun",
                     Area = RegisterArea.Coil, StartAddress = 0,
                 },
+                new RegisterBinding
+                {
+                    ComponentId = "device", TagName = "pumpRun",
+                    Area = RegisterArea.Coil, StartAddress = 1,
+                },
             ],
         };
 

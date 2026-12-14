@@ -37,20 +37,15 @@ public sealed class EngineTests
     }
 
     [Fact]
-    public void 外部写入在下一个仿真步生效()
+    public void 外部写入立即生效_读回即为新值()
     {
         var engine = new SimulationEngine(0.1, Start);
         engine.Add(new SetpointComponent("setpoint"));
 
         engine.EnqueueWrite(new TagWriteCommand("setpoint", "target", 42, "test"));
 
-        // 写入尚未消费。
-        Assert.False(engine.TryGetTagValue("setpoint", "target", out var before) && before == 42);
-
-        engine.Advance(1);
-
-        Assert.True(engine.TryGetTagValue("setpoint", "target", out var after));
-        Assert.Equal(42, after);
+        Assert.True(engine.TryGetTagValue("setpoint", "target", out var value));
+        Assert.Equal(42, value);
     }
 
     [Fact]

@@ -35,6 +35,10 @@ dotnet test SimYard.slnx
 
 # 前端
 cd web && npm install && npm run dev   # 开发服务器在 5173，API 代理到 8080
+
+# 互操作：用第三方客户端验证 Modbus 从站（脚本自行拉起从站）
+pip install pymodbus
+python tests/interop/python/interop_pymodbus.py
 ```
 
 ### 跑一个仿真实例

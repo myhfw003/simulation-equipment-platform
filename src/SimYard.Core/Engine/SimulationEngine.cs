@@ -8,8 +8,8 @@ namespace SimYard.Core.Engine;
 /// </summary>
 /// <remarks>
 /// <para>线程模型：只有一个调度线程调用 <see cref="Advance"/>；协议线程通过 <see cref="EnqueueWrite"/>
-/// 提交写入，通过 <see cref="Snapshot"/> 读取当前值。</para>
-/// <para>推进顺序：消费命令队列 → 各组件计算输出 → 提交信号并重建输入 → 各组件推进内部状态 → 仿真时间前进一个步长。</para>
+/// 提交写入（点位值立即生效），通过 <see cref="Snapshot"/> 读取当前值。</para>
+/// <para>推进顺序：各组件计算输出 → 提交信号并重建输入 → 各组件推进内部状态 → 仿真时间前进一个步长。</para>
 /// <para>组件之间不需要拓扑排序：反馈信号滞后一个步长，闭环因此天然可用。</para>
 /// </remarks>
 public sealed class SimulationEngine
@@ -30,7 +30,6 @@ public sealed class SimulationEngine
     private readonly Dictionary<(string ComponentId, string Port), double> _published = [];
     private readonly Dictionary<(string ComponentId, string Port), double> _pending = [];
 
-    private readonly Queue<TagWriteCommand> _commands = [];
     private readonly List<TagState> _changedTags = [];
 
     /// <summary>点位值发生变化时触发。订阅方不得在回调内同步调用引擎的写方法。</summary>
@@ -120,15 +119,51 @@ public sealed class SimulationEngine
         }
     }
 
-    /// <summary>提交一条外部写入。命令在下一个仿真步开头生效。</summary>
+    /// <summary>
+    /// 提交一条外部写入。
+    /// </summary>
+    /// <remarks>
+    /// 点位值立即更新，外部紧接着读回就是新值——这符合 Modbus 语义（写成功响应即表示已写入）。
+    /// 设备对写入的**行为反应**发生在下一个仿真步，最多滞后一个步长（100ms）。
+    /// </remarks>
     public void EnqueueWrite(TagWriteCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
 
+        TagState? changed = null;
+
         lock (_gate)
         {
-            _commands.Enqueue(command);
+            changed = TryApplyWrite(command);
+            if (changed is not null)
+            {
+                _changedTags.Add(changed);
+            }
         }
+
+        if (changed is not null)
+        {
+            TagChanged?.Invoke(changed);
+        }
+    }
+
+    private TagState? TryApplyWrite(TagWriteCommand command)
+    {
+        var key = Key(command.ComponentId, command.TagName);
+        if (!_tagDefinitions.TryGetValue(key, out var tag))
+        {
+            Logged?.Invoke(command.ComponentId, "Warn", $"写入未声明的点位：{command.TagName}");
+            return null;
+        }
+
+        if (tag.Access == TagAccess.Read)
+        {
+            Logged?.Invoke(command.ComponentId, "Warn", $"点位 {command.TagName} 是只读的测量值，忽略外部写入。");
+            return null;
+        }
+
+        SetTagValue(command.ComponentId, command.TagName, command.Value);
+        return new TagState(command.ComponentId, command.TagName, command.Value, TagQuality.Good, SimTime);
     }
 
     /// <summary>读取当前全部点位的状态快照。</summary>
@@ -185,7 +220,6 @@ public sealed class SimulationEngine
 
         lock (_gate)
         {
-            ApplyPendingCommands();
             changed = [];
 
             foreach (var component in _components)
@@ -217,33 +251,6 @@ public sealed class SimulationEngine
         foreach (var state in changed)
         {
             TagChanged?.Invoke(state);
-        }
-    }
-
-    private void ApplyPendingCommands()
-    {
-        while (_commands.TryDequeue(out var command))
-        {
-            var key = Key(command.ComponentId, command.TagName);
-            if (!_tagDefinitions.TryGetValue(key, out var tag))
-            {
-                Logged?.Invoke(command.ComponentId, "Warn", $"写入未声明的点位：{command.TagName}");
-                continue;
-            }
-
-            if (tag.Access == TagAccess.Read)
-            {
-                Logged?.Invoke(command.ComponentId, "Warn", $"点位 {command.TagName} 是只读的测量值，忽略外部写入。");
-                continue;
-            }
-
-            SetTagValue(command.ComponentId, command.TagName, command.Value);
-            _changedTags.Add(new TagState(
-                command.ComponentId,
-                command.TagName,
-                command.Value,
-                TagQuality.Good,
-                SimTime));
         }
     }
 

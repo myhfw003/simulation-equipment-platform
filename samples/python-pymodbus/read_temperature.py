@@ -4,6 +4,8 @@
     pip install pymodbus
     python read_temperature.py --host 127.0.0.1 --port 1502 --limit 30
 
+注意：pymodbus 3.10 起单元号参数由 slave 改名为 device_id，旧版本请相应调整。
+
 寄存器表（M0 温室场景，见 docs/01-需求规格.md §7.4）：
     40001  保持寄存器 int16  温度 ×0.1℃
     40002  保持寄存器 uint16 湿度 ×0.1%RH
@@ -25,7 +27,7 @@ FAN_RUN_COIL = 0
 
 def read_once(client: ModbusTcpClient):
     """读 40001~40004，返回温度、湿度、实际转速。"""
-    result = client.read_holding_registers(TEMPERATURE_ADDRESS, count=4, slave=1)
+    result = client.read_holding_registers(TEMPERATURE_ADDRESS, count=4, device_id=1)
     if result.isError():
         raise RuntimeError(f"读取失败：{result}")
 
@@ -35,7 +37,7 @@ def read_once(client: ModbusTcpClient):
 
 def start_fan(client: ModbusTcpClient) -> None:
     """写线圈 00001 = ON。"""
-    result = client.write_coil(FAN_RUN_COIL, True, slave=1)
+    result = client.write_coil(FAN_RUN_COIL, True, device_id=1)
     if result.isError():
         raise RuntimeError(f"写线圈失败：{result}")
 

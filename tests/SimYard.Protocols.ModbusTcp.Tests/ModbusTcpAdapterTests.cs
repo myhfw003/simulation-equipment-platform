@@ -34,7 +34,7 @@ public sealed class ModbusTcpAdapterTests
     }
 
     [Fact]
-    public async Task 写单个线圈后在下一个仿真步生效()
+    public async Task 写单个线圈后立即读回是新值()
     {
         await using var fixture = new ModbusServerFixture();
         await using var client = await fixture.ConnectAsync();
@@ -43,14 +43,9 @@ public sealed class ModbusTcpAdapterTests
 
         Assert.Equal(0x05, pdu[0]);
 
-        // 写入进入命令队列，尚未生效。
-        Assert.True(fixture.Engine.TryGetTagValue("device", "fanRun", out var before));
-        Assert.Equal(0, before);
-
-        fixture.Engine.Advance(1);
-
-        Assert.True(fixture.Engine.TryGetTagValue("device", "fanRun", out var after));
-        Assert.Equal(1, after);
+        // 写响应即表示已写入：紧接着读回就是新值（Modbus 语义）。
+        Assert.True(fixture.Engine.TryGetTagValue("device", "fanRun", out var value));
+        Assert.Equal(1, value);
     }
 
     [Fact]

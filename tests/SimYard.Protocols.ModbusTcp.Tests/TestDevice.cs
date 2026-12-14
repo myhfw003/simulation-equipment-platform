@@ -48,6 +48,7 @@ internal sealed class TestDevice : IComponent
 
         // 给定值：外部写、设备读。
         _context.DeclareTag(new Tag { Name = "fanRun", DisplayName = "风机启停", DataType = DataType.Bool, Access = TagAccess.Write });
+        _context.DeclareTag(new Tag { Name = "pumpRun", DisplayName = "水泵启停", DataType = DataType.Bool, Access = TagAccess.Write });
         _context.DeclareTag(new Tag { Name = "fanSpeed", DisplayName = "风机转速", DataType = DataType.UInt16, Access = TagAccess.Write });
 
         _context.WriteTag("temperature", 25.3);
