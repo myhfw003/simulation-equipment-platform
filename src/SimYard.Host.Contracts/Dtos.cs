@@ -23,6 +23,23 @@ public sealed record UserDto(string UserName, string DisplayName, string Role);
 /// <param name="SceneTemplateId">场景模板 Id，留空则用内置温室模板。</param>
 public sealed record CreateRunRequest(string? Name, int? SceneTemplateId);
 
+/// <summary>一条审计记录。</summary>
+/// <param name="OccurredAt">发生时间。</param>
+/// <param name="UserId">操作者。</param>
+/// <param name="Action">操作名。</param>
+/// <param name="TargetType">对象类型。</param>
+/// <param name="TargetId">对象 Id。</param>
+/// <param name="Detail">补充说明。</param>
+/// <param name="IpAddress">来源 IP。</param>
+public sealed record AuditEntryDto(
+    DateTimeOffset OccurredAt,
+    string UserId,
+    string Action,
+    string TargetType,
+    string TargetId,
+    string Detail,
+    string IpAddress);
+
 /// <summary>场景模板摘要。</summary>
 /// <param name="Id">模板 Id。</param>
 /// <param name="Name">模板名称。</param>

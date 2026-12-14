@@ -16,13 +16,11 @@ if (ConsoleSimulation.IsRequested(args))
 
 var builder = WebApplication.CreateBuilder(args);
 
-var databaseOptions = new DatabaseOptions
-{
-    Provider = builder.Configuration["Database:Provider"] ?? "Sqlite",
-    ConnectionString = builder.Configuration.GetConnectionString("SimYard") ?? "Data Source=simyard.db",
-};
+// provider 在注册时就要定下来（迁移按 provider 生成），连接串在服务解析时才读。
+var databaseProvider = builder.Configuration["Database:Provider"] ?? "Sqlite";
+var usePostgreSql = new DatabaseOptions { Provider = databaseProvider }.UsePostgreSql;
 
-builder.Services.AddSimYardStorage(databaseOptions);
+builder.Services.AddSimYardStorage(usePostgreSql);
 
 builder.Services
     .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)

@@ -49,6 +49,7 @@ public static class SceneTemplatesApi
     private static async Task<IResult> CreateAsync(
         HttpContext context,
         SceneTemplateService templates,
+        AuditService audit,
         IHostEnvironment environment,
         CancellationToken cancellationToken)
     {
@@ -76,6 +77,15 @@ public static class SceneTemplatesApi
             json,
             owner,
             isPublic: true,
+            cancellationToken);
+
+        await audit.RecordAsync(
+            "scene-template.create",
+            owner,
+            "scene-template",
+            record.Id.ToString(),
+            template.Name,
+            SourceIp(context),
             cancellationToken);
 
         return Results.Created($"/api/scene-templates/{record.Id}", ToSummary(record));
@@ -155,12 +165,36 @@ public static class SceneTemplatesApi
         return Results.Ok(ToSummary(updated!));
     }
 
-    private static async Task<IResult> DeleteAsync(int id, SceneTemplateService templates)
+    private static async Task<IResult> DeleteAsync(
+        int id,
+        HttpContext context,
+        SceneTemplateService templates,
+        AuditService audit,
+        CancellationToken cancellationToken)
     {
-        return await templates.DeleteAsync(id)
-            ? Results.NoContent()
-            : Results.NotFound();
+        var deleted = await templates.DeleteAsync(id, cancellationToken);
+        if (!deleted)
+        {
+            return Results.NotFound();
+        }
+
+        await audit.RecordAsync(
+            "scene-template.delete",
+            context.User.Identity?.Name,
+            "scene-template",
+            id.ToString(),
+            null,
+            SourceIp(context),
+            cancellationToken);
+
+        return Results.NoContent();
     }
+
+    /// <summary>来源 IP。</summary>
+    private static string SourceIp(HttpContext context) =>
+        context.Connection.RemoteIpAddress?.ToString()
+        ?? context.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
+        ?? string.Empty;
 
     private static bool IsTeacher(HttpContext context) =>
         context.User.IsInRole(nameof(UserRole.Admin)) || context.User.IsInRole(nameof(UserRole.Teacher));

@@ -30,12 +30,14 @@ public static class RunsApi
         HttpContext context,
         RunManager manager,
         SceneTemplateService templates,
+        AuditService audit,
         IHostEnvironment environment,
         CancellationToken cancellationToken)
     {
         var owner = CurrentUserResolver.Resolve(context, environment);
         if (owner is null)
         {
+            await audit.RecordAsync("run.create.denied", null, "run", null, "未登录", SourceIp(context), cancellationToken);
             return Results.Unauthorized();
         }
 
@@ -46,6 +48,15 @@ public static class RunsApi
             var template = await ResolveTemplateAsync(request?.SceneTemplateId, templates, owner);
 
             var run = await manager.CreateAsync(owner, request?.Name ?? template.Name, template, cancellationToken);
+            await audit.RecordAsync(
+                "run.create",
+                owner,
+                "run",
+                run.Id,
+                $"端口 {run.Port}",
+                SourceIp(context),
+                cancellationToken);
+
             return Results.Created($"/api/runs/{run.Id}", ToDetail(run));
         }
         catch (InvalidOperationException exception)
@@ -138,7 +149,9 @@ public static class RunsApi
         string runId,
         HttpContext context,
         RunManager manager,
-        IHostEnvironment environment)
+        AuditService audit,
+        IHostEnvironment environment,
+        CancellationToken cancellationToken)
     {
         var owner = CurrentUserResolver.Resolve(context, environment);
         if (owner is null)
@@ -147,7 +160,14 @@ public static class RunsApi
         }
 
         var stopped = await manager.StopAsync(owner, runId);
-        return stopped ? Results.NoContent() : Results.NotFound();
+        if (!stopped)
+        {
+            await audit.RecordAsync("run.stop.denied", owner, "run", runId, "不是自己的实例", SourceIp(context), cancellationToken);
+            return Results.NotFound();
+        }
+
+        await audit.RecordAsync("run.stop", owner, "run", runId, null, SourceIp(context), cancellationToken);
+        return Results.NoContent();
     }
 
     /// <summary>取场景模板。未指定时用内置的温室模板。</summary>
@@ -181,7 +201,9 @@ public static class RunsApi
         string runId,
         HttpContext context,
         RunManager manager,
-        IHostEnvironment environment)
+        AuditService audit,
+        IHostEnvironment environment,
+        CancellationToken cancellationToken)
     {
         var owner = CurrentUserResolver.Resolve(context, environment);
         if (owner is null)
@@ -197,10 +219,19 @@ public static class RunsApi
 
         if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
         {
+            await audit.RecordAsync("run.activate.denied", owner, "run", runId, null, SourceIp(context), cancellationToken);
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
         await run.ActivateAsync(SourceIp(context));
+        await audit.RecordAsync(
+            "run.activate",
+            owner,
+            "run",
+            runId,
+            $"绑定 IP {SourceIp(context)}",
+            SourceIp(context),
+            cancellationToken);
 
         return Results.Ok(new ConnectionActivationDto(
             run.Id,
@@ -214,7 +245,9 @@ public static class RunsApi
         string runId,
         HttpContext context,
         RunManager manager,
-        IHostEnvironment environment)
+        AuditService audit,
+        IHostEnvironment environment,
+        CancellationToken cancellationToken)
     {
         var owner = CurrentUserResolver.Resolve(context, environment);
         if (owner is null)
@@ -230,10 +263,12 @@ public static class RunsApi
 
         if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
         {
+            await audit.RecordAsync("run.deactivate.denied", owner, "run", runId, null, SourceIp(context), cancellationToken);
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
         await run.DeactivateAsync();
+        await audit.RecordAsync("run.deactivate", owner, "run", runId, null, SourceIp(context), cancellationToken);
 
         return Results.Ok(new ConnectionActivationDto(
             run.Id,

@@ -19,6 +19,8 @@ public static class AuthApi
         group.MapPost("/auth/logout", LogoutAsync);
         group.MapGet("/me", GetMe);
         // .NET 10 没有 RequireRole 端点扩展，用 AuthorizeAttribute 指定角色。
+        group.MapGet("/admin/audit", ListAudit)
+            .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
         group.MapGet("/admin/users", ListUsers)
             .RequireAuthorization(new AuthorizeAttribute { Roles = UserRole.Admin.ToString() });
         group.MapPost("/admin/users/import", ImportUsers)
@@ -31,6 +33,7 @@ public static class AuthApi
     private static async Task<IResult> LoginAsync(
         HttpContext context,
         AccountService accounts,
+        AuditService audit,
         CancellationToken cancellationToken)
     {
         var request = await context.Request.ReadFromJsonAsync<LoginRequest>(cancellationToken);
@@ -44,6 +47,15 @@ public static class AuthApi
         if (user is null)
         {
             // 账号不存在与密码错误返回同样的结果，不暴露账号是否存在。
+            await audit.RecordAsync(
+                "auth.login.failed",
+                request.UserName,
+                "user",
+                request.UserName,
+                "用户名或密码错误",
+                SourceIp(context),
+                cancellationToken);
+
             return Results.Unauthorized();
         }
 
@@ -59,6 +71,15 @@ public static class AuthApi
             CookieAuthenticationDefaults.AuthenticationScheme,
             new ClaimsPrincipal(identity),
             new AuthenticationProperties { IsPersistent = false });
+
+        await audit.RecordAsync(
+            "auth.login",
+            user.UserName,
+            "user",
+            user.UserName,
+            user.Role.ToString(),
+            SourceIp(context),
+            cancellationToken);
 
         return Results.Ok(new UserDto(user.UserName, user.DisplayName, user.Role.ToString()));
     }
@@ -83,6 +104,24 @@ public static class AuthApi
         return Results.Ok(new UserDto(user, user, role));
     }
 
+    /// <summary>审计记录。按时间倒序，管理员才能看。</summary>
+    private static async Task<IResult> ListAudit(AuditService audit, CancellationToken cancellationToken)
+    {
+        var entries = await audit.ListAsync(200, cancellationToken);
+        var result = entries
+            .Select(entry => new AuditEntryDto(
+                new DateTimeOffset(DateTime.SpecifyKind(entry.OccurredAt, DateTimeKind.Utc)),
+                entry.UserId,
+                entry.Action,
+                entry.TargetType,
+                entry.TargetId,
+                entry.Detail,
+                entry.IpAddress))
+            .ToList();
+
+        return Results.Ok(result);
+    }
+
     private static async Task<IResult> ListUsers(AccountService accounts, CancellationToken cancellationToken)
     {
         var users = await accounts.ListAsync(cancellationToken);
@@ -100,6 +139,7 @@ public static class AuthApi
     private static async Task<IResult> ImportUsers(
         HttpContext context,
         AccountService accounts,
+        AuditService audit,
         CancellationToken cancellationToken)
     {
         using var reader = new StreamReader(context.Request.Body);
@@ -116,8 +156,24 @@ public static class AuthApi
         }
 
         var result = await accounts.ImportAsync(rows, cancellationToken);
+
+        await audit.RecordAsync(
+            "user.import",
+            context.User.Identity?.Name,
+            "user",
+            string.Empty,
+            $"新建 {result.Created}，跳过 {result.Skipped}，失败 {result.Failed}",
+            SourceIp(context),
+            cancellationToken);
+
         return Results.Ok(result);
     }
+
+    /// <summary>来源 IP。</summary>
+    private static string SourceIp(HttpContext context) =>
+        context.Connection.RemoteIpAddress?.ToString()
+        ?? context.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
+        ?? string.Empty;
 
     /// <summary>解析 CSV。用的是朴素的按逗号切分，不支持带引号的字段。</summary>
     private static List<AccountImportRow> ParseCsv(string csv)

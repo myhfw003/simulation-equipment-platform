@@ -57,6 +57,9 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
     /// <summary>场景模板。</summary>
     public DbSet<SceneTemplateRecord> SceneTemplates => Set<SceneTemplateRecord>();
 
+    /// <summary>审计记录。</summary>
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureModel(modelBuilder);
 
@@ -81,5 +84,15 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         template.Property(item => item.Json).HasColumnType("TEXT");
         template.Property(item => item.OwnerId).HasMaxLength(64);
         template.HasIndex(item => item.Name);
+
+        var audit = modelBuilder.Entity<AuditEntry>();
+        audit.HasKey(item => item.Id);
+        audit.Property(item => item.UserId).HasMaxLength(64);
+        audit.Property(item => item.Action).HasMaxLength(64);
+        audit.Property(item => item.TargetType).HasMaxLength(32);
+        audit.Property(item => item.TargetId).HasMaxLength(128);
+        audit.Property(item => item.Detail).HasMaxLength(512);
+        audit.Property(item => item.IpAddress).HasMaxLength(64);
+        audit.HasIndex(item => item.OccurredAt);
     }
 }

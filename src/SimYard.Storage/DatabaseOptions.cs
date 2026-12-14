@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace SimYard.Storage;
@@ -23,37 +24,38 @@ public sealed record DatabaseOptions
 public static class StorageServiceCollectionExtensions
 {
     /// <summary>注册数据库上下文与账号服务。</summary>
-    public static IServiceCollection AddSimYardStorage(
-        this IServiceCollection services,
-        DatabaseOptions options)
+    /// <param name="services">服务集合。</param>
+    /// <param name="usePostgreSql">是否用 PostgreSQL。</param>
+    /// <remarks>
+    /// <para>provider 在注册时就要定下来：EF Core 的迁移是按 provider 生成的，
+    /// PostgreSQL 用自己的上下文与自己的迁移。</para>
+    /// <para>连接串则在服务解析时才读。Program 顶层读 builder.Configuration
+    /// 拿不到宿主构建后追加的配置源（集成测试就是通过 ConfigureAppConfiguration
+    /// 注入的），而连接串恰恰是每个测试都不一样的那个。</para>
+    /// </remarks>
+    public static IServiceCollection AddSimYardStorage(this IServiceCollection services, bool usePostgreSql)
     {
-        if (options.UsePostgreSql)
+        if (usePostgreSql)
         {
-            // PostgreSQL 用自己的上下文与自己的迁移：迁移是按 provider 生成的，
-            // SQLite 的 INTEGER 与 PostgreSQL 的 integer 不能共用一份。
-            services.AddDbContext<PostgresAppDbContext>(builder => builder.UseNpgsql(options.ConnectionString));
+            services.AddDbContext<PostgresAppDbContext>((provider, builder) =>
+                builder.UseNpgsql(ConnectionString(provider)));
             services.AddScoped<AppDbContext>(provider => provider.GetRequiredService<PostgresAppDbContext>());
         }
         else
         {
-            services.AddDbContext<AppDbContext>(builder => builder.UseSqlite(options.ConnectionString));
+            services.AddDbContext<AppDbContext>((provider, builder) =>
+                builder.UseSqlite(ConnectionString(provider)));
         }
 
         services.AddScoped<AccountService>();
         services.AddScoped<SceneTemplateService>();
+        services.AddScoped<AuditService>();
         return services;
     }
 
-    /// <summary>按配置装配 DbContext。测试里也直接用这个方法。</summary>
-    public static void Configure(DbContextOptionsBuilder builder, DatabaseOptions options)
+    private static string ConnectionString(IServiceProvider provider)
     {
-        if (options.UsePostgreSql)
-        {
-            builder.UseNpgsql(options.ConnectionString);
-        }
-        else
-        {
-            builder.UseSqlite(options.ConnectionString);
-        }
+        var configuration = provider.GetRequiredService<IConfiguration>();
+        return configuration.GetConnectionString("SimYard") ?? "Data Source=simyard.db";
     }
 }
