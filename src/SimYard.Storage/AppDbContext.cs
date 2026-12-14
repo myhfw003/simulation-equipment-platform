@@ -54,6 +54,9 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
     /// <summary>账号。</summary>
     public DbSet<UserAccount> Users => Set<UserAccount>();
 
+    /// <summary>场景模板。</summary>
+    public DbSet<SceneTemplateRecord> SceneTemplates => Set<SceneTemplateRecord>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureModel(modelBuilder);
 
@@ -71,5 +74,12 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         user.Property(item => item.PasswordHash).HasMaxLength(256);
         user.Property(item => item.Role).HasConversion<int>();
         user.Property(item => item.Source).HasMaxLength(32);
+
+        var template = modelBuilder.Entity<SceneTemplateRecord>();
+        template.HasKey(item => item.Id);
+        template.Property(item => item.Name).HasMaxLength(128);
+        template.Property(item => item.Json).HasColumnType("TEXT");
+        template.Property(item => item.OwnerId).HasMaxLength(64);
+        template.HasIndex(item => item.Name);
     }
 }

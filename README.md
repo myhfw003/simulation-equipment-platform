@@ -11,7 +11,7 @@
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
 | M0 | 打通最窄链路：仿真内核 + 温室模型 + Modbus TCP 从站 | 基本完成（内核、模型、从站、命令行入口、pymodbus 与 NModbus4 互操作矩阵已完成；Modbus Poll 手测待做） |
-| M1 | 多用户隔离 + MQTT + 运行实例管理 | 进行中（MQTT 协议层、运行实例的创建 / 查询 / 停止、端口池、配额与归属校验、Cookie 认证与三角色、账号 CSV 导入、存储层已完成；场景模板存储、审计日志、激活绑定 IP 未开始） |
+| M1 | 多用户隔离 + MQTT + 运行实例管理 | 进行中（MQTT 协议层、运行实例的创建 / 查询 / 停止、端口池、配额与归属校验、Cookie 认证与三角色、账号 CSV 导入、存储层、场景模板存储已完成；审计日志、激活绑定 IP 未开始） |
 | M2 | Web 控制台 | 未开始 |
 | M3 | 可发布 v0.1：部署、文档、示例、CI | 未开始 |
 
@@ -107,7 +107,11 @@ curl -c cookies.txt -X POST http://localhost:8080/api/auth/login \
 curl -b cookies.txt -X POST http://localhost:8080/api/admin/users/import \
   --data-binary $'s001,张三,stu123,student\ns002,李四,stu123,student'
 
-# 创建实例（当前只有内置的温室模板）
+# 教师下发自定义场景模板（教师或管理员身份）
+curl -b cookies.txt -X POST http://localhost:8080/api/scene-templates \
+  -H 'Content-Type: application/json' -d @scene-template.json
+
+# 创建实例（sceneTemplateId 留空则用内置的温室模板）
 curl -b cookies.txt -X POST http://localhost:8080/api/runs \
   -H 'Content-Type: application/json' -d '{"name":"一班温室"}'
 

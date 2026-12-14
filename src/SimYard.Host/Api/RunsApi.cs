@@ -1,6 +1,8 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Http.HttpResults;
 using SimYard.Host.Contracts;
 using SimYard.Host.Simulation;
+using SimYard.Storage;
 using SimYard.Scenes;
 
 namespace SimYard.Host.Api;
@@ -25,6 +27,7 @@ public static class RunsApi
     private static async Task<IResult> CreateAsync(
         HttpContext context,
         RunManager manager,
+        SceneTemplateService templates,
         IHostEnvironment environment,
         CancellationToken cancellationToken)
     {
@@ -36,17 +39,24 @@ public static class RunsApi
 
         var request = await context.Request.ReadFromJsonAsync<CreateRunRequest>(cancellationToken);
 
-        // 目前只有内置的温室模板；场景模板存储落地后按 SceneTemplateId 查找。
-        var template = GreenhouseTemplate.CreateDefault(request?.SceneTemplateId);
-
         try
         {
+            var template = await ResolveTemplateAsync(request?.SceneTemplateId, templates, owner);
+
             var run = await manager.CreateAsync(owner, request?.Name ?? template.Name, template, cancellationToken);
             return Results.Created($"/api/runs/{run.Id}", ToDetail(run));
         }
         catch (InvalidOperationException exception)
         {
             return Results.Problem(exception.Message, statusCode: StatusCodes.Status409Conflict);
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return Results.NotFound(exception.Message);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
     }
 
@@ -136,6 +146,32 @@ public static class RunsApi
 
         var stopped = await manager.StopAsync(owner, runId);
         return stopped ? Results.NoContent() : Results.NotFound();
+    }
+
+    /// <summary>取场景模板。未指定时用内置的温室模板。</summary>
+    private static async Task<SceneTemplate> ResolveTemplateAsync(
+        int? sceneTemplateId,
+        SceneTemplateService templates,
+        string owner)
+    {
+        if (sceneTemplateId is null)
+        {
+            return GreenhouseTemplate.CreateDefault();
+        }
+
+        var record = await templates.FindAsync(sceneTemplateId.Value);
+        if (record is null)
+        {
+            throw new KeyNotFoundException($"场景模板 {sceneTemplateId} 不存在");
+        }
+
+        if (!record.IsPublic && !record.OwnerId.Equals(owner, StringComparison.Ordinal))
+        {
+            throw new UnauthorizedAccessException("无权使用该场景模板");
+        }
+
+        var template = JsonSerializer.Deserialize<SceneTemplate>(record.Json, SceneTemplateSerializer.Options);
+        return template ?? throw new InvalidOperationException($"场景模板 {sceneTemplateId} 已损坏");
     }
 
     private static RunDetail ToDetail(RunInstance run) => new(

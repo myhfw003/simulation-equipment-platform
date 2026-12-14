@@ -104,6 +104,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 
 app.MapAuthEndpoints();
+app.MapSceneTemplateEndpoints();
 app.MapRunEndpoints();
 
 app.MapHub<RunHub>("/hubs/run");

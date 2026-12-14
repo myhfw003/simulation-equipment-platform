@@ -57,12 +57,16 @@ public class TestHostFactory : WebApplicationFactory<Program>
     }
 
     /// <summary>以管理员身份导入一个学生账号，返回登录名。</summary>
-    public async Task<string> ImportStudentAsync(string displayName = "学生", string password = "student123")
+    public Task<string> ImportStudentAsync(string displayName = "学生", string password = "student123") =>
+        ImportUserAsync(displayName, password, "student");
+
+    /// <summary>以管理员身份导入一个指定角色的账号，返回登录名。</summary>
+    public async Task<string> ImportUserAsync(string displayName, string password, string role)
     {
         using var admin = await LoginAsync("admin", AdminPassword);
-        var userName = $"s-{Guid.NewGuid():N}";
+        var userName = $"u-{Guid.NewGuid():N}";
 
-        var csv = $"用户名,显示名,初始密码,角色\n{userName},{displayName},{password},student\n";
+        var csv = $"用户名,显示名,初始密码,角色\n{userName},{displayName},{password},{role}\n";
         var response = await admin.PostAsync("/api/admin/users/import", new StringContent(csv));
         response.EnsureSuccessStatusCode();
 

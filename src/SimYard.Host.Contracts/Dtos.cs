@@ -21,7 +21,22 @@ public sealed record UserDto(string UserName, string DisplayName, string Role);
 /// <summary>创建运行实例的请求。</summary>
 /// <param name="Name">实例名称，留空则用模板名。</param>
 /// <param name="SceneTemplateId">场景模板 Id，留空则用内置温室模板。</param>
-public sealed record CreateRunRequest(string? Name, string? SceneTemplateId);
+public sealed record CreateRunRequest(string? Name, int? SceneTemplateId);
+
+/// <summary>场景模板摘要。</summary>
+/// <param name="Id">模板 Id。</param>
+/// <param name="Name">模板名称。</param>
+/// <param name="SchemaVersion">数据结构版本。</param>
+/// <param name="OwnerId">创建者。</param>
+/// <param name="IsPublic">是否对所有学生可见。</param>
+/// <param name="UpdatedAt">最后修改时间。</param>
+public sealed record SceneTemplateSummary(
+    int Id,
+    string Name,
+    int SchemaVersion,
+    string OwnerId,
+    bool IsPublic,
+    DateTimeOffset UpdatedAt);
 
 /// <summary>运行实例详情。</summary>
 /// <param name="Id">实例 Id。</param>
