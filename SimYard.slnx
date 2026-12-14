@@ -13,6 +13,7 @@
     <Project Path="tests/SimYard.Core.Tests/SimYard.Core.Tests.csproj" />
     <Project Path="tests/SimYard.Protocols.ModbusTcp.Tests/SimYard.Protocols.ModbusTcp.Tests.csproj" />
     <Project Path="tests/SimYard.DeviceTypes.Tests/SimYard.DeviceTypes.Tests.csproj" />
+    <Project Path="tests/SimYard.Protocols.Mqtt.Tests/SimYard.Protocols.Mqtt.Tests.csproj" />
     <Project Path="tests/SimYard.Host.IntegrationTests/SimYard.Host.IntegrationTests.csproj" />
   </Folder>
 </Solution>

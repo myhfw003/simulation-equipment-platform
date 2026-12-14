@@ -8,7 +8,7 @@ namespace SimYard.Core.Engine;
 /// </summary>
 /// <remarks>
 /// <para>线程模型：只有一个调度线程调用 <see cref="Advance"/>；协议线程通过 <see cref="EnqueueWrite"/>
-/// 提交写入（点位值立即生效），通过 <see cref="Snapshot"/> 读取当前值。</para>
+/// 提交写入（点位值立即生效），通过 <see cref="Snapshot(string)"/> 读取当前值。</para>
 /// <para>推进顺序：各组件计算输出 → 提交信号并重建输入 → 各组件推进内部状态 → 仿真时间前进一个步长。</para>
 /// <para>组件之间不需要拓扑排序：反馈信号滞后一个步长，闭环因此天然可用。</para>
 /// </remarks>
@@ -202,6 +202,27 @@ public sealed class SimulationEngine
 
             value = 0;
             return false;
+        }
+    }
+
+    /// <summary>读取某个组件的全部点位状态快照。</summary>
+    public IReadOnlyList<TagState> Snapshot(string componentId)
+    {
+        lock (_gate)
+        {
+            if (!_tagValuesByComponent.TryGetValue(componentId, out var values))
+            {
+                return [];
+            }
+
+            var result = new List<TagState>(values.Count);
+            foreach (var (tagName, value) in values)
+            {
+                var key = Key(componentId, tagName);
+                result.Add(new TagState(componentId, tagName, value, _tagQualities[key], _tagTimestamps[key]));
+            }
+
+            return result;
         }
     }
 

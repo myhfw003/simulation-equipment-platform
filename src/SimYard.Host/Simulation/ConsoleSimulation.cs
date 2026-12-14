@@ -1,14 +1,16 @@
+using System.Net;
 using SimYard.Core;
 using SimYard.Core.Engine;
 using SimYard.Protocols.Abstractions;
 using SimYard.Protocols.ModbusTcp;
+using SimYard.Protocols.Mqtt;
 using SimYard.Scenes;
 
 namespace SimYard.Host.Simulation;
 
 /// <summary>
-/// M0 的命令行形态：启动一个仿真实例与 Modbus 从站，按真实时间推进，
-/// 把连接信息与寄存器表打到控制台，学生程序即可接入。
+/// 命令行形态：启动一个仿真实例、Modbus 从站与内置 MQTT Broker，按真实时间推进，
+/// 把连接信息、寄存器表与主题表打到控制台，学生程序即可接入。
 /// </summary>
 internal static class ConsoleSimulation
 {
@@ -19,20 +21,38 @@ internal static class ConsoleSimulation
     /// <summary>运行命令行形态。</summary>
     public static async Task RunAsync(string[] args)
     {
-        var port = ParsePort(args);
+        var port = ParsePort(args, "--port", 1502);
+        var mqttPort = ParsePort(args, "--mqtt-port", 1883);
         var template = GreenhouseTemplate.CreateDefault();
         var scene = GreenhouseTemplate.CreateBuilder().Build(template);
+
+        var broker = new MqttBroker(new MqttBrokerOptions { Port = mqttPort, BoundAddress = IPAddress.Loopback });
+        await broker.StartAsync();
+        var credentials = broker.IssueCredentials("console");
 
         var run = new RunContext
         {
             RunId = "console",
             Engine = scene.Engine,
-            ConnectionInfo = new RunConnectionInfo { Host = "127.0.0.1", Port = port },
+            ConnectionInfo = new RunConnectionInfo
+            {
+                Host = "127.0.0.1",
+                Port = port,
+                MqttHost = "127.0.0.1",
+                MqttPort = broker.BoundPort,
+                MqttUserName = credentials.UserName,
+                MqttPassword = credentials.Password,
+                MqttTopicPrefix = credentials.TopicPrefix,
+            },
             RegisterBindings = scene.RegisterBindings,
+            MqttBindings = BuildMqttBindings(),
         };
 
         var adapter = new ModbusTcpAdapter();
         await adapter.StartAsync(run, CancellationToken.None);
+
+        var mqttAdapter = new MqttAdapter();
+        await mqttAdapter.StartAsync(run, CancellationToken.None);
 
         using var cancellation = new CancellationTokenSource();
         Console.CancelKeyPress += (_, eventArgs) =>
@@ -52,23 +72,36 @@ internal static class ConsoleSimulation
         }
         finally
         {
+            await mqttAdapter.DisposeAsync();
             await adapter.DisposeAsync();
+            await broker.DisposeAsync();
             await status;
         }
     }
 
-    private static int ParsePort(string[] args)
+    /// <summary>可接入 MQTT 的设备。组件 Id 即设备 Id。</summary>
+    private static IReadOnlyList<MqttBinding> BuildMqttBindings() =>
+    [
+        new MqttBinding { ComponentId = "th", DeviceId = "th" },
+        new MqttBinding { ComponentId = "fan", DeviceId = "fan" },
+        new MqttBinding { ComponentId = "heater", DeviceId = "heater" },
+        new MqttBinding { ComponentId = "shade", DeviceId = "shade" },
+        new MqttBinding { ComponentId = "valve", DeviceId = "valve" },
+        new MqttBinding { ComponentId = "lamp", DeviceId = "lamp" },
+    ];
+
+    private static int ParsePort(string[] args, string name, int fallback)
     {
         for (var i = 0; i < args.Length - 1; i++)
         {
-            if (args[i].Equals("--port", StringComparison.OrdinalIgnoreCase)
+            if (args[i].Equals(name, StringComparison.OrdinalIgnoreCase)
                 && int.TryParse(args[i + 1], out var port))
             {
                 return port;
             }
         }
 
-        return 1502;
+        return fallback;
     }
 
     private static void PrintConnectionInfo(RunContext run, int port)
@@ -78,6 +111,23 @@ internal static class ConsoleSimulation
         Console.WriteLine();
         Console.WriteLine("连接信息");
         Console.WriteLine($"  Modbus TCP：127.0.0.1:{port}，单元号 1");
+        Console.WriteLine($"  MQTT：tcp://{run.ConnectionInfo.MqttHost}:{run.ConnectionInfo.MqttPort}，"
+            + $"用户名 {run.ConnectionInfo.MqttUserName}，密码 {run.ConnectionInfo.MqttPassword}");
+        Console.WriteLine($"  MQTT 主题前缀：{run.ConnectionInfo.MqttTopicPrefix}");
+        Console.WriteLine();
+
+        Console.WriteLine("MQTT 主题表");
+        Console.WriteLine($"  {"设备",-10}{"遥测",-40}{"命令",-40}");
+        Console.WriteLine($"  {new string('-', 90)}");
+
+        foreach (var binding in run.MqttBindings)
+        {
+            Console.WriteLine(
+                $"  {binding.DeviceId,-10}" +
+                $"{Expand(run, binding.TelemetryTopicTemplate, binding),-40}" +
+                $"{Expand(run, binding.CommandTopicTemplate, binding),-40}");
+        }
+
         Console.WriteLine();
 
         Console.WriteLine("寄存器表");
@@ -111,6 +161,11 @@ internal static class ConsoleSimulation
         Console.WriteLine("按 Ctrl+C 结束。");
         Console.WriteLine();
     }
+
+    private static string Expand(RunContext run, string template, MqttBinding binding) =>
+        template
+            .Replace("{run}", run.RunId, StringComparison.Ordinal)
+            .Replace("{device}", binding.DeviceId, StringComparison.Ordinal);
 
     private static async Task PrintStatusAsync(SimulationEngine engine, CancellationToken cancellationToken)
     {

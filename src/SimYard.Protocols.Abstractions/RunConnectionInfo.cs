@@ -12,6 +12,9 @@ public sealed record RunConnectionInfo
     /// <summary>Modbus 单元号。</summary>
     public int UnitId { get; init; } = 1;
 
+    /// <summary>MQTT 服务器地址。</summary>
+    public string MqttHost { get; init; } = "127.0.0.1";
+
     /// <summary>MQTT 端口。</summary>
     public int MqttPort { get; init; } = 1883;
 

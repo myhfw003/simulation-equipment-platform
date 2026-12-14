@@ -1,0 +1,20 @@
+namespace SimYard.Protocols.Abstractions;
+
+/// <summary>
+/// 平台内置的 MQTT Broker。
+/// </summary>
+/// <remarks>
+/// 整个平台共用一个 Broker（监听 1883），实例之间的隔离靠凭据与主题前缀实现，
+/// 而不是靠端口——端口隔离对 MQTT 没有意义。
+/// </remarks>
+public interface IMqttBroker
+{
+    /// <summary>Broker 的对外地址。</summary>
+    Uri Endpoint { get; }
+
+    /// <summary>为运行实例发放一组凭据。</summary>
+    MqttCredentials IssueCredentials(string runId);
+
+    /// <summary>回收运行实例的凭据。</summary>
+    void RevokeCredentials(string runId);
+}

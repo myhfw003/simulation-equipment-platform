@@ -6,4 +6,8 @@
     <ProjectReference Include="..\SimYard.Core\SimYard.Core.csproj" />
     <ProjectReference Include="..\SimYard.Protocols.Abstractions\SimYard.Protocols.Abstractions.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="MQTTnet" />
+    <PackageReference Include="MQTTnet.Server" />
+  </ItemGroup>
 </Project>

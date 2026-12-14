@@ -1,0 +1,266 @@
+using System.Text.Json;
+using System.Linq;
+using MQTTnet;
+using MQTTnet.Protocol;
+using SimYard.Protocols.Abstractions;
+
+namespace SimYard.Protocols.Mqtt.Tests;
+
+/// <summary>MQTT 适配器的行为测试。</summary>
+public sealed class MqttAdapterTests
+{
+    [Fact]
+    public async Task 遥测按采样周期发布到遥测主题()
+    {
+        await using var fixture = new MqttServerFixture();
+
+        var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var client = await fixture.ConnectClientAsync(
+            fixture.Credentials.UserName,
+            fixture.Credentials.Password,
+            "test-observer");
+
+        client.ApplicationMessageReceivedAsync += args =>
+        {
+            if (args.ApplicationMessage.Topic.EndsWith("/th/telemetry", StringComparison.Ordinal))
+            {
+                received.TrySetResult(args.ApplicationMessage.ConvertPayloadToString());
+            }
+
+            return Task.CompletedTask;
+        };
+
+        await client.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
+            .WithTopicFilter($"sim/{fixture.Run.RunId}/th/telemetry", MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build());
+
+        // 走完一个采样周期（1 秒 = 10 步）。
+        for (var i = 0; i < 12; i++)
+        {
+            fixture.Engine.Advance(1);
+            await Task.Delay(20);
+        }
+
+        var payload = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        using var document = JsonDocument.Parse(payload);
+        var tags = document.RootElement.GetProperty("tags");
+
+        Assert.True(tags.TryGetProperty("temperature", out var temperature));
+        Assert.True(temperature.GetDouble() > 0);
+        Assert.True(document.RootElement.TryGetProperty("ts", out _));
+    }
+
+    [Fact]
+    public async Task 点位不变时也按周期上报遥测()
+    {
+        await using var fixture = new MqttServerFixture(
+            "run-1",
+            [new MqttBinding { ComponentId = "fan", DeviceId = "fan" }]);
+
+        var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var client = await fixture.ConnectClientAsync(
+            fixture.Credentials.UserName,
+            fixture.Credentials.Password,
+            "test-periodic");
+
+        client.ApplicationMessageReceivedAsync += args =>
+        {
+            if (args.ApplicationMessage.Topic.EndsWith("/fan/telemetry", StringComparison.Ordinal))
+            {
+                received.TrySetResult(args.ApplicationMessage.ConvertPayloadToString());
+            }
+
+            return Task.CompletedTask;
+        };
+
+        await client.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
+            .WithTopicFilter($"sim/{fixture.Run.RunId}/fan/telemetry", MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build());
+
+        // 不推进仿真、不改变任何点位，仍应在一个上报周期内收到遥测。
+        var payload = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using var document = JsonDocument.Parse(payload);
+        Assert.True(document.RootElement.GetProperty("tags").TryGetProperty("speedActual", out _));
+    }
+
+    [Fact]
+    public async Task 命令下发后点位立即生效()
+    {
+        await using var fixture = new MqttServerFixture();
+
+        using var client = await fixture.ConnectClientAsync(
+            fixture.Credentials.UserName,
+            fixture.Credentials.Password,
+            "test-controller");
+
+        var command = new MqttApplicationMessageBuilder()
+            .WithTopic($"sim/{fixture.Run.RunId}/fan/command")
+            .WithPayload("""{"tags":{"speedSetpoint":55}}""")
+            .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build();
+
+        await client.PublishAsync(command);
+
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (fixture.Engine.TryGetTagValue("fan", "speedSetpoint", out var value) && value == 55)
+            {
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.True(fixture.Engine.TryGetTagValue("fan", "speedSetpoint", out var final));
+        Assert.Equal(55, final);
+    }
+
+    [Fact]
+    public async Task 状态主题以保留消息发布在线状态()
+    {
+        await using var fixture = new MqttServerFixture();
+
+        var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var client = await fixture.ConnectClientAsync(
+            fixture.Credentials.UserName,
+            fixture.Credentials.Password,
+            "test-status");
+
+        client.ApplicationMessageReceivedAsync += args =>
+        {
+            if (args.ApplicationMessage.Topic.EndsWith("/th/status", StringComparison.Ordinal))
+            {
+                received.TrySetResult(args.ApplicationMessage.ConvertPayloadToString());
+            }
+
+            return Task.CompletedTask;
+        };
+
+        await client.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
+            .WithTopicFilter($"sim/{fixture.Run.RunId}/th/status", MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build());
+
+        var payload = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        using var document = JsonDocument.Parse(payload);
+        Assert.True(document.RootElement.GetProperty("online").GetBoolean());
+    }
+
+    [Fact]
+    public async Task 同名点位按设备隔离()
+    {
+        // 风机与加热器都有 run 点位，必须由收到消息的那台设备来解析。
+        await using var fixture = new MqttServerFixture(
+            "run-1",
+            [
+                new MqttBinding { ComponentId = "fan", DeviceId = "fan" },
+                new MqttBinding { ComponentId = "heater", DeviceId = "heater" },
+            ]);
+
+        using var client = await fixture.ConnectClientAsync(
+            fixture.Credentials.UserName,
+            fixture.Credentials.Password,
+            "test-controller");
+
+        await client.PublishAsync(new MqttApplicationMessageBuilder()
+            .WithTopic($"sim/{fixture.Run.RunId}/heater/command")
+            .WithPayload("""{"tags":{"run":1}}""")
+            .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build());
+
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (fixture.Engine.TryGetTagValue("heater", "run", out var on) && on == 1)
+            {
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.True(fixture.Engine.TryGetTagValue("heater", "run", out var heaterRun));
+        Assert.Equal(1, heaterRun);
+
+        // 风机上同名的点位不受影响。
+        Assert.True(fixture.Engine.TryGetTagValue("fan", "run", out var fanRun));
+        Assert.Equal(0, fanRun);
+    }
+
+    [Fact]
+    public async Task 无效凭据被拒绝连接()
+    {
+        await using var fixture = new MqttServerFixture();
+
+        var factory = new MqttClientFactory();
+        var options = factory.CreateClientOptionsBuilder()
+            .WithClientId("test-bad-credentials")
+            .WithTcpServer("127.0.0.1", fixture.Broker.BoundPort)
+            .WithCredentials(fixture.Credentials.UserName, "wrong-password")
+            .Build();
+
+        var client = factory.CreateMqttClient();
+
+        // MQTTnet v5 的客户端不抛异常，而是把结果码带回。
+        var result = await client.ConnectAsync(options);
+
+        Assert.Equal(MqttClientConnectResultCode.BadUserNameOrPassword, result.ResultCode);
+    }
+
+    [Fact]
+    public async Task 越权订阅被拒绝()
+    {
+        await using var fixture = new MqttServerFixture("run-1");
+
+        // 另一个实例的凭据
+        var other = fixture.Broker.IssueCredentials("run-2");
+
+        using var client = await fixture.ConnectClientAsync(other.UserName, other.Password, "test-other");
+
+        var result = await client.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
+            .WithTopicFilter($"sim/run-1/th/telemetry", MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build());
+
+        Assert.NotEmpty(result.Items);
+        Assert.Equal(MqttClientSubscribeResultCode.NotAuthorized, result.Items.First().ResultCode);
+    }
+
+    [Fact]
+    public async Task 越权发布被丢弃()
+    {
+        await using var fixture = new MqttServerFixture("run-1");
+
+        var received = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var observer = await fixture.ConnectClientAsync(
+            fixture.Credentials.UserName,
+            fixture.Credentials.Password,
+            "test-observer");
+
+        observer.ApplicationMessageReceivedAsync += args =>
+        {
+            received.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+
+        // 订阅一个没有任何设备发布的主题，避免把设备自身的遥测误判为越权消息。
+        await observer.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
+            .WithTopicFilter($"sim/run-1/injected/#", MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build());
+
+        var other = fixture.Broker.IssueCredentials("run-2");
+        using var attacker = await fixture.ConnectClientAsync(other.UserName, other.Password, "test-attacker");
+
+        await attacker.PublishAsync(new MqttApplicationMessageBuilder()
+            .WithTopic($"sim/run-1/injected/telemetry")
+            .WithPayload("""{"tags":{"temperature":999}}""")
+            .Build());
+
+        var delivered = await Task.WhenAny(received.Task, Task.Delay(TimeSpan.FromSeconds(3)));
+
+        Assert.NotSame(received.Task, delivered);
+    }
+}
