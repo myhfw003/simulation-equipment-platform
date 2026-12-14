@@ -74,6 +74,8 @@ M0 起就使用 .NET 通用宿主（`Host.CreateApplicationBuilder`）：
 | 场景模板存储（JSON + `schemaVersion`） | EF Core + PostgreSQL / SQLite 双支持 |
 | 连接信息 API、审计日志 | |
 
+**进展（2026-12-14）**：MQTT 一项已完成——内置 Broker、设备侧客户端、Topic ACL、遥测 / 命令 / LWT 均已实现，8 项自动化测试通过，验证记录见 [06-MQTT接入验证](06-MQTT接入验证.md)。其余四项未开始。
+
 **不做**：Web 界面（先用 curl / MQTTX / Modbus 客户端验证）、故障注入、脚本、班级管理、位域映射。
 
 **验收**：

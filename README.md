@@ -6,12 +6,12 @@
 
 ## 项目状态
 
-**v0.1 开发中，尚未发布。** 当前仓库是骨架：仿真内核（固定步长、双缓冲、确定性推进）与协议抽象层已经可以编译和测试，Modbus 从站、MQTT 适配器、Web 控制台尚未实现。
+**v0.1 开发中，尚未发布。** 仿真内核（固定步长、双缓冲、确定性推进）、温室工艺模型、Modbus TCP 从站与 MQTT 协议层已经实现并通过测试；运行实例管理、Web 控制台尚未实现。
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
-| M0 | 打通最窄链路：仿真内核 + 温室模型 + Modbus TCP 从站 | 进行中（内核、模型、从站、命令行入口已完成；待做第三方客户端互操作矩阵） |
-| M1 | 多用户隔离 + MQTT + 运行实例管理 | 未开始 |
+| M0 | 打通最窄链路：仿真内核 + 温室模型 + Modbus TCP 从站 | 基本完成（内核、模型、从站、命令行入口、pymodbus 与 NModbus4 互操作矩阵已完成；Modbus Poll 手测待做） |
+| M1 | 多用户隔离 + MQTT + 运行实例管理 | 进行中（MQTT 协议层已完成；运行实例管理、认证授权、存储、REST API 未开始） |
 | M2 | Web 控制台 | 未开始 |
 | M3 | 可发布 v0.1：部署、文档、示例、CI | 未开始 |
 
@@ -22,6 +22,8 @@
 | [需求规格](docs/01-需求规格.md) | 定位、用户场景、领域模型、功能需求、首个场景设计、范围边界 |
 | [架构设计](docs/02-架构设计.md) | 架构原则、系统结构、内核设计、协议适配、多用户隔离、接口契约、部署 |
 | [MVP 计划](docs/03-MVP计划.md) | 里程碑与验收标准、不做清单、设备库路线图、贡献路径 |
+| [Modbus 互操作测试报告](docs/05-互操作测试报告.md) | 第三方客户端（pymodbus、NModbus4）互操作结果与已修正的问题 |
+| [MQTT 接入验证](docs/06-MQTT接入验证.md) | MQTT 协议层的自动化用例、端到端验证与尚未覆盖项 |
 
 ## 开发环境
 
@@ -44,7 +46,7 @@ python tests/interop/python/interop_pymodbus.py
 ### 跑一个仿真实例
 
 ```bash
-dotnet run --project src/SimYard.Host -- --console --port 1502
+dotnet run --project src/SimYard.Host -- --console --port 1502 --mqtt-port 1883
 ```
 
 启动后控制台会打印连接信息与寄存器表，用任意 Modbus 客户端连 `127.0.0.1:1502`（单元号 1）即可：
@@ -58,6 +60,16 @@ dotnet run --project src/SimYard.Host -- --console --port 1502
 | 00001 | 风机启停 | bool | — | 写 |
 
 密闭状态下室内持续升温；写 `00001` 启动风机后，风机 5 秒内升到全速，室内外温差超过 8℃ 后温度开始下降。
+
+同一进程还会启动内置 MQTT Broker（默认 1883），控制台会打印用户名、密码与主题表。用 MQTTX 按这些凭据连接即可：
+
+| 主题 | 方向 | 说明 |
+| --- | --- | --- |
+| `sim/console/{device}/telemetry` | 平台 → 学生 | 遥测，每秒一条，QoS 0 |
+| `sim/console/{device}/command` | 学生 → 平台 | 命令，QoS 1，载荷 `{"tags":{"speedSetpoint":80}}` |
+| `sim/console/{device}/status` | 平台 → 学生 | 在线状态，保留消息，掉线时 LWT 发 `{"online":false}` |
+
+遥测载荷形如 `{"ts":"2026-12-14T08:00:00.000Z","tags":{"temperature":25.3,"humidity":60.1}}`，质量非 Good 时追加 `"quality"`。命令载荷的键可以是 `tagName`（本设备内）或 `component.tagName`（显式指定）。
 
 ## 仓库结构
 
