@@ -20,3 +20,14 @@ python samples/python-pymodbus/modbus_browser.py --host 127.0.0.1 --port 1502
 ```
 
 说明见 [docs/07-Modbus手测与点表核对](../docs/07-Modbus手测与点表核对.md)。
+
+## 温室升温报警
+
+先由老师发布「温室升温」，再以学生身份领取。将自己的实例 ID 传给示例，密码在终端中输入。可让脚本激活实验；首次激活之前不会开始推进热课时间。
+
+```powershell
+python -m pip install pymodbus==3.16.3
+python samples/python-pymodbus/greenhouse_alarm.py --url http://127.0.0.1:8080 --user student1 --run-id '从工作台复制的实例ID' --activate
+```
+
+脚本从接线单取地址、换算和质量点，根据实际 Modbus 响应判定超温、停采、恢复，使用同一学生会话提交观察。它不会读取教师的真值时间线，也不会把旧温度或整条通信链路中断当作某支探头的新读数。课次停掉后重新领取，换新实例 ID 可重做。此示例只接本机仿真服务。

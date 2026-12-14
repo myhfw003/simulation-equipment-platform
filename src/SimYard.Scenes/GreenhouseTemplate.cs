@@ -23,7 +23,7 @@ public static partial class GreenhouseTemplate
         var builder = new SceneBuilder();
 
         builder.Register("GreenhouseProcess", (template, component) => new GreenhouseProcess(
-                BuildParameters(component),
+                BuildParameters(template, component),
                 BuildOutdoor(template))
             {
                 Id = component.Id,
@@ -116,7 +116,7 @@ public static partial class GreenhouseTemplate
         double value = component.Parameters.GetValueOrDefault(name, fallback);
         bool valid = name switch
         {
-            "initialTemperature" => value is >= -40 and <= 80,
+            "initialTemperature" or "overheatCelsius" => value is >= -40 and <= 80,
             "calibration" => value is >= -120 and <= 120,
             "outdoorFraction" or "fanFraction" => value is >= 0 and <= 1,
             "rampSeconds" or "travelSeconds" or "thermalCapacity" or "referenceLight" or "responseSeconds"
@@ -157,6 +157,9 @@ public static partial class GreenhouseTemplate
             Calibration = Parameter(component, "calibration", 0),
             NoiseSigma = Parameter(component, "temperatureNoise", 0.03),
             Seed = (ulong)Parameter(component, "seed", 20260101),
+            Outage = Window(template, component, "outageStartSeconds", "outageEndSeconds"),
+            OverheatCelsius = component.Parameters.ContainsKey("overheatCelsius")
+                ? Parameter(component, "overheatCelsius", 0) : null,
         };
     }
 
@@ -226,15 +229,50 @@ public static partial class GreenhouseTemplate
         };
     }
 
-    private static GreenhouseParameters BuildParameters(ComponentTemplate component)
+    private static StepWindow? Window(SceneTemplate template, ComponentTemplate component, string startKey, string endKey)
+    {
+        if (!component.Parameters.ContainsKey(startKey) && !component.Parameters.ContainsKey(endKey))
+        {
+            return null;
+        }
+
+        long ToStep(string name)
+        {
+            double steps = Parameter(component, name, 0) / template.StepSeconds;
+            if (Math.Round(steps) is < 1 or > int.MaxValue || Math.Abs(steps - Math.Round(steps)) > 1e-8)
+            {
+                throw new SceneValidationException($"组件 {component.Id} 的 {name} 必须为步长的正整数倍。");
+            }
+
+            return (long)Math.Round(steps);
+        }
+
+        StepWindow window = new(ToStep(startKey), ToStep(endKey));
+        if (window.End <= window.Start)
+        {
+            throw new SceneValidationException($"组件 {component.Id} 的 {endKey} 必须晚于 {startKey}。");
+        }
+
+        return window;
+    }
+
+    private static GreenhouseParameters BuildParameters(SceneTemplate template, ComponentTemplate component)
     {
         var defaults = new GreenhouseParameters();
+        StepWindow? pulse = Window(template, component, "heatStartSeconds", "heatEndSeconds");
+        double watts = Parameter(component, "pulseWatts", 0);
+        if (pulse.HasValue != (watts > 0))
+        {
+            throw new SceneValidationException($"组件 {component.Id} 必须同时配置正值 pulseWatts 和有效加热时间窗。");
+        }
 
         return new GreenhouseParameters
         {
             InitialTemperature = component.Parameters.ContainsKey("initialTemperature")
                 ? Parameter(component, "initialTemperature", 0) : null,
             NeighborConductance = Parameter(component, "neighborConductance", defaults.NeighborConductance),
+            HeatWindow = pulse,
+            PulseWatts = watts,
             ThermalCapacity = Parameter(component, "thermalCapacity", defaults.ThermalCapacity),
             EnvelopeLoss = Parameter(component, "envelopeLoss", defaults.EnvelopeLoss),
             FloorArea = Parameter(component, "floorArea", defaults.FloorArea),

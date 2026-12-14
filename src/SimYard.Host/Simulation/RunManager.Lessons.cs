@@ -21,6 +21,7 @@ public sealed partial class RunManager
         LessonPublication lesson,
         string student,
         AuditService audit,
+        ExperimentLedger ledger,
         string? sourceIp,
         CancellationToken cancellationToken)
     {
@@ -67,12 +68,22 @@ public sealed partial class RunManager
             RunInstance run = await StartNewAsync(student, lesson.Title, template, lesson, cancellationToken);
             try
             {
-                await using IDbContextTransaction transaction = await audit.BeginTransactionAsync(cancellationToken);
-                await audit.RecordAsync("run.create", student, "run", run.Id,
-                    $"课次 {lesson.Id}，端口 {run.Port}", sourceIp, cancellationToken);
-                await audit.RecordAsync("lesson.claim", student, "lesson", lesson.Id.ToString(),
-                    $"实例 {run.Id}，场景 {lesson.SnapshotHash}", sourceIp, cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
+                // 一次领取的审计与尝试共用事务。重试复用上面的活动实例，不追加尝试；
+                // 停止回收后再领取会分配新 runId，旧证据仍按原 runId 查询。
+                await run.CommitAttemptAsync(async () =>
+                {
+                    await using IDbContextTransaction transaction = await audit.BeginTransactionAsync(cancellationToken);
+                    await audit.RecordAsync("run.create", student, "run", run.Id,
+                        $"课次 {lesson.Id}，端口 {run.Port}", sourceIp, cancellationToken);
+                    await audit.RecordAsync("lesson.claim", student, "lesson", lesson.Id.ToString(),
+                        $"实例 {run.Id}，场景 {lesson.SnapshotHash}", sourceIp, cancellationToken);
+                    if (run.IsExperiment)
+                    {
+                        await ledger.StartAsync(run.Id, lesson.Id, student, lesson.SnapshotHash, cancellationToken);
+                    }
+
+                    await transaction.CommitAsync(cancellationToken);
+                }, cancellationToken);
                 return (run, false);
             }
             catch

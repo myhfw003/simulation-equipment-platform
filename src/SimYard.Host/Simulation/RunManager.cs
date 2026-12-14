@@ -121,10 +121,18 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     // 在 _gate 内预留；Created 占配额，但不会通过查询接口提前公布。
     private RunInstance Reserve(string ownerId, string name, BuiltScene scene, LessonPublication? lesson)
     {
+        ExperimentProfile? profile = ExperimentProfile.Find(lesson?.ExperimentKind);
+        if (lesson?.ExperimentKind is not null && profile is null)
+        {
+            throw new RunConflictException("此版本的实验方案暂不可用，请联系授课教师。");
+        }
+
+        // 持久化尝试的标识须跨宿主重启保持唯一；普通练习延续已有短编号。
         string runId;
         do
         {
-            runId = "run-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
+            byte[] id = System.Security.Cryptography.RandomNumberGenerator.GetBytes(profile is null ? 4 : 12);
+            runId = "run-" + Convert.ToHexStringLower(id);
         }
         while (_runs.ContainsKey(runId));
 
@@ -154,8 +162,10 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                 MqttBindings = MqttDeviceBindings.For(scene.Engine),
             };
 
-            RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release, _clock, _logger)
+            RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release,
+                _clock, _logger, _scopeFactory)
             {
+                Experiment = profile,
                 LessonId = lesson?.Id,
                 SnapshotHash = lesson?.SnapshotHash,
             };

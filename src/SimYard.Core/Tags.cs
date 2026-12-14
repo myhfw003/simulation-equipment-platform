@@ -23,9 +23,10 @@ public enum DataType
 /// <summary>点位质量。借鉴 OPC 质量码，供故障注入与上位机判断使用。</summary>
 public enum TagQuality
 {
-    Good,
-    Bad,
-    Uncertain,
+    // 显式固定对外质量码，避免增添枚举时改变数值语义。
+    Good = 0,
+    Bad = 1,
+    Uncertain = 2,
 }
 
 /// <summary>点位定义（静态元数据）。运行期的值与质量见 <see cref="Engine.TagState"/>。</summary>

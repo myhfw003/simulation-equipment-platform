@@ -66,9 +66,9 @@ function Workspace({ user, close }: { user: User; close: () => void }) {
       {user.role === 'Student'
         ? selected
           ? <WiringDesk api={api} user={user} selection={selected} back={() => setSelected(null)} />
-          : <Assignments api={api} open={setSelected} />
+          : <Assignments api={api} user={user} open={setSelected} />
         : user.role === 'Teacher' || user.role === 'Admin'
-          ? <Publish api={api} />
+          ? <Publish api={api} user={user} />
           : <p role="alert">此账号未分配实验权限。</p>}
     </main>
   </>;

@@ -1,5 +1,6 @@
 using MQTTnet;
 using MQTTnet.Protocol;
+using SimYard.Core.Engine;
 using SimYard.Protocols.Abstractions;
 
 namespace SimYard.Protocols.Mqtt;
@@ -22,7 +23,7 @@ public sealed record MqttAdapterOptions
 
 /// <summary>
 /// MQTT 适配器。虚拟设备以 MQTT 客户端身份接入平台内置的 Broker：
-/// 连接、订阅、发布、遗嘱（LWT）全部真实发生，学生用 MQTTX 抓包看到的行为与真实设备一致。
+/// 每条设备绑定独立连接、订阅、发布并设置遗嘱（LWT）；测量质量不等于连接状态。
 /// </summary>
 public sealed class MqttAdapter : IProtocolAdapter
 {
@@ -31,6 +32,7 @@ public sealed class MqttAdapter : IProtocolAdapter
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly List<MqttDeviceClient> _devices = [];
     private CancellationTokenSource? _lifetime;
+    private Action? _unsubscribe;
     private Task _workers = Task.CompletedTask;
     private bool _disposed;
 
@@ -40,7 +42,7 @@ public sealed class MqttAdapter : IProtocolAdapter
     /// <inheritdoc />
     public string ProtocolId => "mqtt";
 
-    /// <summary>已接入的设备数。</summary>
+    /// <summary>本轮创建的设备客户端数，含连接中或正在重连的客户端，不能当作在线数。</summary>
     public int DeviceCount => _devices.Count;
 
     /// <inheritdoc />
@@ -60,8 +62,13 @@ public sealed class MqttAdapter : IProtocolAdapter
             {
                 foreach (MqttBinding binding in run.MqttBindings)
                 {
-                    MqttDeviceClient device = new(_clientFactory, run, binding, _options);
-                    _devices.Add(device);
+                    _lifetime.Token.ThrowIfCancellationRequested();
+                    _devices.Add(new MqttDeviceClient(_clientFactory, run, binding, _options));
+                }
+
+                _unsubscribe = SubscribeToChanges(run.Engine);
+                foreach (MqttDeviceClient device in _devices)
+                {
                     await device.ConnectAsync(_lifetime.Token);
                 }
 
@@ -87,6 +94,28 @@ public sealed class MqttAdapter : IProtocolAdapter
     /// <inheritdoc />
     public ValueTask DisposeAsync() => new(StopAsync(true, CancellationToken.None));
 
+    // 每个适配器只挂一个引擎回调，避免每个点变化都通知全部设备。
+    // 同一组件可能绑定多个主题，组内按原绑定顺序唤醒各客户端；独立连接之间不保证到达顺序。
+    private Action SubscribeToChanges(SimulationEngine engine)
+    {
+        Dictionary<string, MqttDeviceClient[]> routes = _devices
+            .GroupBy(device => device.ComponentId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
+        void Forward(TagState state)
+        {
+            if (routes.TryGetValue(state.ComponentId, out MqttDeviceClient[]? targets))
+            {
+                foreach (MqttDeviceClient device in targets)
+                {
+                    device.NotifyChange();
+                }
+            }
+        }
+
+        engine.TagChanged += Forward;
+        return () => engine.TagChanged -= Forward;
+    }
+
     private async Task StopAsync(bool dispose, CancellationToken cancellationToken)
     {
         await _lifecycle.WaitAsync(cancellationToken);
@@ -108,6 +137,9 @@ public sealed class MqttAdapter : IProtocolAdapter
             return;
         }
 
+        // 启动失败也走这里。先解绑本轮的 Forward，避免重启后引擎仍持有旧路由和客户端。
+        _unsubscribe?.Invoke();
+        _unsubscribe = null;
         foreach (MqttDeviceClient device in _devices)
         {
             device.StopReceiving();

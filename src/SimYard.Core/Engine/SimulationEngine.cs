@@ -32,8 +32,12 @@ public sealed class SimulationEngine
     private readonly Dictionary<(string ComponentId, string Port), double> _pending = [];
 
     private readonly List<TagState> _changedTags = [];
+    private readonly List<(string EventId, string ComponentId, string TagName)> _events = [];
 
-    /// <summary>点位值发生变化时触发。订阅方不得在回调内同步调用引擎的写方法。</summary>
+    /// <summary>仿真步提交后在锁外发出。不含未来计划，事件订阅方不得阻塞步进。</summary>
+    public event Action<SimulationEvent>? EventOccurred;
+
+    /// <summary>点位值或质量变化时触发。订阅方不得在回调内同步调用引擎的写方法。</summary>
     public event Action<TagState>? TagChanged;
 
     /// <summary>组件写日志时触发。</summary>
@@ -149,7 +153,7 @@ public sealed class SimulationEngine
     /// </summary>
     /// <remarks>
     /// 点位值立即更新，外部紧接着读回就是新值——这符合 Modbus 语义（写成功响应即表示已写入）。
-    /// 设备对写入的**行为反应**发生在下一个仿真步，最多滞后一个步长（100ms）。
+    /// 设备从下一步开始处理给定值。实际输出的变化还取决于设备惯性和连线延迟。
     /// </remarks>
     public void EnqueueWrite(TagWriteCommand command)
     {
@@ -266,6 +270,27 @@ public sealed class SimulationEngine
         }
     }
 
+    /// <summary>在一次锁内按请求顺序读取指定点，保留重复项；找不到点位时抛出 KeyNotFoundException。</summary>
+    /// <remarks>
+    /// 供一次协议请求只复制所需数值。读到同一时刻的状态，不代表各点同时采样；停测点可能仍是旧值。
+    /// 需要判定有效性时，同批读取映射的质量点，或使用带质量和采样时刻的 <see cref="Snapshot()"/>。
+    /// </remarks>
+    public double[] SnapshotValues(IReadOnlyList<(string ComponentId, string TagName)> points)
+    {
+        ArgumentNullException.ThrowIfNull(points);
+        double[] values = new double[points.Count];
+        lock (_gate)
+        {
+            for (int i = 0; i < values.Length; i++)
+            {
+                (string id, string tag) = points[i];
+                values[i] = _tagValuesByComponent[id][tag];
+            }
+        }
+
+        return values;
+    }
+
     /// <summary>读取单个点位的当前值。</summary>
     public bool TryGetTagValue(string componentId, string tagName, out double value)
     {
@@ -314,6 +339,7 @@ public sealed class SimulationEngine
     private void AdvanceOnce()
     {
         List<TagState> changed;
+        SimulationEvent[] events = [];
 
         lock (_gate)
         {
@@ -343,11 +369,23 @@ public sealed class SimulationEngine
 
             changed.AddRange(_changedTags);
             _changedTags.Clear();
+            if (_events.Count > 0)
+            {
+                // 此处才确定事件所属的提交步；点位时间戳可能来自步内写入或更早的有效采样。
+                events = _events.Select(e => new SimulationEvent(
+                    e.EventId, e.ComponentId, e.TagName, StepCount, SimTime)).ToArray();
+                _events.Clear();
+            }
         }
 
         foreach (var state in changed)
         {
             TagChanged?.Invoke(state);
+        }
+
+        foreach (SimulationEvent transition in events)
+        {
+            EventOccurred?.Invoke(transition);
         }
     }
 
@@ -399,6 +437,29 @@ public sealed class SimulationEngine
 
     internal void WriteOutput(string componentId, string portName, double value) =>
         _pending[(componentId, portName)] = value;
+
+    internal void RecordEvent(string componentId, string tagName, string eventId)
+    {
+        if (!_tagValuesByComponent[componentId].ContainsKey(tagName))
+        {
+            throw new InvalidOperationException($"事件引用了未声明点位：{componentId}.{tagName}");
+        }
+
+        _events.Add((eventId, componentId, tagName));
+    }
+
+    internal void MarkUnavailable(string componentId, string tagName)
+    {
+        string key = Key(componentId, tagName);
+        if (_tagDefinitions[key].Access == TagAccess.Write || _tagQualities[key] == TagQuality.Bad)
+        {
+            return;
+        }
+
+        _tagQualities[key] = TagQuality.Bad;
+        _changedTags.Add(new TagState(componentId, tagName, _tagValuesByComponent[componentId][tagName],
+            TagQuality.Bad, _tagTimestamps[key]));
+    }
 
     internal void WriteTag(string componentId, string tagName, double value)
     {

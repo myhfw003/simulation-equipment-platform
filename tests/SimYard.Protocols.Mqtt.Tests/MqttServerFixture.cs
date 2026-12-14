@@ -10,7 +10,8 @@ internal sealed class MqttServerFixture : IAsyncDisposable
 {
     private readonly CancellationTokenSource _cts = new();
 
-    public MqttServerFixture(string runId = "run-1", IReadOnlyList<MqttBinding>? bindings = null)
+    public MqttServerFixture(string runId = "run-1", IReadOnlyList<MqttBinding>? bindings = null,
+        MqttAdapterOptions? options = null)
     {
         Broker = new MqttBroker(new MqttBrokerOptions { Port = 0, BoundAddress = System.Net.IPAddress.Loopback });
         Broker.StartAsync().GetAwaiter().GetResult();
@@ -41,7 +42,7 @@ internal sealed class MqttServerFixture : IAsyncDisposable
             ],
         };
 
-        Adapter = new MqttAdapter();
+        Adapter = new MqttAdapter(options);
         Adapter.StartAsync(Run, _cts.Token).GetAwaiter().GetResult();
     }
 

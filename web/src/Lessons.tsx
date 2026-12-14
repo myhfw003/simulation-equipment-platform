@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from 'react';
-import type { Api, Lesson, Publication } from './api/client';
+import type { Api, Lesson, Publication, User } from './api/client';
 import { Loading, Version, useAction, useLoad } from './ui';
+import { ReviewButton } from './Experiment';
 
 const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
 function LessonInfo({ lesson }: { lesson: Lesson }) {
   return <div className="lessonInfo">
     <div className="meta"><Version hash={lesson.snapshotHash} />
+      {lesson.experimentKind === 'heat' && <span className="heatLabel">内置示例 · 温室升温</span>}
       <time dateTime={lesson.publishedAt}>{time.format(new Date(lesson.publishedAt))}</time>
     </div>
     <h3>{lesson.title}</h3>
@@ -18,7 +20,7 @@ function names(text: string) {
   return text.split(/[\s,，;；]+/).filter(Boolean);
 }
 
-export function Publish({ api }: { api: Api }) {
+export function Publish({ api, user }: { api: Api; user: User }) {
   const templates = useLoad(api.templates);
   const published = useLoad(api.lessons);
   const action = useAction();
@@ -33,11 +35,14 @@ export function Publish({ api }: { api: Api }) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
+    // 内置示例用 probeMap 选择，已有模板只发送 sceneTemplateId。
+    // 两个入口互斥，不能把上一次示例的接线方案套到教师自己的模板上。
     const draft: Publication = {
       title: String(data.get('title')).trim(),
       instructions: String(data.get('instructions')).trim(),
       studentUserNames: recipients,
-      sceneTemplateId: scene ? Number(scene) : null,
+      sceneTemplateId: scene && scene !== 'heat' ? Number(scene) : null,
+      ...(scene === 'heat' && { probeMap: 'heat' }),
       ...(!scene && { probeMap: data.get('probeMap') === 'B' ? 'B' : 'A' }),
     };
     setCreated(undefined);
@@ -58,14 +63,18 @@ export function Publish({ api }: { api: Api }) {
       <h1>发布实验</h1>
       <form className="panel" onSubmit={publish}>
         <fieldset className="stack" disabled={action.pending}>
-          <label>实验标题<input name="title" placeholder="例：温室分区测温与通风" maxLength={128} required /></label>
+          <label>实验标题<input name="title" placeholder="例：多点采集与异常检测" maxLength={128} required /></label>
           <label>场景模板
             <select value={scene} onChange={e => setScene(e.target.value)}>
-              <option value="">内置首课 · 三支温度探头与风机</option>
-              {templates.data?.map(t => <option key={t.id} value={t.id}>{t.name} · {t.ownerId} · #{t.id}</option>)}
+              <option value="">内置示例 · 三支温度探头与风机</option>
+              <option value="heat">内置示例 · 温室升温</option>
+              {!!templates.data?.length && <optgroup label="我的模板与公开模板">
+                {templates.data.map(t => <option key={t.id} value={t.id}>{t.name} · {t.ownerId} · #{t.id}</option>)}
+              </optgroup>}
             </select>
           </label>
           {!templates.data && <Loading {...templates} />}
+          {scene === 'heat' && <p className="heatNote">学生编程识别超温、停测与恢复。发布后可逐次对照仿真事件和程序上报。</p>}
           {!scene && <fieldset className="mapping">
             <legend>首课点表</legend>
             <label><input type="radio" name="probeMap" value="A" defaultChecked />A · 默认</label>
@@ -91,14 +100,18 @@ export function Publish({ api }: { api: Api }) {
       {!published.data ? <Loading {...published} /> : published.data.length === 0
         ? <p className="empty">还没有发布实验。</p>
         : <div className="panel list">{published.data.map(lesson =>
-          <LessonInfo key={lesson.id} lesson={lesson} />)}</div>}
+          <div key={lesson.id} className="publication">
+            <LessonInfo lesson={lesson} />
+            {lesson.experimentKind === 'heat' &&
+              <ReviewButton lesson={lesson} user={user} api={api} />}
+          </div>)}</div>}
     </section>
   </div>;
 }
 
 export type Selection = { lesson: Lesson; runId: string };
 
-export function Assignments({ api, open }: { api: Api; open: (selection: Selection) => void }) {
+export function Assignments({ api, user, open }: { api: Api; user: User; open: (selection: Selection) => void }) {
   const assigned = useLoad(api.lessons);
   const action = useAction();
   const [active, setActive] = useState<number>();
@@ -126,9 +139,12 @@ export function Assignments({ api, open }: { api: Api; open: (selection: Selecti
           </div>
           <LessonInfo lesson={lesson} />
           {active === lesson.id && action.error && <p role="alert">{action.error}</p>}
-          <button className="primary" onClick={() => enter(lesson)} disabled={action.pending}>
-            {active === lesson.id && action.pending ? '打开中…' : lesson.runId ? '打开接线单' : '领取实验'}
-          </button>
+          <div className="buttons">
+            <button className="primary" onClick={() => enter(lesson)} disabled={action.pending}>
+              {active === lesson.id && action.pending ? '打开中…' : lesson.runId ? '打开接线单' : '领取实验'}
+            </button>
+            {lesson.experimentKind === 'heat' && <ReviewButton lesson={lesson} user={user} api={api} />}
+          </div>
         </article>)}</div>}
   </section>;
 }

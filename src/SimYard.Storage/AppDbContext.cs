@@ -95,6 +95,7 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         lesson.Property(item => item.Instructions).HasMaxLength(4096);
         lesson.Property(item => item.SnapshotJson).HasColumnType("TEXT");
         lesson.Property(item => item.SnapshotHash).HasMaxLength(64);
+        lesson.Property(item => item.ExperimentKind).HasMaxLength(32);
         lesson.HasOne(item => item.Owner).WithMany()
             .HasForeignKey(item => item.OwnerAccountId).OnDelete(DeleteBehavior.Restrict);
 
@@ -102,10 +103,29 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         recipient.ToTable("LessonRecipients");
         recipient.HasKey(item => new { item.PublicationId, item.StudentAccountId });
         recipient.HasIndex(item => new { item.StudentAccountId, item.PublicationId });
-        recipient.HasOne<LessonPublicationRow>().WithMany(item => item.Recipients)
+        recipient.HasOne(item => item.Publication).WithMany(item => item.Recipients)
             .HasForeignKey(item => item.PublicationId).OnDelete(DeleteBehavior.Cascade);
         recipient.HasOne(item => item.Student).WithMany()
             .HasForeignKey(item => item.StudentAccountId).OnDelete(DeleteBehavior.Restrict);
+
+        var attempt = modelBuilder.Entity<ExperimentAttemptRow>();
+        attempt.ToTable("ExperimentAttempts");
+        attempt.HasKey(item => item.RunId);
+        attempt.Property(item => item.RunId).HasMaxLength(64);
+        attempt.Property(item => item.StudentUserName).HasMaxLength(64);
+        // 两个独立外键只能证明课和账号各自存在。复合外键还保证该账号在本版名单内，
+        // 并阻止删除名单时级联抹掉已有尝试。重领只换 RunId，仍指向同一份名单。
+        attempt.HasOne(item => item.Recipient).WithMany()
+            .HasForeignKey(item => new { item.LessonId, item.StudentAccountId }).OnDelete(DeleteBehavior.Restrict);
+
+        var signal = modelBuilder.Entity<ExperimentSignalRow>();
+        signal.ToTable("ExperimentSignals");
+        signal.HasKey(item => new { item.RunId, item.Sequence });
+        signal.Property(item => item.RunId).HasMaxLength(64);
+        signal.Property(item => item.Kind).HasMaxLength(32);
+        signal.Property(item => item.TagId).HasMaxLength(128);
+        signal.HasOne<ExperimentAttemptRow>().WithMany(item => item.Signals)
+            .HasForeignKey(item => item.RunId).OnDelete(DeleteBehavior.Restrict);
 
         var audit = modelBuilder.Entity<AuditEntry>();
         audit.HasKey(item => item.Id);

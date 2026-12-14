@@ -113,6 +113,8 @@ await using (var scope = app.Services.CreateAsyncScope())
     await database.Database.MigrateAsync();
 
     await AdminBootstrap.InitializeAsync(scope.ServiceProvider, builder.Configuration, app.Environment);
+    // 单宿主模式：上次进程异常退出的尝试不能被标成正常结束或继续沿用。
+    await scope.ServiceProvider.GetRequiredService<ExperimentLedger>().CloseInterruptedAsync();
 }
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
@@ -120,6 +122,7 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 app.MapAuthEndpoints();
 app.MapSceneTemplateEndpoints();
 app.MapLessonEndpoints();
+app.MapExperimentEndpoints();
 app.MapRunEndpoints();
 
 app.MapHub<RunHub>("/hubs/run");

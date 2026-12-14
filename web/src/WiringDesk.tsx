@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Api, User, Connection } from './api/client';
 import type { Selection } from './Lessons';
+import { HeatGuide } from './Experiment';
 import { PointSheet } from './PointSheet';
 import { Loading, Version, useAction, useLoad } from './ui';
 
@@ -78,12 +79,14 @@ export function WiringDesk({ api, user, selection, back }: Props) {
   const action = useAction();
   const [confirm, setConfirm] = useState(false);
   const data = desk.data;
+  const heat = lesson.experimentKind === 'heat';
 
   function toggle() {
     if (!data) return;
     void action.run(async () => {
       await api.toggle(runId, !data.run.modbusActivated);
       // 激活可能重新分配端口，必须读取最终的端口与绑定 IP。
+      // 升温示例首次激活才启动仿真钟；同步刷新 HeatGuide，不能以领取时间推算进度。
       desk.reload();
     });
   }
@@ -97,7 +100,7 @@ export function WiringDesk({ api, user, selection, back }: Props) {
       </div>
     </div>
     {confirm && <div className="warning" role="group" aria-label="确认停止">
-      <p>停止后当前连接将断开，仿真进度不保留。你可以重新领取实验。</p>
+      <p>停止后当前连接将断开，仿真进度不保留。{heat && '已有上报记录仍可回看。'}你可以重新领取实验。</p>
       <div className="buttons">
         <button autoFocus disabled={action.pending} onClick={() => setConfirm(false)}>取消</button>
         <button className="danger" disabled={action.pending} onClick={() => action.run(async () => {
@@ -113,6 +116,7 @@ export function WiringDesk({ api, user, selection, back }: Props) {
     </div>
     {action.error && <p role="alert">{action.error}</p>}
     {!data ? <Loading {...desk} /> : <>
+      {heat && <HeatGuide api={api} lesson={lesson} user={user} runId={runId} />}
       <div className="protocols">
         <section className="panel">
           <div className="row"><h2>Modbus TCP</h2>
@@ -123,7 +127,7 @@ export function WiringDesk({ api, user, selection, back }: Props) {
           <Endpoint host={data.host} port={data.port} />
           <p>站号 {data.unitId} · {data.run.modbusActivated ? '绑定 IP ' + data.run.allowedIp : '激活后请从同一台电脑连接'}</p>
           <button className={data.run.modbusActivated ? '' : 'primary'} onClick={toggle} disabled={action.pending || confirm}>
-            {action.pending ? '处理中…' : data.run.modbusActivated ? '撤销激活' : '激活 Modbus'}
+            {action.pending ? '处理中…' : data.run.modbusActivated ? '撤销激活' : heat ? '激活实验' : '激活 Modbus'}
           </button>
         </section>
         <section className="panel">
@@ -133,7 +137,7 @@ export function WiringDesk({ api, user, selection, back }: Props) {
           <Credentials api={api} id={runId} />
         </section>
       </div>
-      <PointSheet api={api} sheet={data.sheet} />
+      <PointSheet api={api} sheet={data.sheet} heat={heat} />
     </>}
   </>;
 }

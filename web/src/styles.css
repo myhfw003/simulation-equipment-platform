@@ -74,7 +74,7 @@ header .brand { color: var(--accent); }
 .mapping label { display: flex; align-items: center; gap: 2px; font-weight: 400; cursor: pointer; }
 .stack .primary { justify-self: start; min-width: 138px; }
 .empty { padding: 44px 18px; border: 1px dashed #becdc6; border-radius: 10px; color: var(--muted); text-align: center; }
-.list .lessonInfo + .lessonInfo { padding-top: 20px; border-top: 1px solid var(--line); margin-top: 20px; }
+.list .publication + .publication { padding-top: 20px; border-top: 1px solid var(--line); margin-top: 20px; }
 .meta { color: var(--muted); gap: 8px 16px; }
 .version { display: inline-flex; background: #eaf3ef; color: #245b4c; border-radius: 4px; padding: 2px 7px; }
 .lessonInfo h3 { margin: 10px 0 4px; }
@@ -82,7 +82,7 @@ header .brand { color: var(--accent); }
 .cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 325px), 1fr)); }
 .cards .panel { display: flex; flex-direction: column; }
 .cards .lessonInfo { margin: 22px 0; flex: 1; }
-.cards article > button { align-self: start; margin-top: 8px; }
+.cards article > .buttons { margin-top: 8px; }
 .state { display: inline-flex; gap: 7px; align-items: center; font-size: 13px; color: #83500d; }
 .state::before { content: ""; background: currentColor; width: 6px; height: 6px; border-radius: 100%; }
 .state.on { color: var(--accent); }
@@ -118,24 +118,63 @@ tbody th code { display: block; margin: 4px 0; }
   .panel { padding: 18px; }
   .buttons { gap: 8px; }
   .buttons button { padding-inline: 10px; }
-  table, tbody, tr, td, th { display: block; width: 100%; }
-  thead { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); }
-  tbody tr { padding: 14px 0; border-top: 1px solid var(--line); border-bottom: 0; }
-  th, td { padding: 8px 0; }
-  td::before { display: block; font-weight: 650; margin-bottom: 5px; }
-  td:nth-child(2)::before { content: 'Modbus TCP'; }
-  td:nth-child(3)::before { content: 'MQTT · 工程值'; }
+  .sheet :is(tbody, tr, td, th), .sheet table { display: block; width: 100%; }
+  .sheet thead { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); }
+  .sheet tbody tr { padding: 14px 0; border-top: 1px solid var(--line); border-bottom: 0; }
+  .sheet :is(th, td) { padding: 8px 0; }
+  .sheet td::before { display: block; font-weight: 650; margin-bottom: 5px; }
+  .sheet td:nth-child(2)::before { content: 'Modbus TCP'; }
+  .sheet td:nth-child(3)::before { content: 'MQTT · 工程值'; }
 }
 @media (max-width: 520px) {
   .person, .bar { gap: 8px; }
   .person span { max-width: 7em; }
   .person small { display: none; }
   .bar .brand { font-size: 18px; }
-  .stack .primary, .cards article > button { width: 100%; }
+  .stack .primary { width: 100%; }
+  .cards article > .buttons button { flex: 1; }
   .signForm { padding: 24px; }
   input:not([type="radio"]), textarea, select { font-size: 16px; }
   .sectionTitle .buttons { flex-wrap: wrap; }
 }
 @media print {
   .secret, .signForm, button { display: none; }
+}
+
+.heatLabel { color: #83500d; font-weight: 600; }
+.heatNote { color: var(--muted); margin-top: -10px; }
+.qualityKey { display: block; margin-top: 6px; }
+.publication > button, .guide button[aria-haspopup] { margin-top: 12px; }
+.guide { display: grid; grid-template-columns: 1.35fr 1fr; gap: 24px; margin-bottom: 24px; }
+.guide ol { margin: 10px 0; padding-left: 20px; }
+.guide li + li { margin-top: 6px; }
+.guide summary { color: var(--accent); cursor: pointer; font-weight: 600; }
+.guide details p, .guide details > code { margin-top: 8px; display: block; }
+.guide .empty { padding-block: 20px; }
+.guide .meta { margin-bottom: 8px; }
+.recent { max-height: 220px; overflow: auto; }
+.history {
+  width: min(760px, 94vw); max-height: 88dvh; padding: 24px; color: inherit;
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 22px 64px #132f2b36;
+}
+.history::backdrop { background: #102e2866; }
+.history > * + * { margin-top: 14px; }
+.history .row h2 { flex: 1; }
+.history select { max-width: 100%; text-overflow: ellipsis; }
+body:has(.history[open]) { overflow: hidden; }
+.timeline { margin-top: 6px; }
+.timeline :is(th, td) { padding: 9px 8px; }
+.timeline thead th:first-child { width: 21%; }
+.timeline thead th:nth-child(2) { width: auto; }
+.timeline td div + div { margin-top: 5px; }
+.timeline td code { display: block; color: var(--muted); }
+.timeline tbody th code { margin: 0; }
+@media (max-width: 850px) {
+  .guide { grid-template-columns: 1fr; gap: 12px; }
+  .history { padding: 16px; }
+  .timeline :is(th, td) { padding-inline: 4px; }
+  .timeline code { font-size: 12px; }
+}
+@media print {
+  .history, .guide button { display: none; }
 }

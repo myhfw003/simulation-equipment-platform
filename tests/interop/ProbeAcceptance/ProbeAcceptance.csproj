@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NModbus4" />
+    <PackageReference Include="MQTTnet" />
+    <ProjectReference Include="../../../src/SimYard.Scenes/SimYard.Scenes.csproj" />
+    <ProjectReference Include="../../../src/SimYard.Protocols.ModbusTcp/SimYard.Protocols.ModbusTcp.csproj" />
+    <ProjectReference Include="../../../src/SimYard.Protocols.Mqtt/SimYard.Protocols.Mqtt.csproj" />
+    <!-- 与宿主用同一份点表和 MQTT 绑定代码，不引入数据库和 Web 宿主。 -->
+    <Compile Include="../../../src/SimYard.Host/Simulation/WiringSheet.cs" Link="Host/WiringSheet.cs" />
+    <Compile Include="../../../src/SimYard.Host/Simulation/MqttDeviceBindings.cs" Link="Host/MqttDeviceBindings.cs" />
+  </ItemGroup>
+</Project>

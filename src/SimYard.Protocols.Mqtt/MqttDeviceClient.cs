@@ -48,8 +48,9 @@ internal sealed class MqttDeviceClient
             RequestPublish(); // 唤醒本设备的循环，不必等到下一次定时上报。
             return Task.CompletedTask;
         };
-        _run.Engine.TagChanged += OnTagChanged;
     }
+
+    public string ComponentId => _binding.ComponentId;
 
     private string Expand(string template) => _binding.ExpandTopic(template, _run.RunId);
 
@@ -107,9 +108,9 @@ internal sealed class MqttDeviceClient
         return Task.CompletedTask;
     }
 
-    private void OnTagChanged(TagState state)
+    public void NotifyChange()
     {
-        if (_stopping || state.ComponentId != _binding.ComponentId)
+        if (_stopping)
         {
             return;
         }
@@ -152,6 +153,8 @@ internal sealed class MqttDeviceClient
                     continue;
                 }
 
+                // ts 是本次组包的 UTC 时间；测量点的 Timestamp 属于仿真时钟。
+                // 停测时会话仍可在线并定期上报旧值，判断读数是否有效要看点位质量。
                 var states = _run.Engine.Snapshot(_binding.ComponentId);
                 var telemetry = new MqttApplicationMessageBuilder()
                     .WithTopic(Expand(_binding.TelemetryTopicTemplate))
@@ -200,7 +203,6 @@ internal sealed class MqttDeviceClient
     public void StopReceiving()
     {
         _stopping = true;
-        _run.Engine.TagChanged -= OnTagChanged;
         _client.ApplicationMessageReceivedAsync -= OnMessageAsync;
     }
 

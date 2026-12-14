@@ -1,6 +1,9 @@
+using System.Net;
 using System.Net.Sockets;
 using Modbus;
 using Modbus.Device;
+using SimYard.Core.Engine;
+using SimYard.Protocols.Abstractions;
 
 namespace SimYard.Protocols.ModbusTcp.Tests;
 
@@ -13,6 +16,35 @@ namespace SimYard.Protocols.ModbusTcp.Tests;
 /// </remarks>
 public sealed class NModbusInteropTests
 {
+    [Fact]
+    public async Task 输入区可从多字点中间读到后续的重复映射且离散位按地址排序()
+    {
+        SimulationEngine engine = new();
+        engine.Add(new TestDevice());
+        engine.EnqueueWrite(new TagWriteCommand("device", "energy", 0x01020304, "test"));
+        engine.EnqueueWrite(new TagWriteCommand("device", "pumpRun", 1, "test"));
+        RunContext context = new()
+        {
+            RunId = "input-mirror", Engine = engine, ConnectionInfo = new RunConnectionInfo { Port = 0 },
+            RegisterBindings =
+            [
+                new() { ComponentId = "device", TagName = "energy", Area = RegisterArea.InputRegister, StartAddress = 7 },
+                new() { ComponentId = "device", TagName = "temperature", Area = RegisterArea.InputRegister, StartAddress = 9 },
+                new() { ComponentId = "device", TagName = "temperature", Area = RegisterArea.InputRegister, StartAddress = 10 },
+                new() { ComponentId = "device", TagName = "pumpRun", Area = RegisterArea.DiscreteInput, StartAddress = 7 },
+                new() { ComponentId = "device", TagName = "fanRun", Area = RegisterArea.DiscreteInput, StartAddress = 8 },
+            ],
+        };
+        await using ModbusTcpAdapter server = new(new ModbusTcpOptions { BoundAddress = IPAddress.Loopback });
+        await server.StartAsync(context, CancellationToken.None);
+        using TcpClient socket = new();
+        await socket.ConnectAsync(IPAddress.Loopback, server.BoundPort!.Value);
+        using ModbusIpMaster master = ModbusIpMaster.CreateIp(socket);
+
+        Assert.Equal(new ushort[] { 0x0304, 253, 253 }, master.ReadInputRegisters(1, 8, 3));
+        Assert.Equal(new[] { true, false }, master.ReadInputs(1, 7, 2));
+    }
+
     [Fact]
     public async Task 读保持寄存器_返回工程值对应的原始值()
     {

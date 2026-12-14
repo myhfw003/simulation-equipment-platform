@@ -58,6 +58,79 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public void 选择快照按请求顺序复制_保留重复项且缺失时失败()
+    {
+        SimulationEngine engine = new(0.1, Start);
+        engine.Add(new CounterComponent("count"));
+        engine.Add(new SetpointComponent("setpoint"));
+        engine.EnqueueWrite(new TagWriteCommand("setpoint", "target", 42, "test"));
+        engine.Advance();
+
+        double[] captured = engine.SnapshotValues([("count", "value"), ("setpoint", "target"), ("count", "value")]);
+        engine.Advance();
+        Assert.Equal([0.1, 42.0, 0.1], captured);
+        Assert.Empty(engine.SnapshotValues([]));
+        Assert.Throws<KeyNotFoundException>(() =>
+            engine.SnapshotValues([("count", "value"), ("setpoint", "missing")]));
+    }
+
+    [Fact]
+    public void 测量中断只改变质量_整步结束后发事件_相同值恢复也会通知()
+    {
+        SimulationEngine engine = new(0.1, Start);
+        engine.Add(new IntermittentMeter());
+        List<TagState> changes = [];
+        List<SimulationEvent> events = [];
+        engine.TagChanged += changes.Add;
+        engine.EventOccurred += transition =>
+        {
+            Assert.Equal(engine.StepCount, transition.StepCount);
+            Assert.Equal(engine.SimTime, transition.SimTime);
+            Assert.Equal(TagQuality.Bad, Assert.Single(engine.Snapshot()).Quality);
+            events.Add(transition);
+        };
+        engine.Advance();
+        TagState sample = Assert.Single(engine.Snapshot());
+        engine.Advance(2);
+        Assert.Equal(sample with { Quality = TagQuality.Bad }, Assert.Single(engine.Snapshot()));
+        Assert.Equal(new SimulationEvent("pause", "meter", "reading", 2, Start.AddMilliseconds(200)), Assert.Single(events));
+        engine.Advance();
+        Assert.Equal([TagQuality.Good, TagQuality.Bad, TagQuality.Good], changes.Select(x => x.Quality));
+        Assert.Equal(sample.Value, changes[^1].Value);
+        Assert.True(changes[^1].Timestamp > sample.Timestamp);
+    }
+
+    private sealed class IntermittentMeter : IComponent
+    {
+        private IComponentContext _context = null!;
+        public string Id => "meter";
+        public IReadOnlyList<Port> Ports => [];
+
+        public void Initialize(IComponentContext context)
+        {
+            _context = context;
+            context.DeclareTag(new Tag { Name = "reading", InitialQuality = TagQuality.Uncertain });
+        }
+
+        public void ComputeOutputs(double dt)
+        {
+            if (_context.StepCount is 1 or 2)
+            {
+                _context.MarkUnavailable("reading");
+                if (_context.StepCount == 1)
+                {
+                    _context.RecordEvent("pause", "reading");
+                }
+                return;
+            }
+
+            _context.WriteTag("reading", 21);
+        }
+
+        public void ApplyState(double dt) { }
+    }
+
+    [Fact]
     public void 外部写入立即生效_读回即为新值()
     {
         var engine = new SimulationEngine(0.1, Start);

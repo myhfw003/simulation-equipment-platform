@@ -1,13 +1,22 @@
 export type User = { userName: string; displayName: string; role: 'Admin' | 'Teacher' | 'Student' };
 export type Template = { id: number; name: string; ownerId: string };
 export type Lesson = {
+  experimentKind: 'heat' | null;
   id: number; title: string; instructions: string; ownerId: string;
   snapshotHash: string; publishedAt: string; runId: string | null;
 };
 export type Publication = {
   title: string; instructions: string; studentUserNames: string[];
-  sceneTemplateId: number | null; probeMap?: 'A' | 'B';
+  sceneTemplateId: number | null; probeMap?: 'A' | 'B' | 'heat';
 };
+export type Attempt = {
+  runId: string; studentUserName: string; startedAt: string; endedAt: string | null;
+  observationCount: number; interrupted: boolean;
+};
+type Experiment = { lessonId: number; experimentKind: 'heat'; attempts: Attempt[] };
+export type Trace = { kind: string; tagId: string; elapsedSeconds: number };
+export type AttemptDetail = Attempt & { elapsedSeconds: number | null; observations: Trace[]; events: Trace[] };
+
 export type Claim = { lessonId: number; runId: string; snapshotHash: string; reused: boolean };
 export type Run = { id: string; ownerId: string; modbusActivated: boolean; allowedIp: string | null };
 export type Connection = {
@@ -90,6 +99,9 @@ export function createApi(expire: () => void) {
     lessons: () => send('/lessons').then(json<Lesson[]>),
     publish: (data: Publication) => send('/lessons', 'POST', data).then(json<Lesson>),
     claim: (id: number) => send('/lessons/' + id + '/claim', 'POST').then(json<Claim>),
+    experiment: (lessonId: number) => send('/lessons/' + lessonId + '/experiment').then(json<Experiment>),
+    attempt: (lessonId: number, runId: string) =>
+      send('/lessons/' + lessonId + '/experiment/attempts/' + encodeURIComponent(runId)).then(json<AttemptDetail>),
     detail: (id: string) => send(run(id)).then(json<Run>),
     connection: (id: string) => send(run(id) + '/connection-info').then(json<Connection>),
     toggle: (id: string, active: boolean) =>

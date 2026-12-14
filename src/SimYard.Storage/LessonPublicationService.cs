@@ -9,12 +9,13 @@ public sealed class LessonSnapshotException() : InvalidOperationException("实�
 
 /// <summary>每次发布生成新 Id。摘要标识场景和点表内容，不包含任务说明、名单或运行信息。</summary>
 public sealed record LessonPublicationSummary(
-    int Id, string Title, string OwnerId, string Instructions, string SnapshotHash, DateTimeOffset PublishedAt);
+    int Id, string Title, string OwnerId, string Instructions, string SnapshotHash, DateTimeOffset PublishedAt,
+    string? ExperimentKind = null);
 
 /// <summary>领取使用的不可变快照。OwnerId 是发布者登录名，与现有模板接口一致。</summary>
 public sealed record LessonPublication(
     int Id, string Title, string OwnerId, string Instructions, string SnapshotHash, DateTimeOffset PublishedAt,
-    string SnapshotJson);
+    string SnapshotJson, string? ExperimentKind = null);
 
 internal sealed class LessonPublicationRow
 {
@@ -26,12 +27,15 @@ internal sealed class LessonPublicationRow
     public required string SnapshotJson { get; init; }
     public required string SnapshotHash { get; init; }
     public required DateTimeOffset PublishedAt { get; init; }
+    // 旧版课次和普通接线练习为 null。是否建账以发布时的声明为准，不从设备名或场景内容猜测。
+    public string? ExperimentKind { get; init; }
     public List<LessonRecipient> Recipients { get; } = [];
 }
 
 internal sealed class LessonRecipient
 {
     public int PublicationId { get; private set; }
+    public LessonPublicationRow Publication { get; private set; } = null!;
     public required int StudentAccountId { get; init; }
     public UserAccount Student { get; private set; } = null!;
 }
@@ -39,6 +43,15 @@ internal sealed class LessonRecipient
 /// <summary>发布实验及其名单；学生领取后的运行实例、端口和凭据不入库。</summary>
 public sealed class LessonPublicationService(AppDbContext database)
 {
+    public Task<LessonPublication> PublishAsync(
+        string owner,
+        string title,
+        string snapshotJson,
+        IReadOnlyCollection<string> studentUserNames,
+        string instructions,
+        CancellationToken cancellationToken = default) =>
+        PublishAsync(owner, title, snapshotJson, studentUserNames, instructions, null, cancellationToken);
+
     /// <summary>
     /// 快照由宿主使用场景构建器预检并重新序列化。快照和名单一次提交，
     /// 不引用可编辑的源模板；外层可与发布审计共用同一事务。
@@ -49,12 +62,17 @@ public sealed class LessonPublicationService(AppDbContext database)
         string snapshotJson,
         IReadOnlyCollection<string> studentUserNames,
         string instructions,
+        string? experimentKind,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshotJson);
         ArgumentNullException.ThrowIfNull(studentUserNames);
+        if (experimentKind is not null && !ExperimentLedger.IsToken(experimentKind))
+        {
+            throw new ArgumentException("实验类型标识无效。", nameof(experimentKind));
+        }
         title = title.Trim();
         instructions = instructions?.Trim() ?? string.Empty;
         if (title.Length > 128 || instructions.Length > 4096)
@@ -105,11 +123,13 @@ public sealed class LessonPublicationService(AppDbContext database)
             SnapshotJson = snapshotJson,
             SnapshotHash = Hash(snapshotJson),
             PublishedAt = DateTimeOffset.UtcNow,
+            ExperimentKind = experimentKind,
         };
         row.Recipients.AddRange(students.Select(user => new LessonRecipient { StudentAccountId = user.Id }));
         database.LessonPublications.Add(row);
         await database.SaveChangesAsync(cancellationToken);
-        return new LessonPublication(row.Id, title, owner, instructions, row.SnapshotHash, row.PublishedAt, snapshotJson);
+        return new LessonPublication(row.Id, title, owner, instructions, row.SnapshotHash, row.PublishedAt, snapshotJson,
+            experimentKind);
     }
 
     public async Task<IReadOnlyList<LessonPublicationSummary>> ListForAsync(
@@ -117,7 +137,7 @@ public sealed class LessonPublicationService(AppDbContext database)
         await VisibleTo(userName, claimOnly: false)
             .OrderByDescending(row => row.Id)
             .Select(row => new LessonPublicationSummary(
-                row.Id, row.Title, row.Owner.UserName, row.Instructions, row.SnapshotHash, row.PublishedAt))
+                row.Id, row.Title, row.Owner.UserName, row.Instructions, row.SnapshotHash, row.PublishedAt, row.ExperimentKind))
             .ToListAsync(cancellationToken);
 
     public Task<LessonPublication?> FindAsync(
@@ -141,7 +161,7 @@ public sealed class LessonPublicationService(AppDbContext database)
         LessonPublication? result = await VisibleTo(userName, claimOnly)
             .Where(row => row.Id == id)
             .Select(row => new LessonPublication(row.Id, row.Title, row.Owner.UserName, row.Instructions,
-                row.SnapshotHash, row.PublishedAt, row.SnapshotJson))
+                row.SnapshotHash, row.PublishedAt, row.SnapshotJson, row.ExperimentKind))
             .SingleOrDefaultAsync(cancellationToken);
         if (result is not null && result.SnapshotHash != Hash(result.SnapshotJson))
         {

@@ -347,11 +347,10 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         response[0] = function;
         response[1] = (byte)byteCount;
 
-        var values = IndexValues(_run!.Engine.Snapshot());
+        double[] values = ReadBlock(area, startAddress, quantity);
         for (var i = 0; i < quantity; i++)
         {
-            var entry = _index!.GetEntry(area, startAddress + i);
-            if (values[(entry.Binding.ComponentId, entry.Binding.TagName)] != 0)
+            if (values[i] != 0)
             {
                 response[2 + (i / 8)] |= (byte)(1 << (i % 8));
             }
@@ -379,12 +378,12 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         response[0] = function;
         response[1] = (byte)(quantity * 2);
 
-        var values = IndexValues(_run!.Engine.Snapshot());
+        double[] values = ReadBlock(area, startAddress, quantity);
         for (var i = 0; i < quantity;)
         {
             var address = startAddress + i;
             var entry = _index!.GetEntry(area, address);
-            var words = EncodeCurrent(entry, values);
+            ushort[] words = EncodeCurrent(entry, values[i]);
             for (int word = address - entry.Binding.StartAddress; word < words.Length && i < quantity; word++, i++)
             {
                 BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(2 + (i * 2)), words[word]);
@@ -392,6 +391,21 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         }
 
         return BuildResponse(transactionId, unitId, response);
+    }
+
+    // 每个请求地址保留一个位置，多字点和别名可重复出现，保证从低字起读时仍按地址对齐。
+    // SnapshotValues 与仿真推进共用 SimulationEngine._gate，只在锁内复制本帧所需的值。
+    // 同帧的温度和质量来自同一步；拆成多帧轮询则不保证跨帧一致。
+    private double[] ReadBlock(RegisterArea area, int startAddress, int quantity)
+    {
+        (string ComponentId, string TagName)[] points = new (string, string)[quantity];
+        for (int i = 0; i < quantity; i++)
+        {
+            RegisterBinding binding = _index!.GetEntry(area, startAddress + i).Binding;
+            points[i] = (binding.ComponentId, binding.TagName);
+        }
+
+        return _run!.Engine.SnapshotValues(points);
     }
 
     private byte[] WriteSingleCoil(ushort transactionId, byte unitId, byte[] pdu)
@@ -509,11 +523,12 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
 
         bool committed = _run!.Engine.TryWriteBatch(snapshot =>
         {
-            var values = IndexValues(snapshot);
+            Dictionary<(string, string), double> values = snapshot
+                .ToDictionary(state => (state.ComponentId, state.TagName), state => state.Value);
             List<TagWriteCommand> commands = [];
             foreach (var (entry, source, offset, length) in parts)
             {
-                ushort[] current = EncodeCurrent(entry, values);
+                ushort[] current = EncodeCurrent(entry, values[(entry.Binding.ComponentId, entry.Binding.TagName)]);
                 Array.Copy(words, source, current, offset, length);
                 double raw = RegisterCodec.DecodeWords(entry.Tag.DataType, current, entry.Binding.ByteOrder);
                 commands.Add(Command(entry, raw));
@@ -543,12 +558,9 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     private TagWriteCommand Command(BindingIndex.Entry entry, double raw) =>
         new(entry.Binding.ComponentId, entry.Binding.TagName, TagValueConverter.ToEngineering(entry.Tag, raw), ProtocolId);
 
-    private static Dictionary<(string, string), double> IndexValues(IReadOnlyList<TagState> snapshot) =>
-        snapshot.ToDictionary(state => (state.ComponentId, state.TagName), state => state.Value);
-
-    private static ushort[] EncodeCurrent(BindingIndex.Entry entry, Dictionary<(string, string), double> values)
+    private static ushort[] EncodeCurrent(BindingIndex.Entry entry, double value)
     {
-        double raw = TagValueConverter.ToRaw(entry.Tag, values[(entry.Binding.ComponentId, entry.Binding.TagName)]);
+        double raw = TagValueConverter.ToRaw(entry.Tag, value);
         return RegisterCodec.EncodeWords(entry.Tag.DataType, raw, entry.Binding.ByteOrder);
     }
 

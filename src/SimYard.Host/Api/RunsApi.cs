@@ -201,11 +201,18 @@ public static class RunsApi
             return Results.Unauthorized();
         }
 
+        RunInstance? instance = manager.Find(runId);
         var stopped = await manager.StopAsync(owner, runId);
         if (!stopped)
         {
             await audit.RecordAsync("run.stop.denied", owner, "run", runId, "不是自己的实例", SourceIp(context), cancellationToken);
             return Results.NotFound();
+        }
+
+        if (instance?.EvidenceWriteFailed == true)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                detail: "实例已停止，但实验记录未能完整保存，请联系授课教师。");
         }
 
         await audit.RecordAsync("run.stop", owner, "run", runId, null, SourceIp(context), cancellationToken);

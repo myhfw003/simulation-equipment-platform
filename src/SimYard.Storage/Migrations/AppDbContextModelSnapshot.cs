@@ -63,11 +63,81 @@ namespace SimYard.Storage.Migrations
                     b.ToTable("AuditEntries");
                 });
 
+            modelBuilder.Entity("SimYard.Storage.ExperimentAttemptRow", b =>
+                {
+                    b.Property<string>("RunId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("EndedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Interrupted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LastSequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LessonId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("StartedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("StudentAccountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("StudentUserName")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RunId");
+
+                    b.HasIndex("LessonId", "StudentAccountId");
+
+                    b.ToTable("ExperimentAttempts", (string)null);
+                });
+
+            modelBuilder.Entity("SimYard.Storage.ExperimentSignalRow", b =>
+                {
+                    b.Property<string>("RunId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("ElapsedSeconds")
+                        .HasColumnType("REAL");
+
+                    b.Property<bool>("IsServerEvent")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TagId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RunId", "Sequence");
+
+                    b.ToTable("ExperimentSignals", (string)null);
+                });
+
             modelBuilder.Entity("SimYard.Storage.LessonPublicationRow", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("ExperimentKind")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Instructions")
                         .IsRequired()
@@ -198,6 +268,26 @@ namespace SimYard.Storage.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("SimYard.Storage.ExperimentAttemptRow", b =>
+                {
+                    b.HasOne("SimYard.Storage.LessonRecipient", "Recipient")
+                        .WithMany()
+                        .HasForeignKey("LessonId", "StudentAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Recipient");
+                });
+
+            modelBuilder.Entity("SimYard.Storage.ExperimentSignalRow", b =>
+                {
+                    b.HasOne("SimYard.Storage.ExperimentAttemptRow", null)
+                        .WithMany("Signals")
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SimYard.Storage.LessonPublicationRow", b =>
                 {
                     b.HasOne("SimYard.Storage.UserAccount", "Owner")
@@ -211,7 +301,7 @@ namespace SimYard.Storage.Migrations
 
             modelBuilder.Entity("SimYard.Storage.LessonRecipient", b =>
                 {
-                    b.HasOne("SimYard.Storage.LessonPublicationRow", null)
+                    b.HasOne("SimYard.Storage.LessonPublicationRow", "Publication")
                         .WithMany("Recipients")
                         .HasForeignKey("PublicationId")
                         .OnDelete(DeleteBehavior.Cascade)
@@ -223,7 +313,14 @@ namespace SimYard.Storage.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Publication");
+
                     b.Navigation("Student");
+                });
+
+            modelBuilder.Entity("SimYard.Storage.ExperimentAttemptRow", b =>
+                {
+                    b.Navigation("Signals");
                 });
 
             modelBuilder.Entity("SimYard.Storage.LessonPublicationRow", b =>

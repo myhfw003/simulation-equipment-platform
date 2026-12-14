@@ -7,11 +7,12 @@ const areas = {
 };
 const access = { Read: '测量', Write: '给定', ReadWrite: '读写' };
 
-function PointRow({ point }: { point: Point }) {
+function PointRow({ point, heat }: { point: Point; heat: boolean }) {
   return <tr>
     <th scope="row">{point.displayName || point.tagName} {point.unit && <small>({point.unit})</small>}
       <code>{point.pointId}</code>
       <small>{point.dataType} · {access[point.access]}</small>
+      {heat && point.tagName === 'quality' && <small className="qualityKey">0 正常 · 1 异常 · 2 不确定</small>}
     </th>
     <td>
       {point.modbus.length === 0 && <small>未映射</small>}
@@ -44,7 +45,7 @@ function save(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-export function PointSheet({ api, sheet }: { api: Api; sheet: Wiring }) {
+export function PointSheet({ api, sheet, heat }: { api: Api; sheet: Wiring; heat: boolean }) {
   const [query, setQuery] = useState('');
   const download = useAction();
   const file = 'simyard-' + sheet.runId;
@@ -70,7 +71,7 @@ export function PointSheet({ api, sheet }: { api: Api; sheet: Wiring }) {
     {rows.length === 0 ? <p className="empty">{term ? '没有匹配的点位。' : '当前实例没有已配置的点位。'}</p>
       : <table>
         <thead><tr><th scope="col">点位</th><th scope="col">Modbus TCP</th><th scope="col">MQTT · 工程值</th></tr></thead>
-        <tbody>{rows.map(point => <PointRow key={point.pointId} point={point} />)}</tbody>
+        <tbody>{rows.map(point => <PointRow key={point.pointId} point={point} heat={heat} />)}</tbody>
       </table>}
   </section>;
 }

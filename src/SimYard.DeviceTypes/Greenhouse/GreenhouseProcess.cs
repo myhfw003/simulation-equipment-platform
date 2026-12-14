@@ -46,6 +46,7 @@ public sealed class GreenhouseProcess : IComponent
         new("westTemperature", PortDirection.In, PortKind.Analog),
         new("eastTemperature", PortDirection.In, PortKind.Analog),
         new("outdoorTemperature", PortDirection.Out, PortKind.Analog),
+        new("heatActive", PortDirection.Out, PortKind.Digital),
         new("temperature", PortDirection.Out, PortKind.Analog),
         new("humidity", PortDirection.Out, PortKind.Analog),
         new("co2", PortDirection.Out, PortKind.Analog),
@@ -102,6 +103,18 @@ public sealed class GreenhouseProcess : IComponent
         // 邻区取上一轮发布值，本区也取同一轮，双向等传热系数时净交换热量为零。
         double exchange = _parameters.NeighborConductance == 0 ? 0
             : NeighborHeat("westTemperature") + NeighborHeat("eastTemperature");
+        if (_parameters.HeatWindow is StepWindow window)
+        {
+            // 在 [t,t+dt) 按起点状态积分；提交给下游的是 t+dt 时刻的热源状态。
+            long step = _context.StepCount;
+            if (window.Contains(step))
+            {
+                heaterPower += _parameters.PulseWatts;
+            }
+
+            _context.WriteOutput("heatActive", window.Contains(step + 1) ? 1 : 0);
+        }
+
         _dTemperature = (solar + heaterPower + (0.5 * growLight) - loss - evaporative + exchange)
             / _parameters.ThermalCapacity;
 

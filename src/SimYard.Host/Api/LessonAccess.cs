@@ -14,4 +14,10 @@ public static class LessonAccess
 
     public static bool CanReadWiring(string userName, string ownerId) =>
         !string.IsNullOrWhiteSpace(userName) && userName.Equals(ownerId, StringComparison.Ordinal);
+
+    public static bool CanReviewExperiment(UserRole role, string viewer, string publisher) =>
+        CanPublish(role) && !string.IsNullOrWhiteSpace(viewer) && viewer == publisher;
+
+    public static bool CanReportObservation(UserRole role, string viewer, string owner) =>
+        CanClaim(role) && !string.IsNullOrWhiteSpace(viewer) && viewer == owner;
 }
