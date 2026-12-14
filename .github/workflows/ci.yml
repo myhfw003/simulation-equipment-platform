@@ -40,6 +40,19 @@ jobs:
       - name: 类型检查与构建
         run: npm run build
 
+  interop-mbpoll:
+    name: Modbus 互操作（mbpoll）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: 安装 mbpoll
+        run: sudo apt-get update && sudo apt-get install -y mbpoll
+      - name: 运行互操作脚本
+        run: tests/interop/shell/interop_mbpoll.sh
+
   interop:
     name: Modbus 互操作（pymodbus）
     runs-on: ubuntu-latest

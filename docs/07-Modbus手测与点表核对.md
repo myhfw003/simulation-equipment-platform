@@ -7,7 +7,7 @@ M0 原本计划用 **Modbus Poll** 做一次手工验证。它是最常用的 Mo
 | 方案 | 安装 | 适合场景 |
 | --- | --- | --- |
 | **仓库自带的浏览器脚本**（推荐） | `pip install pymodbus` | 零系统依赖，任何有 Python 3 的机器都能用；持续轮询、显示工程值、随手写点 |
-| **mbpoll** | `sudo apt install mbpoll` | Debian 上的命令行主站，脚本化批处理很顺手 |
+| **mbpoll** | `sudo apt install mbpoll` | Debian 上的命令行主站，脚本化批处理很顺手；已作为第三个独立客户端做了互操作验证（8 项通过，见互操作测试报告 §4.3） |
 | **QModMaster** | 源码编译或发行版包 | 需要图形界面时用，功能接近 Modbus Poll |
 | **Modbus Poll（Windows）** | 官方 exe | 机房是 Windows 时的首选 |
 
@@ -109,6 +109,6 @@ mbpoll -m tcp -a 127.0.0.1 -p 1502 -u 1 -t 1 -r 0 -1
 
 | 遗留项 | 状态 | 说明 |
 | --- | --- | --- |
-| Modbus Poll 手测 | 改为 Linux 等价验证 | 见本文 §1，浏览器脚本与 mbpoll 已实测可用 |
+| Modbus Poll 手测 | 改为 Linux 等价验证 | 见本文 §1；浏览器脚本与 mbpoll 都已实测可用，mbpoll 已纳入 CI |
 | 寄存器点表与真实仪表核对 | 未完成 | 需要老胡指定 1~2 款现场常用仪表的型号，按 §2.2 走一遍 |
 | 四种字节序 × 第三方客户端 | 部分完成 | 四种字节序的编码解码有单元测试；与第三方客户端的组合验证留到 M2 光照传感器（uint32）落地后补 |
