@@ -11,7 +11,7 @@
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
 | M0 | 打通最窄链路：仿真内核 + 温室模型 + Modbus TCP 从站 | 基本完成（内核、模型、从站、命令行入口、pymodbus 与 NModbus4 互操作矩阵已完成；Modbus Poll 手测待做） |
-| M1 | 多用户隔离 + MQTT + 运行实例管理 | 进行中（MQTT 协议层、运行实例的创建 / 查询 / 停止、端口池、配额与归属校验已完成；认证授权、场景模板存储、审计日志未开始） |
+| M1 | 多用户隔离 + MQTT + 运行实例管理 | 进行中（MQTT 协议层、运行实例的创建 / 查询 / 停止、端口池、配额与归属校验、Cookie 认证与三角色、账号 CSV 导入、存储层已完成；场景模板存储、审计日志、激活绑定 IP 未开始） |
 | M2 | Web 控制台 | 未开始 |
 | M3 | 可发布 v0.1：部署、文档、示例、CI | 未开始 |
 
@@ -80,6 +80,7 @@ src/
   SimYard.Protocols.Abstractions/ 协议适配抽象与绑定模型
   SimYard.Protocols.ModbusTcp/    Modbus TCP 从站
   SimYard.Protocols.Mqtt/         MQTT Broker 与设备客户端
+  SimYard.Storage/                EF Core 存储：账号、场景模板、审计
   SimYard.Host.Contracts/         前后端共享的 DTO
   SimYard.Host/                   ASP.NET Core 宿主（API、SignalR、仿真调度）
 tests/                            单元测试、互操作测试、集成测试
@@ -98,17 +99,36 @@ dotnet run --project src/SimYard.Host
 ```
 
 ```bash
+# 登录（首次启动会自动创建管理员 admin，密码来自配置 Database:AdminPassword）
+curl -c cookies.txt -X POST http://localhost:8080/api/auth/login \
+  -H 'Content-Type: application/json' -d '{"userName":"admin","password":"admin123"}'
+
+# 批量导入学生账号（CSV：用户名,显示名,初始密码,角色）
+curl -b cookies.txt -X POST http://localhost:8080/api/admin/users/import \
+  --data-binary $'s001,张三,stu123,student\ns002,李四,stu123,student'
+
 # 创建实例（当前只有内置的温室模板）
-curl -X POST http://localhost:8080/api/runs -H 'Content-Type: application/json' -d '{"name":"一班温室"}'
+curl -b cookies.txt -X POST http://localhost:8080/api/runs \
+  -H 'Content-Type: application/json' -d '{"name":"一班温室"}'
 
 # 查询自己的实例
-curl http://localhost:8080/api/runs
+curl -b cookies.txt http://localhost:8080/api/runs
 
 # 取连接信息（Modbus 端口与 MQTT 凭据）
-curl http://localhost:8080/api/runs/{id}/connection-info
+curl -b cookies.txt http://localhost:8080/api/runs/{id}/connection-info
 ```
 
-认证落地前，身份用请求头 `X-SimYard-User` 指定（缺省为 `local`）；访问他人实例返回 403。
+身份用 Cookie 认证；访问他人实例返回 403，未登录返回 401。
+
+### 配置项
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `Database:Provider` | `Sqlite` | `Sqlite` 或 `PostgreSql` |
+| `ConnectionStrings:SimYard` | `Data Source=simyard.db` | 数据库连接串 |
+| `Database:AdminPassword` | `admin123` | 首次启动创建的管理员密码，生产环境务必覆盖 |
+| `Mqtt:Port` | `1883` | MQTT 端口，0 表示系统分配 |
+| `Modbus:PortStart` / `Modbus:PortEnd` | `1502` / `1699` | Modbus 端口池范围 |
 
 ## 部署
 

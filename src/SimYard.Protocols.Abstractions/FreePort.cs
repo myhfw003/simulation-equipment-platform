@@ -7,15 +7,34 @@ namespace SimYard.Protocols.Abstractions;
 public static class FreePort
 {
     /// <summary>
-    /// 让系统分配一个空闲端口并返回它。
+    /// 找一个空闲端口并返回它。
     /// </summary>
     /// <remarks>
-    /// 做法是先绑定端口 0 拿到端口号再释放。存在极小的竞争窗口，
-    /// 仅用于测试与「未指定端口」的部署场景；正式分配走端口池。
+    /// <para>做法是随机挑一个端口尝试绑定，绑上就说明它空闲，随即释放。</para>
+    /// <para>不用「绑端口 0 让系统分配」：那样每次拿到的往往是同一个端口，
+    /// 并行启动多个实例时它们会撞在一起。随机挑选加上绑定失败重试更稳。</para>
     /// </remarks>
     public static int Allocate()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        for (var attempt = 0; attempt < 30; attempt++)
+        {
+            var candidate = Random.Shared.Next(20000, 60000);
+
+            try
+            {
+                var probe = new TcpListener(IPAddress.Any, candidate);
+                probe.Start();
+                probe.Stop();
+                return candidate;
+            }
+            catch (SocketException)
+            {
+                // 端口被占，换一个再试。
+            }
+        }
+
+        // 极端情况下退回系统分配。
+        var listener = new TcpListener(IPAddress.Any, 0);
         listener.Start();
         try
         {

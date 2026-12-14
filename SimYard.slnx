@@ -6,6 +6,7 @@
     <Project Path="src/SimYard.Protocols.Abstractions/SimYard.Protocols.Abstractions.csproj" />
     <Project Path="src/SimYard.Protocols.ModbusTcp/SimYard.Protocols.ModbusTcp.csproj" />
     <Project Path="src/SimYard.Protocols.Mqtt/SimYard.Protocols.Mqtt.csproj" />
+    <Project Path="src/SimYard.Storage/SimYard.Storage.csproj" />
     <Project Path="src/SimYard.Host.Contracts/SimYard.Host.Contracts.csproj" />
     <Project Path="src/SimYard.Host/SimYard.Host.csproj" />
   </Folder>

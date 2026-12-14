@@ -10,7 +10,10 @@ services:
       - "1883:1883"        # MQTT
       - "1502-1699:1502-1699"  # Modbus 端口池
     environment:
-      ConnectionStrings__Database: "Host=db;Port=5432;Database=simyard;Username=simyard;Password=${POSTGRES_PASSWORD:-simyard}"
+      # 配置项在 ASP.NET Core 里用双下划线表示层级：Database__Provider 即 Database:Provider
+      Database__Provider: "PostgreSql"
+      ConnectionStrings__SimYard: "Host=db;Port=5432;Database=simyard;Username=simyard;Password=${POSTGRES_PASSWORD:-simyard}"
+      Database__AdminPassword: "${ADMIN_PASSWORD:-change-me-now}"
       ASPNETCORE_URLS: "http://+:8080"
     depends_on:
       db:

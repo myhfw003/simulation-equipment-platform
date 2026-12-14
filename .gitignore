@@ -34,3 +34,8 @@ appsettings.Local.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# 本地数据库文件
+*.db
+*.db-shm
+*.db-wal

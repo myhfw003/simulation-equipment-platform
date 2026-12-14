@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using MQTTnet.Protocol;
 using MQTTnet.Server;
@@ -43,23 +44,51 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
     public int BoundPort { get; private set; }
 
     /// <summary>启动 Broker。</summary>
+    /// <remarks>
+    /// 端口为 0 时由系统分配：先探一个空闲端口再交给 MQTTnet 绑定。
+    /// 探测与绑定之间有极小的竞争窗口，并行启动多个实例时可能撞车，
+    /// 因此绑定失败会换端口重试。
+    /// </remarks>
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
-        var port = _options.Port == 0 ? FreePort.Allocate() : _options.Port;
+        const int maxAttempts = 20;
 
-        var options = _factory.CreateServerOptionsBuilder()
-            .WithDefaultEndpoint()
-            .WithDefaultEndpointBoundIPAddress(_options.BoundAddress)
-            .WithDefaultEndpointPort(port)
-            .Build();
+        var candidate = _options.Port == 0 ? FreePort.Allocate() : _options.Port;
 
-        _server = _factory.CreateMqttServer(options);
-        _server.ValidatingConnectionAsync += OnValidatingConnectionAsync;
-        _server.InterceptingPublishAsync += OnInterceptingPublishAsync;
-        _server.InterceptingSubscriptionAsync += OnInterceptingSubscriptionAsync;
+        for (var attempt = 1; ; attempt++)
+        {
+            var port = candidate;
 
-        await _server.StartAsync();
-        BoundPort = port;
+            var options = _factory.CreateServerOptionsBuilder()
+                .WithDefaultEndpoint()
+                .WithDefaultEndpointBoundIPAddress(_options.BoundAddress)
+                .WithDefaultEndpointPort(port)
+                .Build();
+
+            var server = _factory.CreateMqttServer(options);
+            server.ValidatingConnectionAsync += OnValidatingConnectionAsync;
+            server.InterceptingPublishAsync += OnInterceptingPublishAsync;
+            server.InterceptingSubscriptionAsync += OnInterceptingSubscriptionAsync;
+
+            try
+            {
+                await server.StartAsync();
+            }
+            catch (Exception exception)
+                when (_options.Port == 0 && attempt < maxAttempts && IsAddressInUse(exception))
+            {
+                // 端口刚被别人抢走：往后挪一个再试。
+                server.Dispose();
+                candidate = candidate + 1 > 59999 ? FreePort.Allocate() : candidate + 1;
+                Console.WriteLine($"[MqttBroker] 端口 {port} 被占用，换到 {candidate} 重试。");
+                await Task.Delay(20, cancellationToken);
+                continue;
+            }
+
+            _server = server;
+            BoundPort = port;
+            return;
+        }
     }
 
     /// <summary>停止 Broker。</summary>
@@ -167,6 +196,24 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// 异常是不是「端口已被占用」。MQTTnet 会把多个监听器的异常包进
+    /// AggregateException，所以要顺着内部异常找。
+    /// </summary>
+    private static bool IsAddressInUse(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SocketException socket
+                && socket.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>主题是否落在允许的前缀之下。前缀后面必须跟分隔符，避免 <c>sim/run1</c> 命中 <c>sim/run10</c>。</summary>

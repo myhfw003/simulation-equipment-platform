@@ -26,7 +26,7 @@
 
 ## 开发约定
 - `dotnet build SimYard.slnx` / `dotnet test SimYard.slnx`；前端在 `web/` 下 `npm run build`
-- 跑一个仿真实例：`dotnet run --project src/SimYard.Host -- --console --port 1502`
+- 跑一个仿真实例：`dotnet run --project src/SimYard.Host -- --console --port 1502 --mqtt-port 1883`
 - 提交信息用 conventional 格式，末尾带 DCO 的 `Signed-off-by`
 - 改动仿真内核（SimYard.Core）必须保持确定性并补单元测试
-- 仓库分层：Core（内核，不引用其他项目）→ DeviceTypes（设备）→ Scenes（场景模板）→ Protocols（协议）→ Host（宿主）
+- 仓库分层：Core（内核，不引用其他项目）→ DeviceTypes（设备）→ Scenes（场景模板）→ Protocols（协议）→ Storage（EF Core 存储）→ Host（宿主）

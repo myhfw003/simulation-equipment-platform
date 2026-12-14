@@ -7,6 +7,17 @@ namespace SimYard.Host.Contracts;
 /// <param name="CreatedAt">创建时间。</param>
 public sealed record RunSummary(string Id, string Name, string State, DateTimeOffset CreatedAt);
 
+/// <summary>登录请求。</summary>
+/// <param name="UserName">登录名。</param>
+/// <param name="Password">密码。</param>
+public sealed record LoginRequest(string UserName, string Password);
+
+/// <summary>用户信息。</summary>
+/// <param name="UserName">登录名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Role">角色：Admin / Teacher / Student。</param>
+public sealed record UserDto(string UserName, string DisplayName, string Role);
+
 /// <summary>创建运行实例的请求。</summary>
 /// <param name="Name">实例名称，留空则用模板名。</param>
 /// <param name="SceneTemplateId">场景模板 Id，留空则用内置温室模板。</param>

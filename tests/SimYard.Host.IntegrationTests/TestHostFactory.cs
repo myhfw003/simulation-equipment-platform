@@ -1,0 +1,71 @@
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using SimYard.Host.Contracts;
+
+namespace SimYard.Host.IntegrationTests;
+
+/// <summary>
+/// 测试宿主。每个实例一个独立的 SQLite 文件与随机端口，环境设为 Production
+/// （开发环境的身份请求头占位在正式环境必须失效，这一点本身就是被测内容）。
+/// </summary>
+public class TestHostFactory : WebApplicationFactory<Program>
+{
+    /// <summary>初始管理员密码。</summary>
+    public const string AdminPassword = "测试管理员密码";
+
+    private readonly string _databasePath =
+        Path.Combine(Path.GetTempPath(), $"simyard-test-{Guid.NewGuid():N}.db");
+
+    // 并行运行的测试各自用一段不同的 Modbus 端口，避免互相抢端口。
+    private readonly int _modbusPortStart = Random.Shared.Next(10000, 19000);
+
+    /// <inheritdoc />
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Production");
+        builder.ConfigureAppConfiguration((_, configuration) =>
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Mqtt:Port"] = "0",
+                ["Database:Provider"] = "Sqlite",
+                ["Database:AdminPassword"] = AdminPassword,
+                ["ConnectionStrings:SimYard"] = $"Data Source={_databasePath}",
+                ["Modbus:PortStart"] = _modbusPortStart.ToString(),
+                ["Modbus:PortEnd"] = (_modbusPortStart + 99).ToString(),
+            });
+        });
+    }
+
+    /// <summary>登录并返回一个带 Cookie 的客户端。</summary>
+    public async Task<HttpClient> LoginAsync(string userName, string password)
+    {
+        var client = CreateClient(new WebApplicationFactoryClientOptions
+        {
+            HandleCookies = false,
+            AllowAutoRedirect = false,
+        });
+
+        var response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(userName, password));
+        response.EnsureSuccessStatusCode();
+
+        var cookie = response.Headers.GetValues("Set-Cookie").First().Split(';')[0];
+        client.DefaultRequestHeaders.Add("Cookie", cookie);
+        return client;
+    }
+
+    /// <summary>以管理员身份导入一个学生账号，返回登录名。</summary>
+    public async Task<string> ImportStudentAsync(string displayName = "学生", string password = "student123")
+    {
+        using var admin = await LoginAsync("admin", AdminPassword);
+        var userName = $"s-{Guid.NewGuid():N}";
+
+        var csv = $"用户名,显示名,初始密码,角色\n{userName},{displayName},{password},student\n";
+        var response = await admin.PostAsync("/api/admin/users/import", new StringContent(csv));
+        response.EnsureSuccessStatusCode();
+
+        return userName;
+    }
+}

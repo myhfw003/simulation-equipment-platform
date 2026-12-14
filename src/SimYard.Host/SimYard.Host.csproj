@@ -9,5 +9,12 @@
     <ProjectReference Include="..\SimYard.Protocols.ModbusTcp\SimYard.Protocols.ModbusTcp.csproj" />
     <ProjectReference Include="..\SimYard.Protocols.Mqtt\SimYard.Protocols.Mqtt.csproj" />
     <ProjectReference Include="..\SimYard.Host.Contracts\SimYard.Host.Contracts.csproj" />
+    <ProjectReference Include="..\SimYard.Storage\SimYard.Storage.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
   </ItemGroup>
 </Project>
