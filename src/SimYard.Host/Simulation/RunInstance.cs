@@ -35,7 +35,6 @@ public sealed class RunInstance : IAsyncDisposable
         string name,
         string ownerId,
         RunContext context,
-        ModbusTcpAdapter modbus,
         MqttAdapter mqtt,
         int port)
     {
@@ -43,7 +42,6 @@ public sealed class RunInstance : IAsyncDisposable
         Name = name;
         OwnerId = ownerId;
         Context = context;
-        Modbus = modbus;
         Mqtt = mqtt;
         Port = port;
         CreatedAt = DateTimeOffset.UtcNow;
@@ -71,8 +69,14 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>仿真内核。</summary>
     public SimulationEngine Engine => Context.Engine;
 
-    /// <summary>Modbus 从站。</summary>
-    public ModbusTcpAdapter Modbus { get; }
+    /// <summary>Modbus 从站。未激活时为 null——端口分配了但不监听。</summary>
+    public ModbusTcpAdapter? Modbus { get; private set; }
+
+    /// <summary>允许连接的来源 IP。未激活时为 null。</summary>
+    public string? AllowedIp { get; private set; }
+
+    /// <summary>Modbus 端口是否已激活（正在监听）。</summary>
+    public bool IsActivated => Modbus is not null;
 
     /// <summary>MQTT 适配器。</summary>
     public MqttAdapter Mqtt { get; }
@@ -80,7 +84,7 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>当前状态。</summary>
     public RunState State { get; private set; } = RunState.Created;
 
-    /// <summary>启动仿真推进与协议接入。</summary>
+    /// <summary>启动仿真推进与 MQTT 接入。Modbus 端口此时不监听。</summary>
     public async Task StartAsync()
     {
         if (State != RunState.Created)
@@ -88,11 +92,59 @@ public sealed class RunInstance : IAsyncDisposable
             return;
         }
 
-        await Modbus.StartAsync(Context, _cts.Token);
         await Mqtt.StartAsync(Context, _cts.Token);
         _runnerTask = Task.Run(() => _runner.RunAsync(_cts.Token), CancellationToken.None);
         State = RunState.Running;
     }
+
+    /// <summary>
+    /// 激活 Modbus 连接：开始监听，并只接受来自指定 IP 的连接。
+    /// </summary>
+    /// <remarks>
+    /// 端口在创建时就分配好了，但默认不监听——这样扫描端口池看不到任何东西。
+    /// 学生在 Web 上点「激活连接」时才会打开端口。
+    /// </remarks>
+    public async Task ActivateAsync(string ipAddress)
+    {
+        if (State == RunState.Stopped)
+        {
+            return;
+        }
+
+        AllowedIp = ipAddress;
+
+        if (Modbus is not null)
+        {
+            return;
+        }
+
+        var adapter = new ModbusTcpAdapter(new ModbusTcpOptions
+        {
+            UnitId = Context.ConnectionInfo.UnitId,
+            AuthorizeClient = AuthorizeClient,
+        });
+
+        await adapter.StartAsync(Context, _cts.Token);
+        Modbus = adapter;
+    }
+
+    /// <summary>撤销激活：停止监听，端口重新变得不可见。</summary>
+    public async Task DeactivateAsync()
+    {
+        AllowedIp = null;
+
+        if (Modbus is null)
+        {
+            return;
+        }
+
+        await Modbus.StopAsync(CancellationToken.None);
+        await Modbus.DisposeAsync();
+        Modbus = null;
+    }
+
+    private bool AuthorizeClient(string ipAddress) =>
+        AllowedIp is null || ipAddress.Equals(AllowedIp, StringComparison.Ordinal);
 
     /// <summary>停止实例，释放端口与 MQTT 凭据由管理器负责。</summary>
     public async Task StopAsync()
@@ -103,7 +155,7 @@ public sealed class RunInstance : IAsyncDisposable
         }
 
         await _cts.CancelAsync();
-        await Modbus.StopAsync(CancellationToken.None);
+        await DeactivateAsync();
         await Mqtt.StopAsync(CancellationToken.None);
 
         if (_runnerTask is not null)
@@ -125,7 +177,6 @@ public sealed class RunInstance : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await StopAsync();
-        await Modbus.DisposeAsync();
         await Mqtt.DisposeAsync();
         _cts.Dispose();
     }

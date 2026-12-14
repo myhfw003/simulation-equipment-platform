@@ -130,4 +130,33 @@ public sealed class ModbusTcpAdapterTests
         await Assert.ThrowsAnyAsync<Exception>(
             () => client.SendAsync(2, [0x03, 0x00, 0x00, 0x00, 0x01], timeoutMilliseconds: 500));
     }
+
+    [Fact]
+    public async Task 来源IP不在名单内的连接被断开()
+    {
+        // 平台用这层限制做「激活绑定 IP」：不在名单里的来源连上也没用。
+        await using var fixture = new ModbusServerFixture(
+            new ModbusTcpOptions { AuthorizeClient = ip => ip == "10.99.99.99" });
+
+        await using var client = await fixture.ConnectAsync();
+
+        // 连接能建立，但请求得不到任何响应——服务端直接断开了。
+        await Assert.ThrowsAnyAsync<Exception>(async () =>
+        {
+            await client.SendAsync(1, [0x03, 0x00, 0x00, 0x00, 0x01]);
+        });
+    }
+
+    [Fact]
+    public async Task 来源IP在名单内的连接正常应答()
+    {
+        await using var fixture = new ModbusServerFixture(
+            new ModbusTcpOptions { AuthorizeClient = ip => ip == "127.0.0.1" });
+
+        await using var client = await fixture.ConnectAsync();
+
+        var pdu = await client.SendAsync(1, [0x03, 0x00, 0x00, 0x00, 0x01]);
+
+        Assert.Equal(0x03, pdu[0]);
+    }
 }

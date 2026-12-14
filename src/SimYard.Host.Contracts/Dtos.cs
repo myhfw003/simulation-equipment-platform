@@ -47,6 +47,8 @@ public sealed record SceneTemplateSummary(
 /// <param name="ComponentCount">场景组件数。</param>
 /// <param name="StepSeconds">仿真步长（秒）。</param>
 /// <param name="SimTime">当前仿真时刻。</param>
+/// <param name="ModbusActivated">Modbus 端口是否已激活。</param>
+/// <param name="AllowedIp">允许连接的来源 IP。</param>
 public sealed record RunDetail(
     string Id,
     string Name,
@@ -55,7 +57,16 @@ public sealed record RunDetail(
     DateTimeOffset CreatedAt,
     int ComponentCount,
     double StepSeconds,
-    DateTimeOffset SimTime);
+    DateTimeOffset SimTime,
+    bool ModbusActivated,
+    string? AllowedIp);
+
+/// <summary>Modbus 连接激活状态。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="Port">Modbus 端口。</param>
+/// <param name="Activated">是否正在监听。</param>
+/// <param name="AllowedIp">允许连接的来源 IP。</param>
+public sealed record ConnectionActivationDto(string RunId, int Port, bool Activated, string? AllowedIp);
 
 /// <summary>点位当前值。</summary>
 /// <param name="ComponentId">组件 Id。</param>

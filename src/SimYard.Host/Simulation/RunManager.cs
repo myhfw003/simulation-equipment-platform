@@ -94,7 +94,6 @@ public sealed class RunManager : IAsyncDisposable
             string.IsNullOrWhiteSpace(name) ? template.Name : name,
             ownerId,
             context,
-            new ModbusTcpAdapter(),
             new MqttAdapter(),
             port);
 

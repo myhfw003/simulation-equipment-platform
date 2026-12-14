@@ -110,6 +110,16 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     {
         using (client)
         {
+            // 来源 IP 不在允许名单里：立刻断开，不做任何响应。
+            if (_options.AuthorizeClient is not null)
+            {
+                var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? string.Empty;
+                if (!_options.AuthorizeClient(remote))
+                {
+                    return;
+                }
+            }
+
             try
             {
                 var stream = client.GetStream();

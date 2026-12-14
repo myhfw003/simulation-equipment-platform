@@ -8,7 +8,7 @@ internal sealed class ModbusServerFixture : IAsyncDisposable
 {
     private readonly CancellationTokenSource _cts = new();
 
-    public ModbusServerFixture()
+    public ModbusServerFixture(ModbusTcpOptions? options = null)
     {
         Engine = new SimulationEngine(0.1, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         Engine.Add(new TestDevice());
@@ -53,7 +53,7 @@ internal sealed class ModbusServerFixture : IAsyncDisposable
             ],
         };
 
-        Adapter = new ModbusTcpAdapter();
+        Adapter = new ModbusTcpAdapter(options);
         Adapter.StartAsync(Run, _cts.Token).GetAwaiter().GetResult();
     }
 

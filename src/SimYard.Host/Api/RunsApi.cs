@@ -22,6 +22,8 @@ public static class RunsApi
         group.MapGet("/{runId}", Get);
         group.MapGet("/{runId}/connection-info", GetConnectionInfo);
         group.MapPost("/{runId}/stop", Stop);
+        group.MapPost("/{runId}/activate", Activate);
+        group.MapPost("/{runId}/deactivate", Deactivate);
     }
 
     private static async Task<IResult> CreateAsync(
@@ -174,6 +176,81 @@ public static class RunsApi
         return template ?? throw new InvalidOperationException($"场景模板 {sceneTemplateId} 已损坏");
     }
 
+    /// <summary>激活 Modbus 连接：开始监听，并只接受来自调用方 IP 的连接。</summary>
+    private static async Task<IResult> Activate(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        IHostEnvironment environment)
+    {
+        var owner = CurrentUserResolver.Resolve(context, environment);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        var run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        await run.ActivateAsync(SourceIp(context));
+
+        return Results.Ok(new ConnectionActivationDto(
+            run.Id,
+            run.Port,
+            run.IsActivated,
+            run.AllowedIp));
+    }
+
+    /// <summary>撤销激活：停止监听。</summary>
+    private static async Task<IResult> Deactivate(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        IHostEnvironment environment)
+    {
+        var owner = CurrentUserResolver.Resolve(context, environment);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        var run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        await run.DeactivateAsync();
+
+        return Results.Ok(new ConnectionActivationDto(
+            run.Id,
+            run.Port,
+            run.IsActivated,
+            run.AllowedIp));
+    }
+
+    /// <summary>
+    /// 调用方的来源 IP。反向代理后面要用 X-Forwarded-For，
+    /// 取不到时按本机处理——总比不激活强。
+    /// </summary>
+    private static string SourceIp(HttpContext context) =>
+        context.Connection.RemoteIpAddress?.ToString()
+        ?? context.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
+        ?? "127.0.0.1";
+
     private static RunDetail ToDetail(RunInstance run) => new(
         run.Id,
         run.Name,
@@ -182,6 +259,8 @@ public static class RunsApi
         run.CreatedAt,
         run.Engine.Components.Count,
         run.Engine.StepSeconds,
-        run.Engine.SimTime);
+        run.Engine.SimTime,
+        run.IsActivated,
+        run.AllowedIp);
 
 }

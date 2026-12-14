@@ -11,7 +11,7 @@
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
 | M0 | 打通最窄链路：仿真内核 + 温室模型 + Modbus TCP 从站 | 基本完成（内核、模型、从站、命令行入口、pymodbus 与 NModbus4 互操作矩阵已完成；Modbus Poll 手测待做） |
-| M1 | 多用户隔离 + MQTT + 运行实例管理 | 进行中（MQTT 协议层、运行实例的创建 / 查询 / 停止、端口池、配额与归属校验、Cookie 认证与三角色、账号 CSV 导入、存储层、场景模板存储已完成；审计日志、激活绑定 IP 未开始） |
+| M1 | 多用户隔离 + MQTT + 运行实例管理 | 进行中（MQTT 协议层、运行实例的创建 / 查询 / 停止、端口池、配额与归属校验、Cookie 认证与三角色、账号 CSV 导入、存储层、场景模板存储、Modbus 激活绑定 IP 已完成；审计日志、激活自动撤销未开始） |
 | M2 | Web 控制台 | 未开始 |
 | M3 | 可发布 v0.1：部署、文档、示例、CI | 未开始 |
 
@@ -120,7 +120,15 @@ curl -b cookies.txt http://localhost:8080/api/runs
 
 # 取连接信息（Modbus 端口与 MQTT 凭据）
 curl -b cookies.txt http://localhost:8080/api/runs/{id}/connection-info
+
+# 激活 Modbus 连接：端口开始监听，并只接受来自你这个 IP 的连接
+curl -b cookies.txt -X POST http://localhost:8080/api/runs/{id}/activate
+
+# 撤销激活：端口停止监听
+curl -b cookies.txt -X POST http://localhost:8080/api/runs/{id}/deactivate
 ```
+
+Modbus 端口在实例创建时就分配好了，但**默认不监听**：不激活的话，扫描端口池看不到任何东西。激活后从站只接受绑定 IP 的连接，名单外的连接会被直接断开。
 
 身份用 Cookie 认证；访问他人实例返回 403，未登录返回 401。
 

@@ -11,6 +11,16 @@ public sealed record ModbusTcpOptions
 
     /// <summary>故障注入钩子（M1 实现）。</summary>
     public IModbusFaultInjector? FaultInjector { get; init; }
+
+    /// <summary>
+    /// 连接准入。参数是来源 IP，返回 false 表示拒绝这条连接。
+    /// </summary>
+    /// <remarks>
+    /// 有了它才能实现「激活绑定 IP」：实例默认不监听，学生在 Web 上点激活
+    /// 时记录自己的 IP，从站只接受这个 IP 的连接。Modbus 协议本身没有认证，
+    /// 这层限制是平台能提供的隔离手段。
+    /// </remarks>
+    public Func<string, bool>? AuthorizeClient { get; init; }
 }
 
 /// <summary>
