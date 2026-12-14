@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SimYard.Core/SimYard.Core.csproj" />
+    <Project Path="src/SimYard.DeviceTypes/SimYard.DeviceTypes.csproj" />
+    <Project Path="src/SimYard.Protocols.Abstractions/SimYard.Protocols.Abstractions.csproj" />
+    <Project Path="src/SimYard.Protocols.ModbusTcp/SimYard.Protocols.ModbusTcp.csproj" />
+    <Project Path="src/SimYard.Protocols.Mqtt/SimYard.Protocols.Mqtt.csproj" />
+    <Project Path="src/SimYard.Host.Contracts/SimYard.Host.Contracts.csproj" />
+    <Project Path="src/SimYard.Host/SimYard.Host.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SimYard.Core.Tests/SimYard.Core.Tests.csproj" />
+    <Project Path="tests/SimYard.Protocols.ModbusTcp.Tests/SimYard.Protocols.ModbusTcp.Tests.csproj" />
+    <Project Path="tests/SimYard.Host.IntegrationTests/SimYard.Host.IntegrationTests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,41 @@
+using SimYard.Core;
+using SimYard.Core.Engine;
+
+namespace SimYard.Protocols.Abstractions;
+
+/// <summary>
+/// 运行实例在协议层看到的句柄。适配器通过它访问引擎、点位、绑定配置与命令队列。
+/// </summary>
+public sealed class RunContext
+{
+    /// <summary>运行实例 Id。</summary>
+    public required string RunId { get; init; }
+
+    /// <summary>仿真内核。</summary>
+    public required SimulationEngine Engine { get; init; }
+
+    /// <summary>该实例的全部点位定义。</summary>
+    public required IReadOnlyDictionary<string, Tag> Tags { get; init; }
+
+    /// <summary>Modbus 寄存器绑定。</summary>
+    public IReadOnlyList<RegisterBinding> RegisterBindings { get; init; } = [];
+
+    /// <summary>MQTT 设备绑定。</summary>
+    public IReadOnlyList<MqttBinding> MqttBindings { get; init; } = [];
+
+    /// <summary>对外公布的连接信息。</summary>
+    public required ConnectionInfo ConnectionInfo { get; init; }
+
+    /// <summary>提交一条点位写入。命令在下一个仿真步生效。</summary>
+    public void EnqueueWrite(string componentId, string tagName, double value, string source) =>
+        Engine.EnqueueWrite(new TagWriteCommand(componentId, tagName, value, source));
+
+    /// <summary>点位值变化事件。</summary>
+    public event Action<TagState>? TagChanged;
+
+    /// <summary>记录一条日志。</summary>
+    public void Log(string level, string message) => Engine.Log(RunId, level, message);
+
+    /// <summary>把引擎的点位变化事件转发出去。</summary>
+    internal void ForwardTagChanged(TagState state) => TagChanged?.Invoke(state);
+}

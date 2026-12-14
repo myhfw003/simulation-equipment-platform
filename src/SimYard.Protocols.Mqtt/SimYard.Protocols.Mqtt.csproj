@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>SimYard.Protocols.Mqtt</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SimYard.Core\SimYard.Core.csproj" />
+    <ProjectReference Include="..\SimYard.Protocols.Abstractions\SimYard.Protocols.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

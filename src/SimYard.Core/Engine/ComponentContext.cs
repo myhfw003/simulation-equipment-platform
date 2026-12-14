@@ -1,0 +1,23 @@
+using SimYard.Core.Components;
+
+namespace SimYard.Core.Engine;
+
+/// <summary>组件上下文。引擎内部实现，组件通过它访问输入、点位与参数。</summary>
+internal sealed class ComponentContext(SimulationEngine engine, IComponent owner) : IComponentContext
+{
+    public IReadOnlyDictionary<string, double> Inputs => engine.GetInputs(owner.Id);
+
+    public IReadOnlyDictionary<string, Tag> Tags => engine.GetTagDefinitions(owner.Id);
+
+    public IReadOnlyDictionary<string, double> TagValues => engine.GetTagValues(owner.Id);
+
+    public IReadOnlyDictionary<string, double> Parameters => engine.GetParameters(owner.Id);
+
+    public void DeclareTag(Tag tag) => engine.DeclareTag(owner.Id, tag);
+
+    public void WriteOutput(string portName, double value) => engine.WriteOutput(owner.Id, portName, value);
+
+    public void WriteTag(string tagName, double value) => engine.WriteTag(owner.Id, tagName, value);
+
+    public void Log(string level, string message) => engine.Log(owner.Id, level, message);
+}

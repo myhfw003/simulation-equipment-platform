@@ -1,0 +1,31 @@
+# .NET
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+*.user
+*.suo
+artifacts/
+TestResults/
+coverage*.json
+coverage*.xml
+*.nupkg
+
+# Node / 前端
+node_modules/
+dist/
+.vite/
+*.local
+
+# 环境与密钥
+.env
+.env.*
+!.env.example
+appsettings.Local.json
+
+# 编辑器 / 系统
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
