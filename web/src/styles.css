@@ -192,3 +192,20 @@ body:has(.history[open]) { overflow: hidden; }
   border: 1px solid #bccdc5; background: white; color: inherit; text-decoration: none;
 }
 .buttonLink:hover { border-color: var(--accent); background: #eef6f2; }
+
+/* 实例控制台：点位表、写入与时钟控制。 */
+.console { display: grid; gap: 24px; margin-bottom: 32px; }
+.console .sectionTitle { min-height: 0; }
+.tagGroup { margin-top: 18px; }
+.tagGroup h3 { margin-bottom: 8px; }
+table.tags { width: 100%; border-collapse: collapse; }
+table.tags th, table.tags td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.tags th { font-size: 13px; color: var(--muted); font-weight: 600; }
+table.tags td.mono { font-variant-numeric: tabular-nums; font-family: 'Cascadia Mono', Consolas, monospace; }
+table.tags input { width: 120px; }
+table.tags .row { flex-wrap: nowrap; }
+.quality { font-size: 12px; font-weight: 600; }
+.quality.bad { color: var(--danger); }
+.quality.warn { color: #83500d; }
+label.inline { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+label.inline select { width: auto; }

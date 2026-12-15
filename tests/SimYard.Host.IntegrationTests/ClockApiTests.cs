@@ -42,6 +42,10 @@ public sealed class ClockApiTests : IClassFixture<TestHostFactory>
         // 单步只走一步：默认步长 0.1 秒。
         var stepped = await client.PostAsJsonAsync($"/api/runs/{detail.Id}/step", new { steps = 1 });
         Assert.Equal(HttpStatusCode.OK, stepped.StatusCode);
+        // 接口要等这一步真正走完再返回，界面上的时钟才是准的。
+        var stepClock = await stepped.Content.ReadFromJsonAsync<ClockDto>();
+        Assert.NotNull(stepClock);
+        Assert.Equal(before + 0.1, stepClock.ElapsedSeconds, 3);
         await Task.Delay(300);
         var after = await client.GetFromJsonAsync<RunSnapshotDto>($"/api/runs/{detail.Id}/snapshot");
         Assert.NotNull(after);

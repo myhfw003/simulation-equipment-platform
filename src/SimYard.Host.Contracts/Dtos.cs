@@ -140,6 +140,29 @@ public sealed record ClockDto(
 /// <param name="DisplayName">显示名；类型注册表补齐前先显示类型名。</param>
 public sealed record ComponentDto(string Id, string Type, string DisplayName);
 
+/// <summary>快照里的一个点位：定义与当前值放在一起，界面不需要再查一次定义。</summary>
+/// <param name="ComponentId">组件 Id。</param>
+/// <param name="TagName">点位名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Unit">单位。</param>
+/// <param name="Access">读写方向：Read / Write / ReadWrite。</param>
+/// <param name="Value">工程值。</param>
+/// <param name="Quality">质量戳：Good / Bad / Uncertain。</param>
+/// <param name="Min">量程下限。</param>
+/// <param name="Max">量程上限。</param>
+/// <param name="Timestamp">最近更新的仿真时刻。</param>
+public sealed record SnapshotTagDto(
+    string ComponentId,
+    string TagName,
+    string DisplayName,
+    string Unit,
+    string Access,
+    double Value,
+    string Quality,
+    double Min,
+    double Max,
+    DateTimeOffset Timestamp);
+
 /// <summary>实例快照：组件清单与全部点位的当前值。</summary>
 /// <param name="RunId">实例 Id。</param>
 /// <param name="State">实例状态。</param>
@@ -159,7 +182,7 @@ public sealed record RunSnapshotDto(
     DateTimeOffset SimTime,
     double StepSeconds,
     IReadOnlyList<ComponentDto> Components,
-    IReadOnlyList<TagValueDto> Tags);
+    IReadOnlyList<SnapshotTagDto> Tags);
 
 /// <summary>单步推进的请求。</summary>
 /// <param name="Steps">推进步数，1~1000，默认 1。</param>

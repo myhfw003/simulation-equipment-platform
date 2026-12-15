@@ -37,6 +37,20 @@ export type Point = {
   deviceId: string; pointId: string; tagName: string; displayName: string; unit: string;
   dataType: string; access: 'Read' | 'Write' | 'ReadWrite'; modbus: Binding[]; mqtt: Topic[];
 };
+export type Clock = {
+  runId: string; state: string; speed: number; paused: boolean;
+  elapsedSeconds: number; stepSeconds: number; simTime: string;
+};
+export type Component = { id: string; type: string; displayName: string };
+export type SnapshotTag = {
+  componentId: string; tagName: string; displayName: string; unit: string; access: string;
+  value: number; quality: string; min: number; max: number; timestamp: string;
+};
+export type Snapshot = {
+  runId: string; state: string; speed: number; paused: boolean; elapsedSeconds: number;
+  simTime: string; stepSeconds: number; components: Component[]; tags: SnapshotTag[];
+};
+
 export type Wiring = {
   schemaVersion: number; runId: string; lessonId: number | null; snapshotHash: string | null;
   rows: Point[];
@@ -115,6 +129,14 @@ export function createApi(expire: () => void) {
         .then(json<{ runId: string; port: number; activated: boolean; allowedIp: string | null }>),
     stop: (id: string) => send(run(id) + '/stop', 'POST'),
     wiring: (id: string) => send(run(id) + '/wiring').then(json<Wiring>),
+    snapshot: (id: string) => send(run(id) + '/snapshot').then(json<Snapshot>),
+    pause: (id: string) => send(run(id) + '/pause', 'POST').then(json<Clock>),
+    resume: (id: string) => send(run(id) + '/resume', 'POST').then(json<Clock>),
+    step: (id: string, steps = 1) => send(run(id) + '/step', 'POST', { steps }).then(json<Clock>),
+    speed: (id: string, speed: number) => send(run(id) + '/speed', 'POST', { speed }).then(json<Clock>),
+    writeTag: (id: string, componentId: string, tagName: string, value: number) =>
+      send(run(id) + '/tags/' + encodeURIComponent(componentId) + '/' + encodeURIComponent(tagName) + '/write', 'POST', { value })
+        .then(json<SnapshotTag>),
     csv: async (id: string) => {
       const result = await send(run(id) + '/wiring?format=csv');
       if (!result.headers.get('content-type')?.includes('text/csv')) throw new Error('未收到 CSV 点表。');

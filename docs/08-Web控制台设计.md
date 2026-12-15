@@ -37,6 +37,7 @@
 | D3 | **实时曲线与时钟控制保留在 M2**，但排在课堂线之后 | FR-4.3 / FR-4.4 与教师巡视、课堂演示都依赖实时视图 |
 | D4 | 场景模板沿用 `IsPublic` 表示可见性，**不引入第二套发布标记**；「发布」一词专指课次 | 两套互相矛盾的发布标记会污染接口与文档 |
 | D6 | **样式底座保留现有 CSS 变量体系**（语义变量 + 手写语义类），不整体改写为 Tailwind + shadcn/ui；组件库引入与否推迟到画布阶段一次性决定 | 现有 `web/` 已有 180 行成体系的 CSS，全量改写要重写约 540 行 TSX 的 className，多花 6~10 小时且有视觉回退风险；两套体系并存期最容易出不一致 |
+| D7 | **复位（reset）暂缓**：复位要回到场景初始状态，必须重建引擎并重新订阅协议事件，不是重置一个计数器；等 M2b 决定是「重建场景」还是「重新领取」 | 强行做成「只把仿真时间归零」会让设备内部状态（热惯性、噪声种子、停采窗口）与时间轴对不上，是假的复位 |
 | D5 | 画布的绑定表字段**沿用接线单口径**（`offset` / `wordCount` / `byteOrder` / `scale` / `valueOffset` / `writable`），不自造命名 | 接线单已在运行中验证过，学生程序按它接线 |
 
 ### 0.3 术语
@@ -519,10 +520,11 @@ GET    /api/admin/audit                      审计（最近 200 条）
 | --- | --- | --- |
 | `GET /api/component-types` | 组件类型元数据（画布与绑定表前提） | M2b |
 | `POST /api/scene-templates/{id}/validate` 与 `POST /api/scene-templates/validate` | 服务端校验（V1~V11） | M2b |
-| `GET /api/runs/{id}/snapshot` | 全量点位当前值 + 组件清单 + 时钟状态 | M2a |
-| `POST /api/runs/{id}/pause` `/resume` `/reset` `/step` | 时钟控制（单步仅暂停时可用） | M2a |
-| `POST /api/runs/{id}/speed` `{speed}` | 调速 0.1~60 | M2a |
-| `POST /api/runs/{id}/tags/{componentId}/{tag}/write` `{value}` | 手动写点位（只读 / 越界 400） | M2a |
+| `GET /api/runs/{id}/snapshot` | 全量点位当前值 + 组件清单 + 时钟状态 | **已完成** |
+| `POST /api/runs/{id}/pause` `/resume` `/step` | 时钟控制（单步仅暂停时可用；接口等这一步走完再返回） | **已完成** |
+| `POST /api/runs/{id}/speed` `{speed}` | 调速 0.1~60 | **已完成** |
+| `POST /api/runs/{id}/tags/{componentId}/{tag}/write` `{value}` | 手动写点位（只读 / 越界 / 非有限值 400） | **已完成** |
+| `POST /api/runs/{id}/reset` | 复位时钟 | **暂缓**：要重建场景，见 D7 |
 | SignalR `Subscribe` / `Snapshot` / `TagChanged` / `RunStateChanged` / `ClockChanged` | 实时推送（现为空实现） | M2a |
 | `POST /api/lessons/batch` | 批量发布并分配（逐条返回成功 / 失败） | M2b |
 | `GET /api/class/overview` | 课堂总览聚合 | M2b |
@@ -610,7 +612,7 @@ web/src/
 | 阶段 | 内容 | 估计 | 验收 |
 | --- | --- | --- | --- |
 | M2a-1 | 控制台外壳：react-router、角色菜单、布局、API 客户端、错误边界；把 PR 的四页迁进来 | 10 h（**已完成**） | 三种角色登录看到不同菜单，课次与接线单流程照旧可用 |
-| M2a-2 | 时钟控制后端 + 实例详情页（点位树、连接信息卡、执行器操作） | 12 h | 能开实例、激活、写点位、调速与单步 |
+| M2a-2 | 时钟控制后端 + 实例详情页（点位树、连接信息卡、执行器操作） | 12 h（**后端与控制台已完成**，曲线部分并入 M2a-3） | 能开实例、激活、写点位、调速与单步 |
 | M2a-3 | SignalR + 快照 + 趋势曲线（前端 6h + 后端 6h） | 12 h | 曲线随仿真滚动，暂停冻结，复位清空 |
 | M2b-1 | 模板列表 + 参数表单 + 绑定表（复用接线单字段与既有校验） | 8 h | 能用表单改出一个模板并发布课次 |
 | M2b-2 | 组件类型元数据接口 + 可视化画布 | 17–25 h | 能在画布上连线并保存出合法模板 |

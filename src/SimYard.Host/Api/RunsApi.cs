@@ -85,11 +85,23 @@ public static class RunsApi
             })
             .ToList();
 
-        IReadOnlyList<TagValueDto> tags = run.Engine.Snapshot()
+        IReadOnlyDictionary<string, Tag> definitions = run.Context.Tags;
+        IReadOnlyList<SnapshotTagDto> tags = run.Engine.Snapshot()
             .OrderBy(state => state.ComponentId, StringComparer.Ordinal)
             .ThenBy(state => state.TagName, StringComparer.Ordinal)
-            .Select(state => new TagValueDto(
-                state.ComponentId, state.TagName, state.Value, state.Quality.ToString(), state.Timestamp))
+            .Select(state =>
+            {
+                definitions.TryGetValue(state.ComponentId + "." + state.TagName, out Tag? definition);
+                return new SnapshotTagDto(
+                    state.ComponentId, state.TagName,
+                    definition?.DisplayName ?? state.TagName,
+                    definition?.Unit ?? string.Empty,
+                    definition?.Access.ToString() ?? "Read",
+                    state.Value, state.Quality.ToString(),
+                    definition?.Min ?? double.MinValue,
+                    definition?.Max ?? double.MaxValue,
+                    state.Timestamp);
+            })
             .ToList();
 
         context.Response.Headers.CacheControl = "private, no-store";
@@ -127,7 +139,7 @@ public static class RunsApi
         return Results.Ok(Clock(run));
     }
 
-    private static IResult Step(
+    private static async Task<IResult> Step(
         string runId, HttpContext context, RunManager manager, AuditService audit, StepRequest? request)
     {
         (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
@@ -142,7 +154,14 @@ public static class RunsApi
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "单步步数需在 1~1000 之间。");
         }
 
+        double before = run.ElapsedSeconds;
         run.StepClock(steps);
+        // 单步由推进任务异步执行：等这一步真正走完再回状态，界面上的时钟才是准的。
+        for (int attempt = 0; attempt < 50 && run.ElapsedSeconds <= before; attempt++)
+        {
+            await Task.Delay(10, context.RequestAborted);
+        }
+
         _ = audit.RecordAsync("run.step", run.OwnerId, "run", run.Id, $"推进 {steps} 步",
             context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
         return Results.Ok(Clock(run));

@@ -6,6 +6,7 @@ import type { Selection } from '../lessons/LessonsPage';
 import { HeatGuide } from '../lessons/ExperimentPanel';
 import { PointSheet } from './PointSheetPanel';
 import { Loading, Version, useAction, useLoad } from '../../components/common/feedback';
+import { RunConsole } from './RunConsole';
 
 function Endpoint({ host, port }: { host: string; port: number }) {
   const [status, setStatus] = useState('');
@@ -157,12 +158,15 @@ export function RunRoute() {
   if (!user) return null;
   if (!lessons.data) return <Loading {...lessons} />;
   const lesson = lessons.data.find(item => item.runId === runId);
-  if (!lesson) {
-    return <div className="feedback" role="alert">
-      找不到这个实例对应的实验，它可能属于其他同学的课次。
-      <div className="buttons"><button onClick={() => navigate('/lessons')}>返回我的实验</button></div>
-    </div>;
-  }
-  return <WiringDesk api={api} user={user} selection={{ lesson, runId }}
-    back={() => navigate('/lessons')} />;
+
+  // 课次实例给接线单与点表；自由练习的实例只有控制台。
+  return <>
+    <RunConsole api={api} runId={runId} />
+    {lesson
+      ? <WiringDesk api={api} user={user} selection={{ lesson, runId }} back={() => navigate('/lessons')} />
+      : <div className="feedback" role="alert">
+        这个实例不属于任何课次，没有接线单可看。
+        <div className="buttons"><button onClick={() => navigate('/runs')}>返回实例列表</button></div>
+      </div>}
+  </>;
 }

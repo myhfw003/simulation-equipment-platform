@@ -1,0 +1,140 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Api, Snapshot, SnapshotTag } from '../../lib/api';
+import { useAction } from '../../components/common/feedback';
+
+const SPEEDS = [0.1, 0.5, 1, 2, 5, 10, 30, 60];
+
+function format(value: number) {
+  if (!Number.isFinite(value)) return '—';
+  return Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(2);
+}
+
+/** 点位行：显示名、当前值、单位与质量；可写点位给出输入框。 */
+function TagRow({ tag, api, runId }: { tag: SnapshotTag; api: Api; runId: string }) {
+  const action = useAction();
+  const [draft, setDraft] = useState('');
+  const writable = tag.access !== 'Read';
+
+  async function write() {
+    const value = Number(draft);
+    if (!Number.isFinite(value)) throw new Error('请输入数字。');
+    await api.writeTag(runId, tag.componentId, tag.tagName, value);
+    setDraft('');
+  }
+
+  const quality = tag.quality === 'Good' ? '' :
+    <span className={tag.quality === 'Bad' ? 'quality bad' : 'quality warn'}>{tag.quality}</span>;
+
+  return <tr>
+    <td>{tag.displayName}<small className="muted"> {tag.tagName}</small></td>
+    <td className="mono">{format(tag.value)} {tag.unit}</td>
+    <td>{quality}</td>
+    <td>
+      {writable ? <div className="row">
+        <input
+          type="number"
+          value={draft}
+          step="any"
+          min={tag.min}
+          max={tag.max}
+          placeholder={format(tag.value)}
+          onChange={event => setDraft(event.target.value)}
+          aria-label={`写入 ${tag.displayName}`} />
+        <button onClick={() => void action.run(write)} disabled={action.pending || !draft}>写入</button>
+        {action.error && <span role="alert" className="invalid">{action.error}</span>}
+      </div> : <span className="muted">只读</span>}
+    </td>
+  </tr>;
+}
+
+/**
+ * 实例控制台：点位树、写入与时钟控制。
+ * 数据来自快照轮询；实时推送（SignalR）在 M2a-3 接入后替换轮询。
+ */
+export function RunConsole({ api, runId }: { api: Api; runId: string }) {
+  const action = useAction();
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [error, setError] = useState('');
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const load = useCallback(async () => {
+    try {
+      setSnapshot(await api.snapshot(runId));
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '读取快照失败。');
+    }
+  }, [api, runId]);
+
+  // 轮询：暂停时不必频繁刷新，但状态变化要立刻反映，所以仍然定时拉取。
+  useEffect(() => {
+    void load();
+    timer.current = setInterval(() => { void load(); }, 1000);
+    return () => { if (timer.current) clearInterval(timer.current); };
+  }, [load]);
+
+  const components = snapshot?.components ?? [];
+  const tags = snapshot?.tags ?? [];
+  const byComponent = new Map<string, SnapshotTag[]>();
+  for (const tag of tags) {
+    const list = byComponent.get(tag.componentId) ?? [];
+    list.push(tag);
+    byComponent.set(tag.componentId, list);
+  }
+
+  return <div className="console">
+    <div className="panel">
+      <div className="sectionTitle">
+        <h2>时钟控制</h2>
+        <span className="muted">
+          {snapshot ? `仿真 ${snapshot.elapsedSeconds.toFixed(1)} 秒 · ${snapshot.simTime.slice(11, 19)}` : '读取中…'}
+        </span>
+      </div>
+      <div className="buttons">
+        {snapshot?.paused
+          ? <button className="primary" onClick={() => void action.run(async () => { await api.resume(runId); await load(); })}>继续</button>
+          : <button onClick={() => void action.run(async () => { await api.pause(runId); await load(); })}>暂停</button>}
+        <button
+          disabled={!snapshot?.paused}
+          title={snapshot?.paused ? undefined : '先暂停再单步'}
+          onClick={() => void action.run(async () => { await api.step(runId, 1); await load(); })}>
+          单步
+        </button>
+        <label className="inline">
+          倍速
+          <select
+            value={snapshot?.speed ?? 1}
+            onChange={event => void action.run(async () => {
+              await api.speed(runId, Number(event.target.value));
+              await load();
+            })}>
+            {SPEEDS.map(speed => <option key={speed} value={speed}>{speed}×</option>)}
+          </select>
+        </label>
+      </div>
+      {action.error && <p role="alert">{action.error}</p>}
+    </div>
+
+    <div className="panel">
+      <div className="sectionTitle"><h2>点位</h2>
+        <button className="plain" onClick={() => void load()}>刷新</button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {!snapshot ? <p className="muted">正在读取…</p> : components.length === 0
+        ? <p className="empty">这个场景没有点位。</p>
+        : components.map(component => {
+          const list = byComponent.get(component.id) ?? [];
+          if (!list.length) return null;
+          return <div key={component.id} className="tagGroup">
+            <h3>{component.displayName}<small className="muted"> {component.id}</small></h3>
+            <table className="tags">
+              <thead><tr><th>点位</th><th>当前值</th><th>质量</th><th>操作</th></tr></thead>
+              <tbody>
+                {list.map(tag => <TagRow key={tag.tagName} tag={tag} api={api} runId={runId} />)}
+              </tbody>
+            </table>
+          </div>;
+        })}
+    </div>
+  </div>;
+}
