@@ -38,14 +38,8 @@ public sealed class SceneTemplate
 
 /// <summary>
 /// 模板里的一条故障声明。作用在「组件 + 点位」上，时间以仿真秒计。
+/// 各字段的含义见下面的属性说明。
 /// </summary>
-/// <param name="Component">组件 Id。</param>
-/// <param name="Tag">点位名。必须是该组件的测量点位。</param>
-/// <param name="Kind">故障种类：<c>offline</c> / <c>stuck</c> / <c>drift</c> / <c>noise</c>。</param>
-/// <param name="StartSeconds">生效时刻，仿真起点后的秒数。</param>
-/// <param name="EndSeconds">失效时刻。缺省表示一直生效。</param>
-/// <param name="Magnitude">幅度。漂移为每秒偏差，噪声为标准差。</param>
-/// <param name="Seed">噪声随机种子。缺省按组件与点位派生。</param>
 public sealed class FaultTemplate
 {
     /// <summary>组件 Id。</summary>

@@ -104,10 +104,9 @@ public sealed record TagValueDto(
 /// <param name="UnitId">Modbus 单元号。</param>
 /// <param name="MqttHost">MQTT 服务器地址。</param>
 /// <param name="MqttPort">MQTT 端口。</param>
-/// <param name="MqttTopicPrefix">主题前缀（不含口令）。</param>
+/// <param name="MqttTopicPrefix">可访问的主题前缀，不含凭据。</param>
 /// <param name="MqttUserName">MQTT 用户名。</param>
 /// <param name="MqttPassword">MQTT 密码。</param>
-/// <param name="MqttTopicPrefix">可访问的主题前缀。</param>
 public sealed record ConnectionInfoDto(
     string Host,
     int Port,
@@ -147,6 +146,7 @@ public sealed record ComponentDto(string Id, string Type, string DisplayName);
 /// <param name="DisplayName">显示名。</param>
 /// <param name="Unit">单位。</param>
 /// <param name="Access">读写方向：Read / Write / ReadWrite。</param>
+/// <param name="Semantic">语义角色：Measurement / Setpoint / Status / Quality。</param>
 /// <param name="Value">工程值。</param>
 /// <param name="Quality">质量戳：Good / Bad / Uncertain。</param>
 /// <param name="Min">量程下限。</param>
@@ -204,6 +204,7 @@ public sealed record WriteTagRequest(double Value);
 /// <param name="UnitId">Modbus 单元号。</param>
 /// <param name="MqttHost">MQTT 服务器地址。</param>
 /// <param name="MqttPort">MQTT 端口。</param>
+/// <param name="MqttTopicPrefix">可访问的主题前缀，不含凭据。</param>
 public sealed record RunEndpointsDto(
     string Host, int Port, int UnitId, string MqttHost, int MqttPort, string MqttTopicPrefix);
 

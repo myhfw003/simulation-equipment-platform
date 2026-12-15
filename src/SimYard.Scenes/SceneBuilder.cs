@@ -10,18 +10,18 @@ namespace SimYard.Scenes;
 /// <param name="Engine">仿真内核。</param>
 /// <param name="RegisterBindings">Modbus 寄存器绑定。</param>
 /// <param name="StartTime">仿真起始时刻。</param>
+/// <param name="ComponentTypes">组件 Id 到类型名的对照，供界面显示组件清单。</param>
 public sealed record BuiltScene(
     SimulationEngine Engine,
     IReadOnlyList<RegisterBinding> RegisterBindings,
     DateTimeOffset StartTime,
-    /// <summary>组件 Id 到类型名的对照，供界面显示组件清单。</summary>
     IReadOnlyDictionary<string, string> ComponentTypes);
 
 /// <summary>
 /// 场景构建器：把场景模板变成可运行的引擎实例。
 /// </summary>
 /// <remarks>
-/// 组件类型通过 <see cref="Register"/> 注册，构建器只认识类型名，不认识具体实现。
+/// 组件类型通过 <see cref="Register(string, Func{SceneTemplate, ComponentTemplate, IComponent}, DeviceTypeSpec)"/> 注册，构建器只认识类型名，不认识具体实现。
 /// 这样新增设备类型不需要改构建器。
 /// </remarks>
 public sealed class SceneBuilder
