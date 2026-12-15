@@ -30,6 +30,18 @@ export type SceneTemplate = {
   bindings: TemplateBinding[];
   faults: TemplateFault[];
 };
+export type ClassroomStudent = { userName: string; displayName: string };
+export type ClassroomAssignment = {
+  studentUserName: string; claimed: boolean; runId: string | null;
+  runState: string | null; endedAt: string | null; interrupted: boolean;
+};
+export type ClassroomLesson = {
+  id: number; title: string; snapshotHash: string; publishedAt: string;
+  experimentKind: 'heat' | null; assignments: ClassroomAssignment[];
+};
+export type Classroom = { students: ClassroomStudent[]; lessons: ClassroomLesson[] };
+export type ClassroomStopResult = { stopped: number; alreadyStopped: number; notFound: number };
+
 export type Lesson = {
   experimentKind: 'heat' | null;
   id: number; title: string; instructions: string; ownerId: string;
@@ -184,6 +196,10 @@ export function createApi(expire: () => void) {
     updateTemplate: (id: number, data: SceneTemplate) =>
       send('/scene-templates/' + id, 'PUT', data).then(json<Template>),
     deleteTemplate: (id: number) => send('/scene-templates/' + id, 'DELETE'),
+    // 课堂总览：学生名册与各课次的状态；批量收尾用 stopRuns。
+    classroom: () => send('/classroom').then(json<Classroom>),
+    stopRuns: (runIds: string[]) =>
+      send('/classroom/stop', 'POST', { runIds }).then(json<ClassroomStopResult>),
     lessons: () => send('/lessons').then(json<Lesson[]>),
     publish: (data: Publication) => send('/lessons', 'POST', data).then(json<Lesson>),
     claim: (id: number) => send('/lessons/' + id + '/claim', 'POST').then(json<Claim>),

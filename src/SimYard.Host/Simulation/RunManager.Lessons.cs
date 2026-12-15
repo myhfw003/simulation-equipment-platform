@@ -78,10 +78,9 @@ public sealed partial class RunManager
                         $"课次 {lesson.Id}，端口 {run.Port}", sourceIp, cancellationToken);
                     await audit.RecordAsync("lesson.claim", student, "lesson", lesson.Id.ToString(),
                         $"实例 {run.Id}，场景 {lesson.SnapshotHash}", sourceIp, cancellationToken);
-                    if (run.IsExperiment)
-                    {
-                        await ledger.StartAsync(run.Id, lesson.Id, student, lesson.SnapshotHash, cancellationToken);
-                    }
+                    // 每次领取都记一条尝试：课堂总览据此显示谁领了、什么时候结束的。
+                    // 证据与复核仍然只对带实验类型的课次开放。
+                    await ledger.StartAsync(run.Id, lesson.Id, student, lesson.SnapshotHash, cancellationToken);
 
                     await transaction.CommitAsync(cancellationToken);
                 }, cancellationToken);

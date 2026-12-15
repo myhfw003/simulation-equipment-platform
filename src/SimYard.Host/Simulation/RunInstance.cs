@@ -218,7 +218,9 @@ public sealed class RunInstance : IAsyncDisposable
             }
 
             await commit();
-            _attemptRegistered = IsExperiment;
+            // 每次领取都在台账登记：实例停止时要据此写下结束时刻。
+            // 上报观察另有限制，只对带实验类型的课次开放。
+            _attemptRegistered = true;
         }
         finally
         {

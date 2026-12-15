@@ -3,6 +3,14 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace SimYard.Storage;
 
+/// <summary>一次领取的记录。谁领的、领到哪个实例、什么时候结束的。</summary>
+/// <param name="StudentUserName">学生登录名。</param>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="EndedAt">结束时刻。还没结束为 null。</param>
+/// <param name="Interrupted">是否被中断（宿主退出或写入失败）。</param>
+public sealed record ClassroomClaim(
+    string StudentUserName, string RunId, DateTimeOffset? EndedAt, bool Interrupted);
+
 /// <summary>一个运行对应一次尝试。只存已发生事件和学生主动标注，不存凭据或未来的事件脚本。</summary>
 public sealed class ExperimentLedger(AppDbContext database)
 {
@@ -21,8 +29,7 @@ public sealed class ExperimentLedger(AppDbContext database)
         }
 
         var recipient = await database.Set<LessonRecipient>()
-            .Where(item => item.PublicationId == lessonId && item.Publication.ExperimentKind != null
-                && item.Publication.ExperimentKind != ""
+            .Where(item => item.PublicationId == lessonId
                 && item.Publication.SnapshotHash == snapshotHash && item.Student.IsActive
                 && item.Student.Role == UserRole.Student && item.Student.UserName == owner)
             .Select(item => new { item.StudentAccountId, item.Student.UserName })
@@ -179,6 +186,21 @@ public sealed class ExperimentLedger(AppDbContext database)
         await transaction.CommitAsync(cancellationToken);
         return signal;
     }
+
+    /// <summary>
+    /// 某课次下每个学生的领取记录：领没领、什么时候结束的。
+    /// </summary>
+    /// <remarks>
+    /// 课堂总览靠它区分「还在跑」「已交卷」和「没领」。领取记录与课次是否带实验类型无关。
+    /// </remarks>
+    public async Task<IReadOnlyList<ClassroomClaim>> ListClaimsAsync(
+        int lessonId, CancellationToken cancellationToken = default) =>
+        await Attempts.AsNoTracking()
+            .Where(item => item.LessonId == lessonId)
+            .OrderBy(item => item.StudentUserName)
+            .Select(item => new ClassroomClaim(item.StudentUserName, item.RunId,
+                EndTime(item.EndedUtc), item.Interrupted))
+            .ToListAsync(cancellationToken);
 
     public async Task<IReadOnlyList<ExperimentAttempt>> ListAsync(
         int lessonId, string viewer, CancellationToken cancellationToken = default)

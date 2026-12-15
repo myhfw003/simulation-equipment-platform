@@ -134,6 +134,7 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 
 app.MapAuthEndpoints();
 app.MapSceneTemplateEndpoints();
+app.MapClassroomEndpoints();
 app.MapLessonEndpoints();
 app.MapExperimentEndpoints();
 app.MapRunEndpoints();

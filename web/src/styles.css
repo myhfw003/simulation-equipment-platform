@@ -236,3 +236,8 @@ label.inline select { width: auto; }
 .trend .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .trendLegend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 10px; font-size: 13px; }
 .trendLegend b { margin-right: 6px; }
+
+/* 课堂总览：学生名册与课次状态表。 */
+.roster { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 14px 0; }
+.roster label { font-weight: 400; }
+.classroomBoard td code { font-size: 12px; color: var(--muted); }

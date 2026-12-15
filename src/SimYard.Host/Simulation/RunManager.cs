@@ -18,6 +18,9 @@ public enum StopOutcome
 
     /// <summary>实例不属于该用户，或从未存在。</summary>
     NotOwned,
+
+    /// <summary>实例已不在（停止后被回收，或从未存在）。</summary>
+    NotFound,
 }
 
 /// <summary>管理实例、端口、凭据及全宿主唯一的到期巡检。</summary>
@@ -292,6 +295,29 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         if (!instance.OwnerId.Equals(ownerId, StringComparison.Ordinal))
         {
             return StopOutcome.NotOwned;
+        }
+
+        return await instance.StopAsync() ? StopOutcome.Stopped : StopOutcome.AlreadyStopped;
+    }
+
+    /// <summary>
+    /// 教师或管理员停止他人的实例：课堂收尾用。
+    /// </summary>
+    /// <remarks>
+    /// 归属校验由调用方的角色判定完成，这里只负责停。停止仍会归还端口、
+    /// 撤销凭据并断开该实例的 MQTT 会话。
+    /// </remarks>
+    public async Task<StopOutcome> StopByTeacherAsync(string runId)
+    {
+        RunInstance? instance;
+        lock (_gate)
+        {
+            instance = _runs.GetValueOrDefault(runId);
+        }
+
+        if (instance is null)
+        {
+            return StopOutcome.NotFound;
         }
 
         return await instance.StopAsync() ? StopOutcome.Stopped : StopOutcome.AlreadyStopped;

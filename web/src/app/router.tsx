@@ -10,6 +10,7 @@ import { RunsListPage } from '../features/runs/RunsListPage';
 import { TemplateEditorRoute, TemplatesPage } from '../features/templates/TemplatesPage';
 import { Placeholder } from '../components/common/Placeholder';
 import { DevicesPage } from '../features/devices/DevicesPage';
+import { ClassroomPage } from '../features/classroom/ClassroomPage';
 
 /** 未登录时把人送回登录页，并记住原路径，登录后跳回。 */
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -36,8 +37,7 @@ export const router = createBrowserRouter([
       { path: '/templates/new', element: <TemplateEditorRoute /> },
       { path: '/templates/:templateId', element: <TemplateEditorRoute /> },
       { path: '/devices', element: <DevicesPage /> },
-      { path: '/class', element: <Placeholder title="课堂总览"
-        plan="按归属巡视各组状态、批量发布并分配课次。M2b 交付。" /> },
+      { path: '/class', element: <ClassroomPage /> },
       { path: '/users', element: <Placeholder title="账号管理"
         plan="批量导入、停用与启用、管理员重置口令。M2b 交付。" /> },
       { path: '/audit', element: <Placeholder title="审计日志"

@@ -293,3 +293,55 @@ public sealed record RunEventDto(
     string TagName,
     long StepCount,
     DateTimeOffset SimTime);
+
+/// <summary>课堂总览里的一个学生。</summary>
+/// <param name="UserName">登录名。</param>
+/// <param name="DisplayName">显示名。</param>
+public sealed record ClassroomStudentDto(string UserName, string DisplayName);
+
+/// <summary>课堂总览里某个课次下某个学生的状态。</summary>
+/// <param name="StudentUserName">学生登录名。</param>
+/// <param name="Claimed">是否领取过。</param>
+/// <param name="RunId">实例 Id。已停止的实例不再保留，此处可能是历史 Id。</param>
+/// <param name="RunState">实例状态：Running / Paused / 已结束 / 未领取。</param>
+/// <param name="EndedAt">结束时刻。</param>
+/// <param name="Interrupted">是否被中断。</param>
+public sealed record ClassroomAssignmentDto(
+    string StudentUserName,
+    bool Claimed,
+    string? RunId,
+    string? RunState,
+    DateTimeOffset? EndedAt,
+    bool Interrupted);
+
+/// <summary>课堂总览里的一个课次。</summary>
+/// <param name="Id">课次 Id。</param>
+/// <param name="Title">标题。</param>
+/// <param name="SnapshotHash">场景版本摘要。</param>
+/// <param name="PublishedAt">发布时间。</param>
+/// <param name="ExperimentKind">实验类型标识。普通课次为 null。</param>
+/// <param name="Assignments">名单里每个学生的状态。</param>
+public sealed record ClassroomLessonDto(
+    int Id,
+    string Title,
+    string SnapshotHash,
+    DateTimeOffset PublishedAt,
+    string? ExperimentKind,
+    IReadOnlyList<ClassroomAssignmentDto> Assignments);
+
+/// <summary>课堂总览：学生名册与各课次的状态。</summary>
+/// <param name="Students">可选的学生名册（已启用）。</param>
+/// <param name="Lessons">发布者自己的课次。</param>
+public sealed record ClassroomDto(
+    IReadOnlyList<ClassroomStudentDto> Students,
+    IReadOnlyList<ClassroomLessonDto> Lessons);
+
+/// <summary>批量停止的请求。</summary>
+/// <param name="RunIds">要停止的实例 Id。</param>
+public sealed record ClassroomStopRequest(IReadOnlyList<string> RunIds);
+
+/// <summary>批量停止的结果。</summary>
+/// <param name="Stopped">实际停止的实例数。</param>
+/// <param name="AlreadyStopped">本来就已经停了。</param>
+/// <param name="NotFound">找不到的实例（可能已停止并被回收）。</param>
+public sealed record ClassroomStopResultDto(int Stopped, int AlreadyStopped, int NotFound);

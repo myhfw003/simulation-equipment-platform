@@ -17,6 +17,17 @@ public sealed record LessonPublication(
     int Id, string Title, string OwnerId, string Instructions, string SnapshotHash, DateTimeOffset PublishedAt,
     string SnapshotJson, string? ExperimentKind = null);
 
+/// <summary>课堂总览里的一个课次：标题、版本与名单。</summary>
+/// <param name="Id">课次 Id。</param>
+/// <param name="Title">标题。</param>
+/// <param name="SnapshotHash">场景版本摘要。</param>
+/// <param name="PublishedAt">发布时间。</param>
+/// <param name="ExperimentKind">实验类型标识。普通课次为 null。</param>
+/// <param name="Students">名单里的学生登录名。</param>
+public sealed record ClassroomLesson(
+    int Id, string Title, string SnapshotHash, DateTimeOffset PublishedAt, string? ExperimentKind,
+    IReadOnlyList<string> Students);
+
 internal sealed class LessonPublicationRow
 {
     public int Id { get; private set; }
@@ -139,6 +150,35 @@ public sealed class LessonPublicationService(AppDbContext database)
             .Select(row => new LessonPublicationSummary(
                 row.Id, row.Title, row.Owner.UserName, row.Instructions, row.SnapshotHash, row.PublishedAt, row.ExperimentKind))
             .ToListAsync(cancellationToken);
+
+    /// <summary>课堂总览：发布者自己的课次与每课次的名单。</summary>
+    public async Task<IReadOnlyList<ClassroomLesson>> ListClassroomAsync(
+        string owner, CancellationToken cancellationToken = default)
+    {
+        var lessons = await database.LessonPublications.AsNoTracking()
+            .Where(row => row.Owner.UserName == owner && row.Owner.IsActive
+                && (row.Owner.Role == UserRole.Teacher || row.Owner.Role == UserRole.Admin))
+            .OrderByDescending(row => row.Id)
+            .Select(row => new { row.Id, row.Title, row.SnapshotHash, row.PublishedAt, row.ExperimentKind })
+            .ToListAsync(cancellationToken);
+
+        if (lessons.Count == 0)
+        {
+            return [];
+        }
+
+        int[] ids = lessons.Select(item => item.Id).ToArray();
+        var recipients = await database.Set<LessonRecipient>().AsNoTracking()
+            .Where(item => ids.Contains(item.PublicationId))
+            .Select(item => new { item.PublicationId, item.Student.UserName })
+            .ToListAsync(cancellationToken);
+
+        return lessons.Select(item => new ClassroomLesson(
+            item.Id, item.Title, item.SnapshotHash, item.PublishedAt, item.ExperimentKind,
+            recipients.Where(recipient => recipient.PublicationId == item.Id)
+                .Select(recipient => recipient.UserName).OrderBy(name => name, StringComparer.Ordinal).ToList()))
+            .ToList();
+    }
 
     public Task<LessonPublication?> FindAsync(
         int id, string userName, CancellationToken cancellationToken = default) =>
