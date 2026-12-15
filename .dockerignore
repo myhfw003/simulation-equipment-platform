@@ -1,5 +1,9 @@
 # 只发送构建所需文件，不把本机环境、数据库、缓存与 IDE 状态带入构建。
 **
+# 目录本身也要放行：父目录被 ** 排除时，其下文件的例外不会生效。
+!src/
+!web/
+!web/src/
 !Directory.Build.props
 !Directory.Packages.props
 !global.json
@@ -18,6 +22,7 @@
 **/obj/
 **/bin/
 **/node_modules/
+**/dist/
 **/.env*
 **/*.local
 **/*.db*
