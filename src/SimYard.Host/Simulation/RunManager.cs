@@ -165,6 +165,10 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release,
                 _clock, _logger, _scopeFactory)
             {
+                ComponentTypes = scene.Engine.Components.ToDictionary(
+                    component => component.Id,
+                    component => scene.ComponentTypes.GetValueOrDefault(component.Id, "Component"),
+                    StringComparer.Ordinal),
                 Experiment = profile,
                 LessonId = lesson?.Id,
                 SnapshotHash = lesson?.SnapshotHash,

@@ -116,3 +116,59 @@ public sealed record ConnectionInfoDto(
     string? MqttUserName,
     string? MqttPassword,
     string MqttTopicPrefix);
+
+/// <summary>仿真时钟状态。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="State">实例状态，如 Running / Paused / Stopped。</param>
+/// <param name="Speed">倍速，1 为正常。</param>
+/// <param name="Paused">时钟是否暂停。</param>
+/// <param name="ElapsedSeconds">已推进的仿真时长（秒）。</param>
+/// <param name="StepSeconds">仿真步长（秒）。</param>
+/// <param name="SimTime">当前仿真时刻。</param>
+public sealed record ClockDto(
+    string RunId,
+    string State,
+    double Speed,
+    bool Paused,
+    double ElapsedSeconds,
+    double StepSeconds,
+    DateTimeOffset SimTime);
+
+/// <summary>场景里的一个组件。</summary>
+/// <param name="Id">组件 Id。</param>
+/// <param name="Type">组件类型名。</param>
+/// <param name="DisplayName">显示名；类型注册表补齐前先显示类型名。</param>
+public sealed record ComponentDto(string Id, string Type, string DisplayName);
+
+/// <summary>实例快照：组件清单与全部点位的当前值。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="State">实例状态。</param>
+/// <param name="Speed">倍速。</param>
+/// <param name="Paused">时钟是否暂停。</param>
+/// <param name="ElapsedSeconds">已推进的仿真时长（秒）。</param>
+/// <param name="SimTime">当前仿真时刻。</param>
+/// <param name="StepSeconds">仿真步长（秒）。</param>
+/// <param name="Components">组件清单。</param>
+/// <param name="Tags">全部点位的当前值。</param>
+public sealed record RunSnapshotDto(
+    string RunId,
+    string State,
+    double Speed,
+    bool Paused,
+    double ElapsedSeconds,
+    DateTimeOffset SimTime,
+    double StepSeconds,
+    IReadOnlyList<ComponentDto> Components,
+    IReadOnlyList<TagValueDto> Tags);
+
+/// <summary>单步推进的请求。</summary>
+/// <param name="Steps">推进步数，1~1000，默认 1。</param>
+public sealed record StepRequest(int? Steps = null);
+
+/// <summary>调速的请求。</summary>
+/// <param name="Speed">倍速，0.1~60。</param>
+public sealed record SpeedRequest(double Speed = 1);
+
+/// <summary>写入点位的请求。</summary>
+/// <param name="Value">工程值。</param>
+public sealed record WriteTagRequest(double Value);

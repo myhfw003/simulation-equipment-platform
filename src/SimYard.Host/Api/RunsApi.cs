@@ -1,4 +1,6 @@
 using System.Text.Json;
+using SimYard.Core;
+using SimYard.Core.Engine;
 using SimYard.Host.Contracts;
 using SimYard.Host.Simulation;
 using SimYard.Storage;
@@ -24,6 +26,192 @@ public static class RunsApi
         group.MapPost("/{runId}/stop", Stop);
         group.MapPost("/{runId}/activate", Activate);
         group.MapPost("/{runId}/deactivate", Deactivate);
+        group.MapGet("/{runId}/snapshot", GetSnapshot);
+        group.MapPost("/{runId}/pause", Pause);
+        group.MapPost("/{runId}/resume", Resume);
+        group.MapPost("/{runId}/step", Step);
+        group.MapPost("/{runId}/speed", SetSpeed);
+        group.MapPost("/{runId}/tags/{componentId}/{tagName}/write", WriteTag);
+    }
+
+    /// <summary>取本人实例；不可见时给出 401 / 404 / 403。</summary>
+    private static (RunInstance? Run, IResult? Failure) OwnedRun(
+        HttpContext context, RunManager manager, string runId)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return (null, Results.Unauthorized());
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return (null, Results.NotFound());
+        }
+
+        // 连接凭据与接线单只给归属者：教师巡视只到状态层，不到凭据层。
+        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        {
+            return (null, Results.StatusCode(StatusCodes.Status403Forbidden));
+        }
+
+        return (run, null);
+    }
+
+    private static ClockDto Clock(RunInstance run) => new(
+        run.Id,
+        run.State.ToString(),
+        run.Speed,
+        run.IsPaused,
+        run.ElapsedSeconds,
+        run.Engine.StepSeconds,
+        run.Engine.SimTime);
+
+    private static IResult GetSnapshot(string runId, HttpContext context, RunManager manager)
+    {
+        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        IReadOnlyList<ComponentDto> components = run.Engine.Components
+            .OrderBy(component => component.Id, StringComparer.Ordinal)
+            .Select(component =>
+            {
+                string type = run.ComponentTypes.GetValueOrDefault(component.Id, "Component");
+                return new ComponentDto(component.Id, type, type);
+            })
+            .ToList();
+
+        IReadOnlyList<TagValueDto> tags = run.Engine.Snapshot()
+            .OrderBy(state => state.ComponentId, StringComparer.Ordinal)
+            .ThenBy(state => state.TagName, StringComparer.Ordinal)
+            .Select(state => new TagValueDto(
+                state.ComponentId, state.TagName, state.Value, state.Quality.ToString(), state.Timestamp))
+            .ToList();
+
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(new RunSnapshotDto(
+            run.Id, run.State.ToString(), run.Speed, run.IsPaused, run.ElapsedSeconds, run.Engine.SimTime,
+            run.Engine.StepSeconds, components, tags));
+    }
+
+    private static IResult Pause(string runId, HttpContext context, RunManager manager, AuditService audit)
+    {
+        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        run.PauseClock();
+        _ = audit.RecordAsync("run.pause", run.OwnerId, "run", run.Id,
+            $"仿真停在 {run.Engine.SimTime:O}", context.Connection.RemoteIpAddress?.ToString(),
+            context.RequestAborted);
+        return Results.Ok(Clock(run));
+    }
+
+    private static IResult Resume(string runId, HttpContext context, RunManager manager, AuditService audit)
+    {
+        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        run.ResumeClock();
+        _ = audit.RecordAsync("run.resume", run.OwnerId, "run", run.Id, null,
+            context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
+        return Results.Ok(Clock(run));
+    }
+
+    private static IResult Step(
+        string runId, HttpContext context, RunManager manager, AuditService audit, StepRequest? request)
+    {
+        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        int steps = request?.Steps ?? 1;
+        if (steps is < 1 or > 1000)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "单步步数需在 1~1000 之间。");
+        }
+
+        run.StepClock(steps);
+        _ = audit.RecordAsync("run.step", run.OwnerId, "run", run.Id, $"推进 {steps} 步",
+            context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
+        return Results.Ok(Clock(run));
+    }
+
+    private static IResult SetSpeed(
+        string runId, HttpContext context, RunManager manager, AuditService audit, SpeedRequest? request)
+    {
+        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        double speed = request?.Speed ?? 1;
+        if (double.IsNaN(speed) || speed is < 0.1 or > 60)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "倍速需在 0.1~60 之间。");
+        }
+
+        run.SetClockSpeed(speed);
+        _ = audit.RecordAsync("run.speed", run.OwnerId, "run", run.Id, $"倍速 {speed}",
+            context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
+        return Results.Ok(Clock(run));
+    }
+
+    private static IResult WriteTag(
+        string runId,
+        string componentId,
+        string tagName,
+        HttpContext context,
+        RunManager manager,
+        WriteTagRequest? request)
+    {
+        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        if (request is null || !double.IsFinite(request.Value))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "写入值必须是有限数。");
+        }
+
+        if (!run.Engine.TryGetTag(componentId, tagName, out Tag? tag))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "点位不存在。");
+        }
+
+        if (tag.Access == TagAccess.Read)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "该点位是只读测量值，不能写入。");
+        }
+
+        if (request.Value < tag.Min || request.Value > tag.Max)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                detail: $"超出点位量程（{tag.Min}~{tag.Max}{tag.Unit}）。");
+        }
+
+        if (!run.Engine.TryWriteBatch([new TagWriteCommand(componentId, tagName, request.Value, "web")]))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "写入被拒绝。");
+        }
+
+        return Results.Ok(new TagValueDto(
+            componentId, tagName, request.Value, TagQuality.Good.ToString(), run.Engine.SimTime));
     }
 
     private static async Task<IResult> CreateAsync(

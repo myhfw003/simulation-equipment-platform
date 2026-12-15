@@ -132,8 +132,47 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>MQTT 适配器。</summary>
     public MqttAdapter Mqtt { get; }
 
+    /// <summary>组件 Id 到类型名的对照，供界面显示组件清单。</summary>
+    public IReadOnlyDictionary<string, string> ComponentTypes { get; init; } =
+        new Dictionary<string, string>(StringComparer.Ordinal);
+
     /// <summary>当前状态。</summary>
     public RunState State => _state;
+
+    /// <summary>仿真时钟是否处于暂停状态。</summary>
+    public bool IsPaused => _runner.IsPaused;
+
+    /// <summary>当前倍速。1 为正常。</summary>
+    public double Speed => _runner.Speed;
+
+    /// <summary>已推进的仿真时长（秒）。</summary>
+    public double ElapsedSeconds => _runner.ElapsedSeconds;
+
+    /// <summary>暂停仿真时钟。已推进的步数保留，继续后接着走。</summary>
+    public void PauseClock()
+    {
+        _runner.Pause();
+        if (_state == RunState.Running)
+        {
+            _state = RunState.Paused;
+        }
+    }
+
+    /// <summary>继续仿真时钟。暂停期间的挂钟时长不计入，不会突跳。</summary>
+    public void ResumeClock()
+    {
+        _runner.Resume();
+        if (_state == RunState.Paused)
+        {
+            _state = RunState.Running;
+        }
+    }
+
+    /// <summary>单步推进。只在暂停时由界面调用；请求的步数固定。</summary>
+    public void StepClock(int steps = 1) => _runner.RequestStep(steps);
+
+    /// <summary>设置倍速。0.1~60。</summary>
+    public void SetClockSpeed(double speed) => _runner.SetSpeed(speed);
 
     /// <summary>请求令牌只影响启动，不拥有已提交实例的生命周期。</summary>
     public async Task StartAsync(CancellationToken cancellationToken = default)

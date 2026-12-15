@@ -14,8 +14,9 @@ public sealed partial class RunManager
 
     // 和 _runs 一样，只能在 _gate 内访问。审计提交前，查询不能看到半成功的课堂实例。
     private bool IsPublished(RunInstance instance) =>
-        instance.State == RunState.Running && (instance.LessonId is not int id
-            || !_claiming.ContainsKey((id, instance.OwnerId)));
+        // 暂停的实例仍然对外可见：暂停只是时钟状态，不是生命周期终态。
+        instance.State is RunState.Running or RunState.Paused
+        && (instance.LessonId is not int id || !_claiming.ContainsKey((id, instance.OwnerId)));
 
     internal async Task<(RunInstance Run, bool Reused)> ClaimAsync(
         LessonPublication lesson,

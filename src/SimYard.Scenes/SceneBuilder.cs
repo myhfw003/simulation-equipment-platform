@@ -13,7 +13,9 @@ namespace SimYard.Scenes;
 public sealed record BuiltScene(
     SimulationEngine Engine,
     IReadOnlyList<RegisterBinding> RegisterBindings,
-    DateTimeOffset StartTime);
+    DateTimeOffset StartTime,
+    /// <summary>组件 Id 到类型名的对照，供界面显示组件清单。</summary>
+    IReadOnlyDictionary<string, string> ComponentTypes);
 
 /// <summary>
 /// 场景构建器：把场景模板变成可运行的引擎实例。
@@ -71,7 +73,9 @@ public sealed class SceneBuilder
             }
         }
 
-        return new BuiltScene(engine, BuildBindings(template, engine), startTime);
+        Dictionary<string, string> componentTypes = template.Components.ToDictionary(
+            item => item.Id, item => item.Type, StringComparer.Ordinal);
+        return new BuiltScene(engine, BuildBindings(template, engine), startTime, componentTypes);
     }
 
     private static void ValidateTemplate(SceneTemplate template)
