@@ -71,7 +71,12 @@ export type DeviceTag = {
 };
 export type DeviceParameter = {
   name: string; displayName: string; kind: 'number' | 'enum' | 'text';
-  unit: string; default: number; min: number; max: number;
+  unit: string;
+  // 默认值按类型分开：数值看 defaultNumber，枚举与文本看 defaultText。
+  // 枚举的默认值是选项本身，不是选项下标。
+  defaultNumber: number | null; defaultText: string | null;
+  // 量程上下限为 null 表示不限。
+  min: number | null; max: number | null;
   options: string[]; description: string;
 };
 export type DeviceType = {

@@ -209,3 +209,8 @@ table.tags .row { flex-wrap: nowrap; }
 .quality.warn { color: #83500d; }
 label.inline { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
 label.inline select { width: auto; }
+
+/* 设备目录：按分类分组列出端口、点位与参数。 */
+.groupTitle { margin: 6px 0 12px; }
+.deviceType h3 { margin: 20px 0 6px; }
+.deviceType table.tags { margin-top: 0; }

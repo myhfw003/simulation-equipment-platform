@@ -41,7 +41,38 @@ public sealed class DeviceTypeDescriptorTests
             probe.Parameters, parameter => parameter.Name == "sampleSeconds");
         Assert.Equal(DeviceParameterKind.Number, sample.Kind);
         Assert.Equal("s", sample.Unit);
-        Assert.Equal(1, sample.Default);
+        Assert.Equal(1, sample.DefaultNumber);
+        Assert.Null(sample.DefaultText);
+    }
+
+    [Fact]
+    public void 枚举参数的默认值是选项本身而不是下标()
+    {
+        IReadOnlyList<DeviceTypeDescriptor> types = GreenhouseTemplate.CreateBuilder().DescribeTypes();
+
+        DeviceTypeDescriptor probe = Assert.Single(types, item => item.Type == "TemperatureProbe");
+        DeviceParameterDescriptor quality = Assert.Single(
+            probe.Parameters, parameter => parameter.Name == "exposeQualityPoint");
+        Assert.Equal(DeviceParameterKind.Enum, quality.Kind);
+        Assert.Equal(["0", "1"], quality.Options);
+        // 默认值是选中的那一项本身。前端拿它直接填表单，不必再按下标换算。
+        Assert.Equal("0", quality.DefaultText);
+        Assert.Null(quality.DefaultNumber);
+    }
+
+    [Fact]
+    public void 参数没有声明范围时上下限为空()
+    {
+        IReadOnlyList<DeviceTypeDescriptor> types = GreenhouseTemplate.CreateBuilder().DescribeTypes();
+
+        DeviceTypeDescriptor valve = Assert.Single(types, item => item.Type == "IrrigationValve");
+        Assert.Empty(valve.Parameters);
+
+        DeviceTypeDescriptor probe = Assert.Single(types, item => item.Type == "TemperatureProbe");
+        DeviceParameterDescriptor seed = Assert.Single(
+            probe.Parameters, parameter => parameter.Name == "seed");
+        // 种子没有上限，用空值表示「不限」，不要拿 double.MaxValue 冒充。
+        Assert.Null(seed.Max);
     }
 
     [Fact]

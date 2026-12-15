@@ -343,7 +343,7 @@ M2 要补的：
 画布要画端口，就得知道每个组件类型有哪些端口、参数怎么填、点位有哪些。**必须由后端提供**，前端不硬编码——两处一漂移，画布就会连错线。
 
 ```
-GET /api/component-types        # 已交付（后端）
+GET /api/component-types        # 已交付（后端 + 前端设备目录页）
 ```
 
 响应（每个已注册类型一项）：
@@ -360,7 +360,11 @@ GET /api/component-types        # 已交付（后端）
     ],
     "parameters": [
       { "name": "sampleSeconds", "displayName": "采样周期", "kind": "number",
-        "unit": "s", "default": 1, "min": 0.1, "max": 86400, "options": [], "description": "" }
+        "unit": "s", "defaultNumber": 1, "defaultText": null,
+        "min": 0.1, "max": null, "options": [], "description": "" },
+      { "name": "exposeQualityPoint", "displayName": "质量寄存器", "kind": "enum",
+        "unit": "", "defaultNumber": null, "defaultText": "0",
+        "min": null, "max": null, "options": ["0", "1"], "description": "是否把质量做成独立数值点" }
     ],
     "tags": [
       { "name": "temperature", "displayName": "温度", "semantic": "Measurement",
@@ -379,6 +383,8 @@ GET /api/component-types        # 已交付（后端）
 | 端口 `direction` | 内核 `PortDirection`：`In` / `Out` |
 | 端口 `kind` | 内核 `PortKind`：`Analog` / `Digital` / `Enum` |
 | 参数 `kind` | `number` / `enum` / `text` |
+| 参数 `defaultNumber` / `defaultText` | 数值参数看 `defaultNumber`，枚举与文本看 `defaultText`。枚举的默认值是**选项本身**，不是选项下标——下标是没有语义的中间量 |
+| 参数 `min` / `max` | 为 `null` 表示不限。不要拿 `double.MaxValue` 冒充上限 |
 | 点位 `semantic` | 内核 `TagSemantic`：`Measurement` / `Setpoint` / `Status` / `Quality`。测量值才承载故障 |
 | 点位 `dataType` | 内核 `Tag.DataType`：`Bool` / `Int16` / `UInt16` / `Int32` / `UInt32` / `Float32` / `Float64` |
 | 点位 `access` | 内核 `Tag.Access`：`Read` / `Write` / `ReadWrite` |
@@ -390,6 +396,9 @@ GET /api/component-types        # 已交付（后端）
 
 **尚未交付的前端侧字段**：`shortName`（组件 Id 简称）、`icon`（图标）、点位 `widget`（控件提示）。
 这些属于界面表现，前端自己定即可，不进后端契约。
+
+**前端已消费**：控制台的「设备目录」页（路由 `/devices`）按分类列出每种设备的端口、点位与参数，
+参数表单与可视化画布（M2b）沿用同一份契约。新增一种设备，目录页自动多一项，前端不用跟着改。
 
 ### 5.4 画布交互规则
 
@@ -613,8 +622,9 @@ web/src/
 - **D1 教师巡视**：`GET /api/runs` 与实例详情对教师、管理员开放，凭据与接线单仍只给归属者；三项集成测试覆盖。
 - **M2a-1 控制台外壳**：react-router 路由表与未登录跳转、按角色的顶栏菜单、工作台页、实例列表页（教师可按归属筛选）、模板清单页、错误边界与占位页；PR 的四个组件按业务切分搬进 `features/`。
 - **设备抽象与故障注入**：内核统一故障模型（断线 / 卡滞 / 漂移 / 噪声）、场景模板的剧本式声明、运行时注入接口、点位语义角色、质量镜像点、设备类型元数据接口。设计与扩展边界见 [设备抽象与故障注入设计](./12-设备抽象与故障注入设计.md)。
+- **M2a-4 设备目录与巡视视图**：新增「设备目录」页消费 `/api/component-types`；教师可打开学生实例的控制台（只读点位 + 注入故障，时钟与写入仍归归属者）；控制台控件按权限收敛；参数默认值契约改为按类型分列（`defaultNumber` / `defaultText`），量程上下限允许为空。
 
-后端测试 203 项全绿，前端构建通过。
+后端测试 206 项全绿，前端构建通过。
 
 ### 11.2 待做
 

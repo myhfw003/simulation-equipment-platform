@@ -149,26 +149,39 @@ export function WiringDesk({ api, user, selection, back }: Props) {
 
 /**
  * 实例路由：从 URL 取实例号，找到它所属的课次再打开接线单。
- * 接线单与连接凭据只对归属者开放，教师巡视走实例列表即可。
+ * 接线单与连接凭据只对归属者开放；教师巡视只看控制台，不进接线单。
  */
 export function RunRoute() {
   const { api, user } = useAuth();
   const { runId = '' } = useParams();
   const navigate = useNavigate();
   const lessons = useLoad(api.lessons);
+  const detail = useLoad(() => api.detail(runId));
 
   if (!user) return null;
   if (!lessons.data) return <Loading {...lessons} />;
+  if (!detail.data) return <Loading {...detail} />;
+
+  const owned = detail.data.ownerId === user.userName;
   const lesson = lessons.data.find(item => item.runId === runId);
 
   // 课次实例给接线单与点表；自由练习的实例只有控制台。
+  // 巡视别人的实例只给控制台：点位可看、故障可注入，别的都不给。
   return <>
     <RunConsole api={api} runId={runId} />
-    {lesson
-      ? <WiringDesk api={api} user={user} selection={{ lesson, runId }} back={() => navigate('/lessons')} />
-      : <div className="feedback" role="alert">
-        这个实例不属于任何课次，没有接线单可看。
-        <div className="buttons"><button onClick={() => navigate('/runs')}>返回实例列表</button></div>
+    {owned
+      ? (lesson
+        ? <WiringDesk api={api} user={user} selection={{ lesson, runId }} back={() => navigate('/lessons')} />
+        : <div className="feedback" role="alert">
+          这个实例不属于任何课次，没有接线单可看。
+          <div className="buttons"><button onClick={() => navigate('/runs')}>返回实例列表</button></div>
+        </div>)
+      : <div className="panel">
+        <h2>巡视视图</h2>
+        <p className="muted">
+          这是 {detail.data.ownerId} 的实例。可以看点位、注入故障；
+          接线单、连接凭据、时钟与写入仍只对归属者开放。
+        </p>
       </div>}
   </>;
 }

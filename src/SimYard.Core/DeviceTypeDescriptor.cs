@@ -55,19 +55,26 @@ public sealed record DeviceTagDescriptor(
 /// <param name="DisplayName">显示名。</param>
 /// <param name="Kind">参数类型：数值 / 枚举 / 文本。</param>
 /// <param name="Unit">单位。</param>
-/// <param name="Default">默认值。</param>
-/// <param name="Min">下限。</param>
-/// <param name="Max">上限。</param>
+/// <param name="DefaultNumber">数值参数的默认值。枚举与文本参数为 <c>null</c>。</param>
+/// <param name="DefaultText">枚举与文本参数的默认值。数值参数为 <c>null</c>。</param>
+/// <param name="Min">下限，<c>null</c> 表示不限。</param>
+/// <param name="Max">上限，<c>null</c> 表示不限。</param>
 /// <param name="Options">枚举可选值。</param>
 /// <param name="Description">说明。写给用这个模板的人看。</param>
+/// <remarks>
+/// 默认值按类型分开表达，不让同一个字段在不同类型下含义不同：
+/// 数值看 <c>DefaultNumber</c>，枚举与文本看 <c>DefaultText</c>。
+/// 枚举的默认值是选项本身，不是选项下标——下标在前端是没有意义的中间量。
+/// </remarks>
 public sealed record DeviceParameterDescriptor(
     string Name,
     string DisplayName,
     string Kind,
     string Unit,
-    double Default,
-    double Min,
-    double Max,
+    double? DefaultNumber,
+    string? DefaultText,
+    double? Min,
+    double? Max,
     IReadOnlyList<string> Options,
     string Description);
 

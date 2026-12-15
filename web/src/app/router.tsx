@@ -9,6 +9,7 @@ import { RunRoute } from '../features/runs/RunPage';
 import { RunsListPage } from '../features/runs/RunsListPage';
 import { TemplatesPage } from '../features/templates/TemplatesPage';
 import { Placeholder } from '../components/common/Placeholder';
+import { DevicesPage } from '../features/devices/DevicesPage';
 
 /** 未登录时把人送回登录页，并记住原路径，登录后跳回。 */
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -32,6 +33,7 @@ export const router = createBrowserRouter([
       { path: '/runs', element: <RunsListPage /> },
       { path: '/runs/:runId', element: <RunRoute /> },
       { path: '/templates', element: <TemplatesPage /> },
+      { path: '/devices', element: <DevicesPage /> },
       { path: '/class', element: <Placeholder title="课堂总览"
         plan="按归属巡视各组状态、批量发布并分配课次。M2b 交付。" /> },
       { path: '/users', element: <Placeholder title="账号管理"

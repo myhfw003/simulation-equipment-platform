@@ -72,12 +72,32 @@ public static class RunsApi
         run.Engine.StepSeconds,
         run.Engine.SimTime);
 
+    /// <summary>
+    /// 取实例快照：点位当前值与质量。
+    /// </summary>
+    /// <remarks>
+    /// 归属者照常取；教师与管理员也能读任意实例——巡视要看到点位值，
+    /// 给学生实例注入故障也要先知道组件与点名。这仍然只到只读层：
+    /// 写入、时钟、凭据与接线单仍归归属者。
+    /// </remarks>
     private static IResult GetSnapshot(string runId, HttpContext context, RunManager manager)
     {
-        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
         if (run is null)
         {
-            return failure!;
+            return Results.NotFound();
+        }
+
+        bool mayViewAll = CurrentUserResolver.Role(context) is { } role && LessonAccess.CanViewAllInstances(role);
+        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal) && !mayViewAll)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
         IReadOnlyList<ComponentDto> components = run.Engine.Components

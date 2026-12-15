@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Api, FaultKind, Snapshot, SnapshotTag } from '../../lib/api';
-import { useAction } from '../../components/common/feedback';
+import { SEMANTIC_LABEL, label } from '../../lib/labels';
+import { useAuth } from '../../app/auth';
+import { useAction, useLoad } from '../../components/common/feedback';
 
 const SPEEDS = [0.1, 0.5, 1, 2, 5, 10, 30, 60];
 
@@ -12,16 +14,23 @@ const FAULTS: { kind: FaultKind; label: string; hint: string; needsMagnitude: bo
   { kind: 'noise', label: '噪声', hint: '读数随机抖动', needsMagnitude: true },
 ];
 
+/** 点位语义角色：测量值能承载故障，给定值不能。界面按它标注，学生据此判断。 */
+function semanticLabel(semantic: string) {
+  return label(SEMANTIC_LABEL, semantic);
+}
+
 function format(value: number) {
   if (!Number.isFinite(value)) return '—';
   return Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(2);
 }
 
 /** 点位行：显示名、当前值、单位与质量；可写点位给出输入框。 */
-function TagRow({ tag, api, runId }: { tag: SnapshotTag; api: Api; runId: string }) {
+function TagRow({ tag, api, runId, canWrite }: {
+  tag: SnapshotTag; api: Api; runId: string; canWrite: boolean;
+}) {
   const action = useAction();
   const [draft, setDraft] = useState('');
-  const writable = tag.access !== 'Read';
+  const writable = canWrite && tag.access !== 'Read';
 
   async function write() {
     const value = Number(draft);
@@ -34,7 +43,8 @@ function TagRow({ tag, api, runId }: { tag: SnapshotTag; api: Api; runId: string
     <span className={tag.quality === 'Bad' ? 'quality bad' : 'quality warn'}>{tag.quality}</span>;
 
   return <tr>
-    <td>{tag.displayName}<small className="muted"> {tag.tagName}</small></td>
+    <td>{tag.displayName}<small className="muted"> {tag.tagName}</small>
+      <small className="muted"> · {semanticLabel(tag.semantic)}</small></td>
     <td className="mono">{format(tag.value)} {tag.unit}</td>
     <td>{quality}</td>
     <td>
@@ -122,12 +132,22 @@ function FaultPanel({ api, runId, tags }: { api: Api; runId: string; tags: Snaps
 /**
  * 实例控制台：点位树、写入与时钟控制。
  * 数据来自快照轮询；实时推送（SignalR）在 M2a-3 接入后替换轮询。
+ *
+ * 控件按权限收敛：时钟与写入只给归属者；教师巡视别人的实例时只能看点位并注入故障。
  */
 export function RunConsole({ api, runId }: { api: Api; runId: string }) {
+  const { user } = useAuth();
   const action = useAction();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // 归属关系决定能做什么：写入与时钟归归属者，故障注入教师对任何实例都能做。
+  const detail = useLoad(() => api.detail(runId));
+  const isOwner = !!detail.data && detail.data.ownerId === user?.userName;
+  const isTeacher = user?.role === 'Teacher' || user?.role === 'Admin';
+  const canControl = isOwner;
+  const canInject = isTeacher || isOwner;
 
   const load = useCallback(async () => {
     try {
@@ -155,9 +175,9 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
   }
 
   return <div className="console">
-    <FaultPanel api={api} runId={runId} tags={tags} />
+    {canInject && <FaultPanel api={api} runId={runId} tags={tags} />}
 
-    <div className="panel">
+    {canControl ? <div className="panel">
       <div className="sectionTitle">
         <h2>时钟控制</h2>
         <span className="muted">
@@ -187,7 +207,15 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
         </label>
       </div>
       {action.error && <p role="alert">{action.error}</p>}
-    </div>
+    </div> : <div className="panel">
+      <div className="sectionTitle">
+        <h2>时钟</h2>
+        <span className="muted">
+          {snapshot ? `仿真 ${snapshot.elapsedSeconds.toFixed(1)} 秒 · ${snapshot.simTime.slice(11, 19)}` : '读取中…'}
+        </span>
+      </div>
+      <p className="muted">这是巡视视图：只能看点位与注入故障，时钟与写入仍归实例归属者。</p>
+    </div>}
 
     <div className="panel">
       <div className="sectionTitle"><h2>点位</h2>
@@ -204,7 +232,8 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
             <table className="tags">
               <thead><tr><th>点位</th><th>当前值</th><th>质量</th><th>操作</th></tr></thead>
               <tbody>
-                {list.map(tag => <TagRow key={tag.tagName} tag={tag} api={api} runId={runId} />)}
+                {list.map(tag =>
+                  <TagRow key={tag.tagName} tag={tag} api={api} runId={runId} canWrite={canControl} />)}
               </tbody>
             </table>
           </div>;

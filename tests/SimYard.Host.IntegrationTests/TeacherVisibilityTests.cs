@@ -47,6 +47,41 @@ public sealed class TeacherVisibilityTests : IClassFixture<TestHostFactory>
     }
 
     [Fact]
+    public async Task 教师能读学生实例快照但不能改写与控制时钟()
+    {
+        var studentName = await _factory.ImportStudentAsync("快照主人");
+        var otherName = await _factory.ImportStudentAsync("旁人");
+        var teacherName = await _factory.ImportUserAsync("周老师", "teacher123", "teacher");
+
+        using var student = await _factory.LoginAsync(studentName, "student123");
+        using var other = await _factory.LoginAsync(otherName, "student123");
+        using var teacher = await _factory.LoginAsync(teacherName, "teacher123");
+
+        var created = await student.PostAsJsonAsync("/api/runs", new { name = "可巡视的实例" });
+        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
+        Assert.NotNull(detail);
+
+        // 巡视：教师要看到点位值，才能判断哪台设备出了问题。
+        var snapshot = await teacher.GetFromJsonAsync<RunSnapshotDto>($"/api/runs/{detail.Id}/snapshot");
+        Assert.NotNull(snapshot);
+        Assert.NotEmpty(snapshot.Tags);
+
+        // 但写入与时钟仍归归属者。
+        var pause = await teacher.PostAsync($"/api/runs/{detail.Id}/pause", null);
+        Assert.Equal(HttpStatusCode.Forbidden, pause.StatusCode);
+
+        var write = await teacher.PostAsJsonAsync(
+            $"/api/runs/{detail.Id}/tags/th/temperature/write", new { value = 1 });
+        Assert.Equal(HttpStatusCode.Forbidden, write.StatusCode);
+
+        // 学生仍然读不到别人的快照。
+        var forbidden = await other.GetAsync($"/api/runs/{detail.Id}/snapshot");
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
+    }
+
+    [Fact]
     public async Task 教师可按归属筛选实例()
     {
         var firstName = await _factory.ImportStudentAsync("甲同学");

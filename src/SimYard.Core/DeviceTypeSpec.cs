@@ -33,18 +33,39 @@ public static class DeviceParameter
         string displayName,
         double defaultValue,
         string unit = "",
-        double min = double.MinValue,
-        double max = double.MaxValue,
+        double? min = null,
+        double? max = null,
         string description = "") =>
-        new(name, displayName, DeviceParameterKind.Number, unit, defaultValue, min, max, [], description);
+        new(name, displayName, DeviceParameterKind.Number, unit, defaultValue, null, min, max, [], description);
 
     /// <summary>枚举参数。</summary>
+    /// <param name="name">参数名。</param>
+    /// <param name="displayName">显示名。</param>
+    /// <param name="options">可选值。</param>
+    /// <param name="defaultIndex">默认选项的下标。取到的选项文本才是对外的默认值。</param>
+    /// <param name="description">说明。</param>
     public static DeviceParameterDescriptor Choice(
         string name,
         string displayName,
         IReadOnlyList<string> options,
         int defaultIndex = 0,
+        string description = "")
+    {
+        if (defaultIndex < 0 || defaultIndex >= options.Count)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(defaultIndex), defaultIndex, $"枚举参数 {name} 的默认下标超出选项范围。");
+        }
+
+        return new(name, displayName, DeviceParameterKind.Enum, "", null, options[defaultIndex],
+            null, null, options, description);
+    }
+
+    /// <summary>文本参数。</summary>
+    public static DeviceParameterDescriptor Text(
+        string name,
+        string displayName,
+        string defaultText = "",
         string description = "") =>
-        new(name, displayName, DeviceParameterKind.Enum, "", defaultIndex, double.MinValue,
-            double.MaxValue, options, description);
+        new(name, displayName, DeviceParameterKind.Text, "", null, defaultText, null, null, [], description);
 }
