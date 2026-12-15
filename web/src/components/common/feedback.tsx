@@ -7,14 +7,20 @@ function describe(error: unknown) {
 /**
  * 加载一份数据。刷新时保留上一次的内容，只标记 loading：
  * 整页退回「正在加载…」会把用户已经展开的凭据、搜索结果都冲掉。
+ *
+ * 重新加载只认版本号。加载函数常常是内联箭头函数，每次渲染都是新引用，
+ * 若把它放进依赖数组，每次渲染都会重新拉一遍数据，页面就成了请求风暴。
+ * 依赖变化（如换了筛选条件）由调用方显式 reload()，这里取的是最新一份加载函数。
  */
 export function useLoad<T>(load: () => Promise<T>) {
   const [version, setVersion] = useState(0);
   const [result, setResult] = useState<{ data?: T; error?: string; loading: boolean }>({ loading: true });
+  const loader = useRef(load);
+  useEffect(() => { loader.current = load; }, [load]);
   useEffect(() => {
     let live = true;
     setResult(previous => ({ ...previous, loading: true, error: undefined }));
-    load().then(
+    loader.current().then(
       data => { if (live) setResult({ data, loading: false }); },
       error => {
         if (live) {
@@ -23,7 +29,7 @@ export function useLoad<T>(load: () => Promise<T>) {
       },
     );
     return () => { live = false; };
-  }, [load, version]);
+  }, [version]);
   return { ...result, reload: () => setVersion(v => v + 1) };
 }
 

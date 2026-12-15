@@ -7,7 +7,7 @@ const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 
 
 /**
  * 运行实例列表。学生只看自己的；教师与管理员看全部并可按归属筛选（巡视各组状态）。
- * 打开实例详情需要是归属者——接线单与凭据不随查看权开放。
+ * 教师可以打开学生的控制台看点位、注入故障；接线单与凭据不随查看权开放。
  */
 export function RunsListPage() {
   const { api, user } = useAuth();
@@ -27,7 +27,7 @@ export function RunsListPage() {
 
     {teacher && <div className="panel">
       <label>按归属筛选
-        <select value={owner} onChange={event => { setOwner(event.target.value); }}>
+        <select value={owner} onChange={event => { setOwner(event.target.value); load.reload(); }}>
           <option value="">全部学生</option>
           {owners.map(name => <option key={name} value={name}>{name}</option>)}
         </select>
@@ -51,8 +51,11 @@ export function RunsListPage() {
               <span>{run.modbusActivated ? 'Modbus 已激活' : 'Modbus 未激活'}</span>
               <time dateTime={run.createdAt}>{time.format(new Date(run.createdAt))}</time>
             </div>
-            {run.ownerId === user.userName &&
-              <div className="buttons"><Link className="buttonLink" to={`/runs/${encodeURIComponent(run.id)}`}>打开接线单</Link></div>}
+            {run.ownerId === user.userName
+              ? <div className="buttons"><Link className="buttonLink" to={`/runs/${encodeURIComponent(run.id)}`}>打开接线单</Link></div>
+              : teacher && <div className="buttons">
+                <Link className="buttonLink" to={`/runs/${encodeURIComponent(run.id)}`}>查看控制台</Link>
+              </div>}
           </div>)}
       </div>}
   </section>;
