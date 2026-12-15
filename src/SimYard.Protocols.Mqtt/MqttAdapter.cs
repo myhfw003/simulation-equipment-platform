@@ -57,7 +57,9 @@ public sealed class MqttAdapter : IProtocolAdapter
                 throw new InvalidOperationException("MQTT 适配器已启动。");
             }
 
-            _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            // 用自己的令牌：调用方传进来的可能是长寿命令牌（甚至请求令牌），
+            // 联动它会让遥测与重连在别人取消时被悄悄停掉。
+            _lifetime = new CancellationTokenSource();
             try
             {
                 foreach (MqttBinding binding in run.MqttBindings)

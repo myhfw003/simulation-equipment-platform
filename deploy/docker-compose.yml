@@ -19,6 +19,12 @@ services:
       Mqtt__BindAddress: "0.0.0.0"
       SimYard__PublicHost: "${SIMYARD_PUBLIC_HOST:-127.0.0.1}"
       ASPNETCORE_URLS: "http://+:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
     depends_on:
       db:
         condition: service_healthy

@@ -23,6 +23,12 @@ internal static class AdminBootstrap
                 $"当前环境 {environment.EnvironmentName} 的空库需要显式配置 Database:AdminPassword。");
         }
 
+        // 与本人改密同一口径：初始口令是管理员账号的起点，不能比后续改密更弱。
+        if (password.Length < 12)
+        {
+            throw new InvalidOperationException("初始管理员口令至少 12 个字符。");
+        }
+
         if (!await accounts.CreateAsync("admin", "管理员", password, UserRole.Admin, "初始化"))
         {
             throw new InvalidOperationException("未能初始化管理员账号，请检查数据库状态。");

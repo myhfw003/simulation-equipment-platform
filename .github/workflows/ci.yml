@@ -55,6 +55,27 @@ jobs:
       - name: 运行互操作脚本
         run: tests/interop/shell/interop_mbpoll.sh
 
+  samples:
+    name: 示例客户端单测
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装 pymodbus
+        run: pip install pymodbus==3.16.3
+      - name: 运行示例单测
+        run: python -m unittest discover -s samples/python-pymodbus -t samples/python-pymodbus
+
+  docker:
+    name: 镜像构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建镜像
+        run: docker build -f deploy/Dockerfile -t simyard/host:ci .
+
   interop:
     name: Modbus 互操作（pymodbus）
     runs-on: ubuntu-latest

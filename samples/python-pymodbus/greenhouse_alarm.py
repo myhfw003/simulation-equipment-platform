@@ -118,8 +118,16 @@ def main():
     api("POST", "/api/auth/login", {"userName": args.user, "password": getpass.getpass("学生密码：")})
     run = f"/api/runs/{args.run_id}"
     sheet = api("GET", run + "/wiring")
+    # 课型以服务端登记的实验类型为准：点表里有没有 quality 点只说明接线，
+    # 自定义模板同样可以带 quality 点，靠它猜课型会误判。
+    lesson_id = sheet.get("lessonId")
+    if lesson_id is None:
+        raise ValueError("此实例不是课次领取所得，请领取「温室升温」实验后再运行本示例")
+    experiment = api("GET", f"/api/lessons/{lesson_id}/experiment")
+    if experiment.get("experimentKind") != "heat":
+        raise ValueError(f"此课次的实验类型是 {experiment.get('experimentKind')!r}，本示例只处理 heat")
     if not any(row["tagName"] == "quality" and row["modbus"] for row in sheet["rows"]):
-        raise ValueError("此接线单没有温感质量点，请领取「温室升温」实验")
+        raise ValueError("此接线单没有温感质量点，无法判断停测，请检查接线单")
     if args.activate:
         api("POST", run + "/activate")
     info = api("GET", run + "/connection-info")

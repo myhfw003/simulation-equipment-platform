@@ -28,6 +28,13 @@ public static partial class GreenhouseTemplate
             },
         });
         int inlet = template.Connections.FindIndex(c => c.To == "th3.temperature");
+        if (inlet < 0)
+        {
+            // 底座模板必须把 th3 接在温室过程上；接不上就报清楚，不要让下标 -1 变成
+            // 一个看不懂的 ArgumentOutOfRangeException。
+            throw new SceneValidationException("升温课底座缺少 th3.temperature 的连线。");
+        }
+
         template.Connections[inlet] = new() { From = "window.temperature", To = "th3.temperature" };
         template.Connections.Add(new() { From = "env.temperature", To = "window.westTemperature" });
         template.Connections.Add(new() { From = "window.temperature", To = "env.eastTemperature" });

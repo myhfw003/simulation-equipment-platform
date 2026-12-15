@@ -93,25 +93,33 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             return;
         }
 
-        await _cts.CancelAsync();
-        _listener?.Stop();
-        BoundPort = null;
-        if (_acceptLoop is not null)
+        try
         {
-            await _acceptLoop;
-        }
+            await _cts.CancelAsync();
+            _listener?.Stop();
+            BoundPort = null;
+            if (_acceptLoop is not null)
+            {
+                await _acceptLoop;
+            }
 
-        // 等待所有已准入连接的断开通知，再允许宿主释放端口。
-        Task[] remaining;
-        lock (_connections)
+            // 等待所有已准入连接的断开通知，再允许宿主释放端口。
+            Task[] remaining;
+            lock (_connections)
+            {
+                remaining = _connections.ToArray();
+            }
+
+            // RemoveWhenCompletedAsync 已经记录单条连接的异常，不阻塞其它连接的清理。
+            await Task.WhenAll(remaining).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        finally
         {
-            remaining = _connections.ToArray();
+            // 即使清理过程出错也要复位，否则从站会永远停在「已启动」，再也起不来。
+            _cts.Dispose();
+            _cts = null;
+            _acceptLoop = null;
         }
-
-        // RemoveWhenCompletedAsync 已经记录单条连接的异常，不阻塞其它连接的清理。
-        await Task.WhenAll(remaining).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        _cts.Dispose();
-        _cts = null;
     }
 
     /// <inheritdoc />
@@ -146,7 +154,9 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
                 break;
             }
 
-            Task connection = HandleClientAsync(client, cancellationToken);
+            // 准入回调与首帧解析放到线程池：慢客户端不能挡住 accept 循环，
+            // 否则它会拖住其它连接的接受与响应。
+            Task connection = Task.Run(() => HandleClientAsync(client, cancellationToken), CancellationToken.None);
             lock (_connections)
             {
                 _connections.Add(connection);

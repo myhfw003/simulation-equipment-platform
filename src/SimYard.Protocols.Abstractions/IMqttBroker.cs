@@ -20,4 +20,7 @@ public interface IMqttBroker
 
     /// <summary>回收运行实例的凭据。</summary>
     void RevokeCredentials(string runId);
+
+    /// <summary>断开某个运行实例名下的 MQTT 会话。凭据撤销后连接仍可能挂着，需显式断开。</summary>
+    Task DisconnectClientsAsync(string runId);
 }

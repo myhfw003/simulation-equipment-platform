@@ -225,10 +225,9 @@ public static class SceneTemplatesApi
     }
 
     /// <summary>来源 IP。</summary>
+    /// <summary>与认证接口一致：只取宿主解析到的远端地址，不采信转发头。</summary>
     private static string SourceIp(HttpContext context) =>
-        context.Connection.RemoteIpAddress?.ToString()
-        ?? context.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
-        ?? string.Empty;
+        context.Connection.RemoteIpAddress?.ToString() ?? string.Empty;
 
     private static bool IsTeacher(HttpContext context) =>
         context.User.IsInRole(nameof(UserRole.Admin)) || context.User.IsInRole(nameof(UserRole.Teacher));

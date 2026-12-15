@@ -75,7 +75,9 @@ export function WiringDesk({ api, user, selection, back }: Props) {
         sheet.lessonId !== lesson.id || sheet.snapshotHash !== lesson.snapshotHash) {
       throw new Error('接线单与当前实验不匹配，请返回列表重新打开。');
     }
-    const { host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix } = await api.connection(runId);
+    // 接线单要展示地址与主题，但不需要凭据：用不含凭据的端点接口，
+    // 口令只在本人点「查看凭据」时单独取。
+    const { host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix } = await api.endpoints(runId);
     return { run, sheet, host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix };
   }, [api, lesson, runId, user.userName]);
   const desk = useLoad(load);

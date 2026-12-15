@@ -13,7 +13,7 @@ namespace SimYard.Host.IntegrationTests;
 public class TestHostFactory : WebApplicationFactory<Program>
 {
     /// <summary>初始管理员密码。</summary>
-    public const string AdminPassword = "测试管理员密码";
+    public const string AdminPassword = "测试管理员口令-2026";
 
     private readonly string _databasePath =
         Path.Combine(Path.GetTempPath(), $"simyard-test-{Guid.NewGuid():N}.db");

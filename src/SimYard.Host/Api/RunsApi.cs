@@ -3,6 +3,7 @@ using SimYard.Core;
 using SimYard.Core.Engine;
 using SimYard.Host.Contracts;
 using SimYard.Host.Simulation;
+using SimYard.Protocols.Abstractions;
 using SimYard.Storage;
 using SimYard.Scenes;
 
@@ -22,6 +23,7 @@ public static class RunsApi
         group.MapGet("/", List);
         group.MapGet("/{runId}", Get);
         group.MapGet("/{runId}/connection-info", GetConnectionInfo);
+        group.MapGet("/{runId}/endpoints", GetEndpoints);
         group.MapGet("/{runId}/wiring", GetWiring);
         group.MapPost("/{runId}/stop", Stop);
         group.MapPost("/{runId}/activate", Activate);
@@ -379,6 +381,36 @@ public static class RunsApi
             info.MqttTopicPrefix));
     }
 
+    /// <summary>
+    /// 只给地址与端口，不给凭据。界面展示接线单时用这个接口，
+    /// 免得为了显示一行地址就把口令也取回浏览器。
+    /// </summary>
+    private static IResult GetEndpoints(string runId, HttpContext context, RunManager manager)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        context.Response.Headers.CacheControl = "private, no-store";
+        RunConnectionInfo info = run.Context.ConnectionInfo;
+        return Results.Ok(new RunEndpointsDto(
+            manager.ModbusPublicHost, info.Port, info.UnitId,
+            manager.MqttPublicHost, info.MqttPort, info.MqttTopicPrefix));
+    }
+
     private static IResult GetWiring(string runId, string? format, HttpContext context, RunManager manager)
     {
         string? user = CurrentUserResolver.Resolve(context);
@@ -422,20 +454,28 @@ public static class RunsApi
         }
 
         RunInstance? instance = manager.Find(runId);
-        var stopped = await manager.StopAsync(owner, runId);
-        if (!stopped)
+        StopOutcome outcome = await manager.StopAsync(owner, runId);
+        switch (outcome)
         {
-            await audit.RecordAsync("run.stop.denied", owner, "run", runId, "不是自己的实例", SourceIp(context), cancellationToken);
-            return Results.NotFound();
+            case StopOutcome.NotOwned:
+                // 对他人实例和从不存在的实例都返回 404，不泄露是否存在。
+                await audit.RecordAsync("run.stop.denied", owner, "run", runId,
+                    "不是本人的实例", SourceIp(context), cancellationToken);
+                return Results.NotFound();
+            case StopOutcome.AlreadyStopped:
+                // 看门狗先停、领取中的竞态都会走到这里：这是正常操作，不是越权。
+                await audit.RecordAsync("run.stop", owner, "run", runId, "实例已停止", SourceIp(context), cancellationToken);
+                return Results.NoContent();
         }
 
+        await audit.RecordAsync("run.stop", owner, "run", runId, null, SourceIp(context), cancellationToken);
         if (instance?.EvidenceWriteFailed == true)
         {
+            // 证据没写完也要留下停止痕迹，复盘时看得见这次停止。
             return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                 detail: "实例已停止，但实验记录未能完整保存，请联系授课教师。");
         }
 
-        await audit.RecordAsync("run.stop", owner, "run", runId, null, SourceIp(context), cancellationToken);
         return Results.NoContent();
     }
 

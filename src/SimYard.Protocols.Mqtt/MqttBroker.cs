@@ -32,6 +32,8 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
     private readonly Dictionary<string, CredentialEntry> _credentialsByUser = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MqttProtocolVersion> _protocolByClient = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _runIdByUser = new(StringComparer.Ordinal);
+    // 客户端 Id 到运行实例的对照：连接时记下，实例停止时据此断开该实例的会话。
+    private readonly Dictionary<string, string> _runIdByClient = new(StringComparer.Ordinal);
     private readonly object _gate = new();
 
     private MqttServer? _server;
@@ -102,6 +104,7 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
                     {
                         _connectedClientCount--;
                         _protocolByClient.Remove(args.ClientId ?? string.Empty);
+                        _runIdByClient.Remove(args.ClientId ?? string.Empty);
                     }
                 }
 
@@ -203,6 +206,44 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
         }
     }
 
+    /// <inheritdoc />
+    public async Task DisconnectClientsAsync(string runId)
+    {
+        MqttServer? server;
+        string[] clientIds;
+        lock (_gate)
+        {
+            server = _server;
+            clientIds = _runIdByClient
+                .Where(pair => pair.Value == runId)
+                .Select(pair => pair.Key)
+                .ToArray();
+        }
+
+        if (server is null)
+        {
+            return;
+        }
+
+        // 凭据已撤销，学生端即使重连也拿不到会话；这里再把还挂着的连接断掉，
+        // 免得客户端以为自己还连着、一直收不到任何数据也不知道原因。
+        foreach (string clientId in clientIds)
+        {
+            try
+            {
+                await server.DisconnectClientAsync(clientId, new MqttServerClientDisconnectOptions
+                {
+                    ReasonCode = MqttDisconnectReasonCode.AdministrativeAction,
+                    ReasonString = "实例已停止",
+                });
+            }
+            catch
+            {
+                // 连接可能已经自己断了：断开失败不影响其余资源的回收。
+            }
+        }
+    }
+
     /// <summary>取某个用户名允许访问的主题前缀；凭据不存在时返回 null。</summary>
     public string? GetTopicPrefix(string? userName)
     {
@@ -230,6 +271,11 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
             {
                 args.ReasonCode = MqttConnectReasonCode.BadUserNameOrPassword;
                 args.ReasonString = "凭据无效";
+            }
+            else
+            {
+                // 凭据属于哪个实例，就记在哪个实例名下：实例停止时要断开它的会话。
+                _runIdByClient[args.ClientId ?? string.Empty] = entry.RunId;
             }
         }
 

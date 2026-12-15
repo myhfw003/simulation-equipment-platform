@@ -7,6 +7,19 @@ using SimYard.Storage;
 
 namespace SimYard.Host.Simulation;
 
+/// <summary>停止运行实例的结果。</summary>
+public enum StopOutcome
+{
+    /// <summary>实例已停止。</summary>
+    Stopped,
+
+    /// <summary>实例本来就已经停了。</summary>
+    AlreadyStopped,
+
+    /// <summary>实例不属于该用户，或从未存在。</summary>
+    NotOwned,
+}
+
 /// <summary>管理实例、端口、凭据及全宿主唯一的到期巡检。</summary>
 public sealed partial class RunManager : IHostedService, IAsyncDisposable
 {
@@ -17,6 +30,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     private readonly TimeProvider _clock;
     private readonly Dictionary<string, RunInstance> _runs = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+    private const int RecentStopLimit = 256;
+    private readonly Dictionary<string, string> _recentStops = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _shutdown = new();
     private Task? _watchdog;
     private Task? _stopping;
@@ -184,7 +199,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         }
     }
 
-    private void Release(RunInstance instance)
+    private async Task Release(RunInstance instance)
     {
         lock (_gate)
         {
@@ -196,6 +211,26 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             _broker.RevokeCredentials(instance.Id);
             _ports.Release(instance.Port);
             _runs.Remove(instance.Id);
+            RememberStop(instance.Id, instance.OwnerId);
+        }
+
+        // 凭据撤销只让后续发布被拒，已经建立的连接还挂着。
+        // 显式断开，学生端才能立刻知道实例已经停了。
+        await _broker.DisconnectClientsAsync(instance.Id);
+    }
+
+    // 停止后实例就从内存里消失了。留一份最近的归属记录，
+    // 好让「本人重复停止」与「冒用他人实例」在审计里分得开。
+    private void RememberStop(string runId, string ownerId)
+    {
+        _recentStops[runId] = ownerId;
+        if (_recentStops.Count > RecentStopLimit)
+        {
+            string? oldest = _recentStops.Keys.FirstOrDefault();
+            if (oldest is not null)
+            {
+                _recentStops.Remove(oldest);
+            }
         }
     }
 
@@ -231,11 +266,35 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         }
     }
 
-    /// <summary>只有实际停止的调用返回 true；其余调用不重复归还租约。</summary>
-    public async Task<bool> StopAsync(string ownerId, string runId)
+    /// <summary>只有实际停止的调用返回 Stopped；其余调用不重复归还租约。</summary>
+    public async Task<StopOutcome> StopAsync(string ownerId, string runId)
     {
-        RunInstance? instance = Find(runId);
-        return instance is not null && instance.OwnerId == ownerId && await instance.StopAsync();
+        RunInstance? instance;
+        lock (_gate)
+        {
+            // 这里查全部实例，不查「已发布」的：正在停止中的实例（状态 Stopping）
+            // 对本人重复停止应当算作已停止，而不是越权。
+            instance = _runs.GetValueOrDefault(runId);
+        }
+
+        if (instance is null)
+        {
+            lock (_gate)
+            {
+                // 实例已不在：本人重复停止与越权在这里分开。
+                return _recentStops.TryGetValue(runId, out string? previous)
+                    && previous.Equals(ownerId, StringComparison.Ordinal)
+                    ? StopOutcome.AlreadyStopped
+                    : StopOutcome.NotOwned;
+            }
+        }
+
+        if (!instance.OwnerId.Equals(ownerId, StringComparison.Ordinal))
+        {
+            return StopOutcome.NotOwned;
+        }
+
+        return await instance.StopAsync() ? StopOutcome.Stopped : StopOutcome.AlreadyStopped;
     }
 
     private async Task WatchdogAsync(CancellationToken cancellationToken)

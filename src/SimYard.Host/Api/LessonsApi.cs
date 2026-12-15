@@ -40,6 +40,11 @@ public static class LessonsApi
         {
             return Results.NotFound();
         }
+        catch (ArgumentException exception)
+        {
+            // 上报内容不合法（例如点位名带不该有的字符）是调用方的问题，不是服务端故障。
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: exception.Message);
+        }
         catch (Exception exception) when (exception is System.Data.Common.DbException or Microsoft.EntityFrameworkCore.DbUpdateException)
         {
             context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(LessonsApi))

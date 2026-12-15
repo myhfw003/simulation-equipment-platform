@@ -247,10 +247,12 @@ public static class AuthApi
     }
 
     /// <summary>来源 IP。</summary>
+    /// <summary>
+    /// 审计里的来源 IP 只取宿主解析到的远端地址，不采信客户端自带的转发头——
+    /// 否则任何人都能在审计记录里伪造来源。反向代理场景下记录的是代理地址。
+    /// </summary>
     private static string SourceIp(HttpContext context) =>
-        context.Connection.RemoteIpAddress?.ToString()
-        ?? context.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
-        ?? string.Empty;
+        context.Connection.RemoteIpAddress?.ToString() ?? string.Empty;
 
     /// <summary>按逻辑记录解析 CSV，含逗号或转义双引号的字段不能错列。保留密码的原始空格。</summary>
     private static (List<AccountImportRow> Rows, int Failed) ParseCsv(string csv)
@@ -300,7 +302,9 @@ public static class AuthApi
             }
 
             UserRole role = Enum.Parse<UserRole>(fields[3].Trim(), true);
-            rows.Add(new AccountImportRow(fields[0], fields[1], fields[2], role));
+            // 用户名与口令去掉首尾空白：CSV 里多打一个空格就会登不进去。
+            // 显示名保留原样（可以有内部空格）。
+            rows.Add(new AccountImportRow(fields[0].Trim(), fields[1], fields[2].Trim(), role));
         }
 
         return (rows, failed);

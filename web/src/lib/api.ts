@@ -23,6 +23,10 @@ export type Run = {
   componentCount: number; stepSeconds: number; simTime: string;
   modbusActivated: boolean; allowedIp: string | null;
 };
+export type Endpoints = {
+  host: string; port: number; unitId: number; mqttHost: string; mqttPort: number;
+  mqttTopicPrefix: string;
+};
 export type Connection = {
   host: string; port: number; unitId: number; mqttHost: string; mqttPort: number;
   mqttUserName: string | null; mqttPassword: string | null; mqttTopicPrefix: string;
@@ -101,7 +105,7 @@ export function createApi(expire: () => void) {
       throw new Error('登录已过期，请重新登录。');
     }
     if (result.status === 403) throw new Error('当前账号没有这项权限。');
-    if (result.status === 404) throw new Error('实验或实例已不可用，请刷新实验列表。');
+    if (result.status === 404) throw new Error('请求的内容不存在或已不可用，请刷新页面后重试。');
     if (result.status === 400 || result.status === 409) {
       const data = await result.json().catch(() => null);
       const message = typeof data === 'string' ? data : data?.detail;
@@ -124,6 +128,8 @@ export function createApi(expire: () => void) {
     // 学生只返回自己的实例；教师与管理员返回全部，可用 owner 过滤。
     runs: (owner?: string) => send('/runs' + (owner ? '?owner=' + encodeURIComponent(owner) : '')).then(json<Run[]>),
     connection: (id: string) => send(run(id) + '/connection-info').then(json<Connection>),
+    // 展示地址用这个：只取端口与地址，不把 MQTT 口令带回浏览器。
+    endpoints: (id: string) => send(run(id) + '/endpoints').then(json<Endpoints>),
     toggle: (id: string, active: boolean) =>
       send(run(id) + (active ? '/activate' : '/deactivate'), 'POST')
         .then(json<{ runId: string; port: number; activated: boolean; allowedIp: string | null }>),

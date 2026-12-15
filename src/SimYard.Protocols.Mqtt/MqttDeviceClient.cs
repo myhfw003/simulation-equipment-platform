@@ -29,7 +29,7 @@ internal sealed class MqttDeviceClient
         _options = options;
         _connection = factory.CreateClientOptionsBuilder()
             .WithClientId($"sim-{run.RunId}-{binding.DeviceId}")
-            .WithTcpServer(run.ConnectionInfo.MqttHost, run.ConnectionInfo.MqttPort)
+            .WithTcpServer(run.ConnectionInfo.MqttHost ?? "127.0.0.1", run.ConnectionInfo.MqttPort)
             .WithCredentials(run.ConnectionInfo.MqttUserName, run.ConnectionInfo.MqttPassword)
             .WithWillTopic(Expand(binding.StatusTopicTemplate))
             .WithWillPayload(MqttPayloads.Status(false))

@@ -4,15 +4,23 @@ function describe(error: unknown) {
   return error instanceof Error ? error.message : '操作失败，请重试。';
 }
 
+/**
+ * 加载一份数据。刷新时保留上一次的内容，只标记 loading：
+ * 整页退回「正在加载…」会把用户已经展开的凭据、搜索结果都冲掉。
+ */
 export function useLoad<T>(load: () => Promise<T>) {
   const [version, setVersion] = useState(0);
-  const [result, setResult] = useState<{ data?: T; error?: string }>({});
+  const [result, setResult] = useState<{ data?: T; error?: string; loading: boolean }>({ loading: true });
   useEffect(() => {
     let live = true;
-    setResult({});
+    setResult(previous => ({ ...previous, loading: true, error: undefined }));
     load().then(
-      data => { if (live) setResult({ data }); },
-      error => { if (live) setResult({ error: describe(error) }); },
+      data => { if (live) setResult({ data, loading: false }); },
+      error => {
+        if (live) {
+          setResult(previous => ({ ...previous, error: describe(error), loading: false }));
+        }
+      },
     );
     return () => { live = false; };
   }, [load, version]);

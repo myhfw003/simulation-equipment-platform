@@ -36,7 +36,7 @@ public sealed class RunInstance : IAsyncDisposable
     private readonly PortPool _ports;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly object _clients = new();
-    private readonly Action<RunInstance> _release;
+    private readonly Func<RunInstance, Task> _release;
     private readonly TimeProvider _clock;
     private readonly ILogger _logger;
     private readonly IServiceScopeFactory _experimentScopes;
@@ -52,7 +52,7 @@ public sealed class RunInstance : IAsyncDisposable
         RunContext context,
         MqttAdapter mqtt,
         PortPool ports,
-        Action<RunInstance> release,
+        Func<RunInstance, Task> release,
         TimeProvider clock,
         ILogger logger,
         IServiceScopeFactory experimentScopes)
@@ -462,7 +462,7 @@ public sealed class RunInstance : IAsyncDisposable
             {
                 _state = RunState.Stopped;
                 _cts.Dispose();
-                _release(this);
+                await CleanupAsync(() => _release(this));
             }
 
             return true;

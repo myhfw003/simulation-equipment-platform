@@ -20,7 +20,17 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 COPY --from=build /app/publish ./
 COPY --from=web /web/dist ./wwwroot
+# SQLite 落地目录要归非 root 用户，否则挂载卷不可写时启动即失败。
+# curl 只为 compose 的 healthcheck 使用。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /app/data \
+    && chown -R app:app /app
 ENV ASPNETCORE_URLS=http://+:8080 \
-    DOTNET_CLI_TELEMETRY_OPTOUT=1
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    ConnectionStrings__SimYard="Data Source=/app/data/simyard.db"
 EXPOSE 8080 1883
+# 官方镜像自带 app 用户（.NET 8+ 的非 root 默认账号）。
+USER app
 ENTRYPOINT ["dotnet", "SimYard.Host.dll"]

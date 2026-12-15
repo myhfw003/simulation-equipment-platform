@@ -71,6 +71,17 @@ public sealed class TemperatureProbe : IComponent
             _untilSample = SampleSteps;
         }
 
+        // 停采窗口只看步数，与输入无关：窗口从第一步开始时也要当场报停采，
+        // 不能等到输入就绪后才晚一步。
+        bool outage = Outage is StepWindow window && window.Contains(_context.StepCount + 1);
+        if (outage && !_unavailable)
+        {
+            _unavailable = true;
+            _context.MarkUnavailable("temperature");
+            _context.WriteTag("quality", (int)TagQuality.Bad);
+            _context.RecordEvent("probe.lost", "temperature");
+        }
+
         IReadOnlyDictionary<string, double> inputs = _context.Inputs;
         if (!inputs.TryGetValue("temperature", out double air)
             || !inputs.TryGetValue("outside", out double outside)
@@ -93,17 +104,10 @@ public sealed class TemperatureProbe : IComponent
             _sensingTemperature += (local - _sensingTemperature.Value) * _response;
         }
 
-        // 探头仍受环境影响，但停测期间没有新读数。恢复必须等到一次真实有效采样。
-        if (Outage is StepWindow outage && outage.Contains(_context.StepCount + 1))
+        // 探头仍受环境影响（内部温度继续跟随），但停测期间没有新读数。
+        // 恢复必须等到一次真实有效采样。
+        if (outage)
         {
-            if (!_unavailable)
-            {
-                _unavailable = true;
-                _context.MarkUnavailable("temperature");
-                _context.WriteTag("quality", (int)TagQuality.Bad);
-                _context.RecordEvent("probe.lost", "temperature");
-            }
-
             return;
         }
 
@@ -120,11 +124,16 @@ public sealed class TemperatureProbe : IComponent
             measurement = Math.Round(measurement * 10) / 10;
         }
 
-        _context.WriteTag("temperature", measurement);
         if (!double.IsFinite(measurement))
         {
+            // 数值无效时先置坏质量：quality 标签必须与引擎里的质量一致，
+            // 否则寄存器说「正常」、引擎说「坏」，两路协议会打架。
+            _context.MarkUnavailable("temperature");
+            _context.WriteTag("quality", (int)TagQuality.Bad);
             return;
         }
+
+        _context.WriteTag("temperature", measurement);
 
         if (Outage.HasValue)
         {

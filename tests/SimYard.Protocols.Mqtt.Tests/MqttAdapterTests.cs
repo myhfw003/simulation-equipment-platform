@@ -355,4 +355,39 @@ public sealed class MqttAdapterTests
 
         Assert.NotSame(received.Task, delivered);
     }
+
+    [Fact]
+    public async Task 停止实例会断开它的MQTT会话()
+    {
+        await using var fixture = new MqttServerFixture("run-1");
+
+        var other = fixture.Broker.IssueCredentials("run-2");
+        using var observer = await fixture.ConnectClientAsync(
+            fixture.Credentials.UserName, fixture.Credentials.Password, "stopped-observer");
+        using var bystander = await fixture.ConnectClientAsync(
+            other.UserName, other.Password, "kept-bystander");
+
+        TaskCompletionSource<bool> disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> bystanderDisconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        observer.DisconnectedAsync += _ =>
+        {
+            disconnected.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+        bystander.DisconnectedAsync += _ =>
+        {
+            bystanderDisconnected.TrySetResult(true);
+            return Task.CompletedTask;
+        };
+
+        // 凭据先撤销，再断开：顺序反了的话，客户端会在断线前又被拒一次。
+        fixture.Broker.RevokeCredentials("run-1");
+        await fixture.Broker.DisconnectClientsAsync("run-1");
+
+        var closed = await Task.WhenAny(disconnected.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(disconnected.Task, closed);
+
+        // 别的实例的会话不受影响。
+        Assert.False(bystanderDisconnected.Task.IsCompleted);
+    }
 }

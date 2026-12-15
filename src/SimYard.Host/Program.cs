@@ -110,6 +110,12 @@ app.UseAuthorization();
 await using (var scope = app.Services.CreateAsyncScope())
 {
     var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    // SQLite 用 WAL：读写不互相阻塞，多人同时发布或导入时不会整表锁死。
+    if (!usePostgreSql)
+    {
+        await database.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
+    }
+
     await database.Database.MigrateAsync();
 
     await AdminBootstrap.InitializeAsync(scope.ServiceProvider, builder.Configuration, app.Environment);

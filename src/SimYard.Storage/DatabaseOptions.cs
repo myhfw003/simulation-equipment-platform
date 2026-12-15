@@ -44,7 +44,7 @@ public static class StorageServiceCollectionExtensions
         else
         {
             services.AddDbContext<AppDbContext>((provider, builder) =>
-                builder.UseSqlite(ConnectionString(provider)));
+                builder.UseSqlite(SqliteConnectionString(provider)));
         }
 
         services.AddScoped<AccountService>();
@@ -59,5 +59,20 @@ public static class StorageServiceCollectionExtensions
     {
         var configuration = provider.GetRequiredService<IConfiguration>();
         return configuration.GetConnectionString("SimYard") ?? "Data Source=simyard.db";
+    }
+
+    /// <summary>
+    /// SQLite 的连接串补上忙等待：并发写入时先等锁，而不是立刻抛 SQLITE_BUSY。
+    /// WAL 模式在启动时用 PRAGMA 打开（见 <c>Program</c> 的数据库初始化）。
+    /// </summary>
+    private static string SqliteConnectionString(IServiceProvider provider)
+    {
+        string connection = ConnectionString(provider);
+        if (connection.Contains("Default Timeout", StringComparison.OrdinalIgnoreCase))
+        {
+            return connection;
+        }
+
+        return connection + (connection.Contains(';') ? ";" : " ") + "Default Timeout=30";
     }
 }

@@ -162,8 +162,9 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
             Assert.NotNull(detail);
             string stop = $"/api/runs/{detail.Id}/stop";
             HttpResponseMessage[] stopped = await Task.WhenAll(client.PostAsync(stop, null), client.PostAsync(stop, null));
-            Assert.Single(stopped, result => result.StatusCode == HttpStatusCode.NoContent);
-            Assert.Single(stopped, result => result.StatusCode == HttpStatusCode.NotFound);
+            // 本人重复停止是幂等的：两次都成功，但端口只回收一次。
+            Assert.Equal(2, stopped.Count(result => result.StatusCode == HttpStatusCode.NoContent));
+            Assert.DoesNotContain(stopped, result => result.StatusCode == HttpStatusCode.NotFound);
         }
 
         Assert.Equal(before, ports.UsedCount);

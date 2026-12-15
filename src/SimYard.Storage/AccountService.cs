@@ -99,7 +99,8 @@ public sealed class AccountService(AppDbContext database)
             .Select(user => user.UserName)
             .ToListAsync(cancellationToken);
 
-        var known = new HashSet<string>(existing, StringComparer.OrdinalIgnoreCase);
+        // 与登录、唯一索引保持一致：大小写不同就是不同账号。
+        var known = new HashSet<string>(existing, StringComparer.Ordinal);
 
         foreach (var row in rows)
         {

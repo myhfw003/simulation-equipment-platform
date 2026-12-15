@@ -104,6 +104,7 @@ public sealed record TagValueDto(
 /// <param name="UnitId">Modbus 单元号。</param>
 /// <param name="MqttHost">MQTT 服务器地址。</param>
 /// <param name="MqttPort">MQTT 端口。</param>
+/// <param name="MqttTopicPrefix">主题前缀（不含口令）。</param>
 /// <param name="MqttUserName">MQTT 用户名。</param>
 /// <param name="MqttPassword">MQTT 密码。</param>
 /// <param name="MqttTopicPrefix">可访问的主题前缀。</param>
@@ -195,3 +196,12 @@ public sealed record SpeedRequest(double Speed = 1);
 /// <summary>写入点位的请求。</summary>
 /// <param name="Value">工程值。</param>
 public sealed record WriteTagRequest(double Value);
+
+/// <summary>实例的对外端点：不含任何凭据。</summary>
+/// <param name="Host">服务器地址。</param>
+/// <param name="Port">Modbus TCP 端口。</param>
+/// <param name="UnitId">Modbus 单元号。</param>
+/// <param name="MqttHost">MQTT 服务器地址。</param>
+/// <param name="MqttPort">MQTT 端口。</param>
+public sealed record RunEndpointsDto(
+    string Host, int Port, int UnitId, string MqttHost, int MqttPort, string MqttTopicPrefix);
