@@ -1,5 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore.Storage;
 using SimYard.Host.Contracts;
 using SimYard.Scenes;
 using SimYard.Storage;
@@ -26,10 +28,9 @@ public static class SceneTemplatesApi
 
     private static async Task<IResult> List(
         HttpContext context,
-        SceneTemplateService templates,
-        IHostEnvironment environment)
+        SceneTemplateService templates)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             return Results.Unauthorized();
@@ -50,10 +51,9 @@ public static class SceneTemplatesApi
         HttpContext context,
         SceneTemplateService templates,
         AuditService audit,
-        IHostEnvironment environment,
         CancellationToken cancellationToken)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             return Results.Unauthorized();
@@ -65,12 +65,13 @@ public static class SceneTemplatesApi
         }
 
         var template = await context.Request.ReadFromJsonAsync<SceneTemplate>(cancellationToken);
-        if (template is null || string.IsNullOrWhiteSpace(template.Name))
+        if (!TryValidate(template, out string? error))
         {
-            return Results.BadRequest("模板必须有名称");
+            return Results.BadRequest(error);
         }
 
         var json = JsonSerializer.Serialize(template, SceneTemplateSerializer.Options);
+        await using IDbContextTransaction transaction = await audit.BeginTransactionAsync(cancellationToken);
         var record = await templates.CreateAsync(
             template.Name,
             template.SchemaVersion,
@@ -88,16 +89,16 @@ public static class SceneTemplatesApi
             SourceIp(context),
             cancellationToken);
 
+        await transaction.CommitAsync(cancellationToken);
         return Results.Created($"/api/scene-templates/{record.Id}", ToSummary(record));
     }
 
     private static async Task<IResult> Get(
         int id,
         HttpContext context,
-        SceneTemplateService templates,
-        IHostEnvironment environment)
+        SceneTemplateService templates)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             return Results.Unauthorized();
@@ -122,10 +123,10 @@ public static class SceneTemplatesApi
         int id,
         HttpContext context,
         SceneTemplateService templates,
-        IHostEnvironment environment,
+        AuditService audit,
         CancellationToken cancellationToken)
     {
-        var owner = CurrentUserResolver.Resolve(context, environment);
+        var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
         {
             return Results.Unauthorized();
@@ -137,12 +138,13 @@ public static class SceneTemplatesApi
         }
 
         var template = await context.Request.ReadFromJsonAsync<SceneTemplate>(cancellationToken);
-        if (template is null || string.IsNullOrWhiteSpace(template.Name))
+        if (!TryValidate(template, out string? error))
         {
-            return Results.BadRequest("模板必须有名称");
+            return Results.BadRequest(error);
         }
 
-        var record = await templates.FindAsync(id);
+        await using IDbContextTransaction transaction = await audit.BeginTransactionAsync(cancellationToken);
+        var record = await templates.FindAsync(id, cancellationToken);
         if (record is null)
         {
             return Results.NotFound();
@@ -159,10 +161,18 @@ public static class SceneTemplatesApi
             template.Name,
             template.SchemaVersion,
             json,
-            isPublic: true,
+            isPublic: record.IsPublic,
             cancellationToken);
 
-        return Results.Ok(ToSummary(updated!));
+        if (updated is null)
+        {
+            return Results.NotFound();
+        }
+
+        await audit.RecordAsync("scene-template.update", owner, "scene-template", id.ToString(),
+            updated.Name, SourceIp(context), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return Results.Ok(ToSummary(updated));
     }
 
     private static async Task<IResult> DeleteAsync(
@@ -172,6 +182,7 @@ public static class SceneTemplatesApi
         AuditService audit,
         CancellationToken cancellationToken)
     {
+        await using IDbContextTransaction transaction = await audit.BeginTransactionAsync(cancellationToken);
         var deleted = await templates.DeleteAsync(id, cancellationToken);
         if (!deleted)
         {
@@ -187,7 +198,30 @@ public static class SceneTemplatesApi
             SourceIp(context),
             cancellationToken);
 
+        await transaction.CommitAsync(cancellationToken);
         return Results.NoContent();
+    }
+
+    // 与启动实例共用构建规则。这里只建内存模型，不申请端口、凭据或启动引擎。
+    private static bool TryValidate([NotNullWhen(true)] SceneTemplate? template, out string? error)
+    {
+        if (template is null || string.IsNullOrWhiteSpace(template.Name) || template.Name.Length > 128)
+        {
+            error = "模板名称不能为空且不能超过 128 个字符。";
+            return false;
+        }
+
+        try
+        {
+            GreenhouseTemplate.CreateBuilder().Build(template);
+            error = null;
+            return true;
+        }
+        catch (SceneValidationException exception)
+        {
+            error = exception.Message;
+            return false;
+        }
     }
 
     /// <summary>来源 IP。</summary>

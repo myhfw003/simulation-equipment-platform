@@ -1,5 +1,3 @@
-using SimYard.Core;
-using SimYard.Core.Components;
 using SimYard.DeviceTypes.Greenhouse;
 
 namespace SimYard.Scenes;
@@ -17,7 +15,7 @@ namespace SimYard.Scenes;
 /// <item>00001 风机启停（bool）</item>
 /// </list>
 /// </remarks>
-public static class GreenhouseTemplate
+public static partial class GreenhouseTemplate
 {
     /// <summary>创建一个已注册温室组件的场景构建器。</summary>
     public static SceneBuilder CreateBuilder()
@@ -25,14 +23,15 @@ public static class GreenhouseTemplate
         var builder = new SceneBuilder();
 
         builder.Register("GreenhouseProcess", (template, component) => new GreenhouseProcess(
-                BuildParameters(component),
+                BuildParameters(template, component),
                 BuildOutdoor(template))
             {
                 Id = component.Id,
             });
 
-        builder.Register("TempHumiditySensor", (_, component) => new TemperatureHumiditySensor(
-                sampleSeconds: Parameter(component, "sampleSeconds", 1.0),
+        builder.Register("TemperatureProbe", BuildProbe);
+        builder.Register("TempHumiditySensor", (template, component) => new TemperatureHumiditySensor(
+                sampleSeconds: SamplePeriod(template, component),
                 temperatureNoise: Parameter(component, "temperatureNoise", 0.1),
                 humidityNoise: Parameter(component, "humidityNoise", 0.5),
                 seed: (ulong)Parameter(component, "seed", 20260101))
@@ -45,12 +44,12 @@ public static class GreenhouseTemplate
             Id = component.Id,
         });
 
-        builder.Register("Heater", (_, component) => new Heater(
+        builder.Register("Heater", (template, component) => new Heater(
                 rampSeconds: Parameter(component, "rampSeconds", 10.0),
-                ratedPower: Parameter(component, "ratedPower", 800))
+                ratedPower: RatedPower(template, component, "heaterPower", "heaterRatedPower", 800))
             {
-            Id = component.Id,
-        });
+                Id = component.Id,
+            });
 
         builder.Register("Shade", (_, component) => new Shade(travelSeconds: Parameter(component, "travelSeconds", 30.0))
         {
@@ -59,7 +58,11 @@ public static class GreenhouseTemplate
 
         builder.Register("IrrigationValve", (_, component) => new IrrigationValve { Id = component.Id });
 
-        builder.Register("GrowLight", (_, component) => new GrowLight { Id = component.Id });
+        builder.Register("GrowLight", (template, component) => new GrowLight
+        {
+            Id = component.Id,
+            RatedPower = RatedPower(template, component, "growLight", "growLightPower", ushort.MaxValue),
+        });
 
         return builder;
     }
@@ -108,27 +111,168 @@ public static class GreenhouseTemplate
         ],
     };
 
-    private static double Parameter(ComponentTemplate component, string name, double fallback) =>
-        component.Parameters.TryGetValue(name, out var value) ? value : fallback;
-
-    private static OutdoorConditions BuildOutdoor(SceneTemplate template) => new()
+    private static double Parameter(ComponentTemplate component, string name, double fallback)
     {
-        Mode = template.Outdoor.Mode,
-        Temperature = template.Outdoor.Temperature,
-        Light = template.Outdoor.Light,
-        Humidity = template.Outdoor.Humidity,
-        Co2 = template.Outdoor.Co2,
-        MeanTemperature = template.Outdoor.MeanTemperature,
-        TemperatureAmplitude = template.Outdoor.TemperatureAmplitude,
-        PeakLight = template.Outdoor.PeakLight,
-    };
+        double value = component.Parameters.GetValueOrDefault(name, fallback);
+        bool valid = name switch
+        {
+            "initialTemperature" or "overheatCelsius" => value is >= -40 and <= 80,
+            "calibration" => value is >= -120 and <= 120,
+            "outdoorFraction" or "fanFraction" => value is >= 0 and <= 1,
+            "rampSeconds" or "travelSeconds" or "thermalCapacity" or "referenceLight" or "responseSeconds"
+                or "photosynthesisCutoff" => value > 0,
+            "ratedPower" or "heaterRatedPower" or "growLightPower" => value is > 0 and <= ushort.MaxValue,
+            "shadeBlockingRatio" or "solarToSensibleRatio" => value is >= 0 and <= 1,
+            "seed" => value is >= 0 and <= 9007199254740991 && value == Math.Truncate(value),
+            _ => value >= 0,
+        };
+        return valid ? value : throw new SceneValidationException($"组件 {component.Id} 的 {name} 超出有效范围。");
+    }
 
-    private static GreenhouseParameters BuildParameters(ComponentTemplate component)
+    private static TemperatureProbe BuildProbe(SceneTemplate template, ComponentTemplate component)
+    {
+        int steps = (int)Math.Round(SamplePeriod(template, component) / template.StepSeconds);
+        double phase = Parameter(component, "phaseSteps", 0);
+        if (phase >= steps || phase != Math.Truncate(phase))
+        {
+            throw new SceneValidationException($"组件 {component.Id} 的 phaseSteps 必须是采样周期内的整数步。");
+        }
+
+        double outdoor = Parameter(component, "outdoorFraction", 0);
+        double fan = Parameter(component, "fanFraction", 0);
+        if (outdoor + fan > 1)
+        {
+            throw new SceneValidationException($"组件 {component.Id} 的混风比例之和不能超过 1。");
+        }
+
+        return new TemperatureProbe
+        {
+            Id = component.Id,
+            SampleSteps = steps,
+            PhaseSteps = (int)phase,
+            ResponseSeconds = Parameter(component, "responseSeconds", 3),
+            OutdoorFraction = outdoor,
+            FanFraction = fan,
+            SolarRise = Parameter(component, "solarRise", 0),
+            Calibration = Parameter(component, "calibration", 0),
+            NoiseSigma = Parameter(component, "temperatureNoise", 0.03),
+            Seed = (ulong)Parameter(component, "seed", 20260101),
+            Outage = Window(template, component, "outageStartSeconds", "outageEndSeconds"),
+            OverheatCelsius = component.Parameters.ContainsKey("overheatCelsius")
+                ? Parameter(component, "overheatCelsius", 0) : null,
+        };
+    }
+
+    private static double SamplePeriod(SceneTemplate template, ComponentTemplate component)
+    {
+        double period = Parameter(component, "sampleSeconds", 1.0);
+        double steps = period / template.StepSeconds;
+        if (Math.Round(steps) is < 1 or > int.MaxValue || Math.Abs(steps - Math.Round(steps)) > 1e-8)
+        {
+            throw new SceneValidationException($"组件 {component.Id} 的 sampleSeconds 必须为步长的正整数倍。");
+        }
+
+        return period;
+    }
+
+    // 旧模板可在过程组件上设置额定功率；沿真实连线映射到设备，避免“参数保存却不生效”。
+    private static double RatedPower(SceneTemplate template, ComponentTemplate device,
+        string input, string legacyName, double fallback)
+    {
+        double? rating = device.Parameters.ContainsKey("ratedPower") ? Parameter(device, "ratedPower", fallback) : null;
+        foreach (ComponentTemplate process in template.Components)
+        {
+            if (!process.Type.Equals("GreenhouseProcess", StringComparison.OrdinalIgnoreCase)
+                || !process.Parameters.ContainsKey(legacyName)
+                || !template.Connections.Any(c => c.From == $"{device.Id}.power" && c.To == $"{process.Id}.{input}"))
+            {
+                continue;
+            }
+
+            double legacy = Parameter(process, legacyName, fallback);
+            if (rating.HasValue && rating.Value != legacy)
+            {
+                throw new SceneValidationException($"组件 {device.Id} 的额定功率与 {process.Id}.{legacyName} 冲突。");
+            }
+
+            rating = legacy;
+        }
+
+        return rating ?? fallback;
+    }
+
+    private static OutdoorConditions BuildOutdoor(SceneTemplate template)
+    {
+        OutdoorTemplate outdoor = template.Outdoor;
+        if (outdoor is null || !(string.Equals(outdoor.Mode, "constant", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(outdoor.Mode, "diurnal", StringComparison.OrdinalIgnoreCase))
+            || !double.IsFinite(outdoor.Temperature) || !double.IsFinite(outdoor.MeanTemperature)
+            || !double.IsFinite(outdoor.Humidity) || outdoor.Humidity is < 0 or > 100
+            || !double.IsFinite(outdoor.Co2) || outdoor.Co2 < 0
+            || !double.IsFinite(outdoor.Light) || outdoor.Light < 0
+            || !double.IsFinite(outdoor.PeakLight) || outdoor.PeakLight < 0
+            || !double.IsFinite(outdoor.TemperatureAmplitude) || outdoor.TemperatureAmplitude < 0)
+        {
+            throw new SceneValidationException("outdoor 模式或室外条件无效。");
+        }
+
+        return new OutdoorConditions
+        {
+            Mode = outdoor.Mode,
+            Temperature = outdoor.Temperature,
+            Light = outdoor.Light,
+            Humidity = outdoor.Humidity,
+            Co2 = outdoor.Co2,
+            MeanTemperature = outdoor.MeanTemperature,
+            TemperatureAmplitude = outdoor.TemperatureAmplitude,
+            PeakLight = outdoor.PeakLight,
+        };
+    }
+
+    private static StepWindow? Window(SceneTemplate template, ComponentTemplate component, string startKey, string endKey)
+    {
+        if (!component.Parameters.ContainsKey(startKey) && !component.Parameters.ContainsKey(endKey))
+        {
+            return null;
+        }
+
+        long ToStep(string name)
+        {
+            double steps = Parameter(component, name, 0) / template.StepSeconds;
+            if (Math.Round(steps) is < 1 or > int.MaxValue || Math.Abs(steps - Math.Round(steps)) > 1e-8)
+            {
+                throw new SceneValidationException($"组件 {component.Id} 的 {name} 必须为步长的正整数倍。");
+            }
+
+            return (long)Math.Round(steps);
+        }
+
+        StepWindow window = new(ToStep(startKey), ToStep(endKey));
+        if (window.End <= window.Start)
+        {
+            throw new SceneValidationException($"组件 {component.Id} 的 {endKey} 必须晚于 {startKey}。");
+        }
+
+        return window;
+    }
+
+    private static GreenhouseParameters BuildParameters(SceneTemplate template, ComponentTemplate component)
     {
         var defaults = new GreenhouseParameters();
+        StepWindow? pulse = Window(template, component, "heatStartSeconds", "heatEndSeconds");
+        double watts = Parameter(component, "pulseWatts", 0);
+        if (pulse.HasValue != (watts > 0))
+        {
+            throw new SceneValidationException($"组件 {component.Id} 必须同时配置正值 pulseWatts 和有效加热时间窗。");
+        }
 
         return new GreenhouseParameters
         {
+            InitialTemperature = component.Parameters.ContainsKey("initialTemperature")
+                ? Parameter(component, "initialTemperature", 0) : null,
+            NeighborConductance = Parameter(component, "neighborConductance", defaults.NeighborConductance),
+            HeatWindow = pulse,
+            PulseWatts = watts,
             ThermalCapacity = Parameter(component, "thermalCapacity", defaults.ThermalCapacity),
             EnvelopeLoss = Parameter(component, "envelopeLoss", defaults.EnvelopeLoss),
             FloorArea = Parameter(component, "floorArea", defaults.FloorArea),
@@ -136,6 +280,7 @@ public static class GreenhouseTemplate
             ShadeBlockingRatio = Parameter(component, "shadeBlockingRatio", defaults.ShadeBlockingRatio),
             HeaterRatedPower = Parameter(component, "heaterRatedPower", defaults.HeaterRatedPower),
             GrowLightPower = Parameter(component, "growLightPower", defaults.GrowLightPower),
+            GrowLightLuxPerWatt = Parameter(component, "growLightLuxPerWatt", defaults.GrowLightLuxPerWatt),
             FanHeatTransfer = Parameter(component, "fanHeatTransfer", defaults.FanHeatTransfer),
             EvaporativeCooling = Parameter(component, "evaporativeCooling", defaults.EvaporativeCooling),
             ReferenceLight = Parameter(component, "referenceLight", defaults.ReferenceLight),

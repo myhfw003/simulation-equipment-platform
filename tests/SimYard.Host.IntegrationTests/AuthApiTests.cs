@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using SimYard.Host.Contracts;
+using SimYard.Storage;
 
 namespace SimYard.Host.IntegrationTests;
 
@@ -15,6 +16,34 @@ public sealed class AuthApiTests : IClassFixture<TestHostFactory>
     private readonly TestHostFactory _factory;
 
     public AuthApiTests(TestHostFactory factory) => _factory = factory;
+
+    [Fact]
+    public void 空库没有显式初始口令时停止启动()
+    {
+        using TestHostFactory isolated = new();
+        using WebApplicationFactory<Program> missing = WithBootstrapPassword(isolated, string.Empty);
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => missing.CreateClient());
+        Assert.Contains("Database:AdminPassword", error.Message);
+    }
+
+    [Fact]
+    public async Task 已有账号时启动不重设初始口令()
+    {
+        using TestHostFactory isolated = new();
+        using HttpClient firstStartup = isolated.CreateClient();
+        using WebApplicationFactory<Program> restarted = WithBootstrapPassword(isolated, Guid.NewGuid().ToString("N"));
+        using HttpClient client = restarted.CreateClient();
+        using HttpResponseMessage login = await client.PostAsJsonAsync(
+            "/api/auth/login", new LoginRequest("admin", AdminPassword));
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+    }
+
+    private static WebApplicationFactory<Program> WithBootstrapPassword(TestHostFactory factory, string password) =>
+        factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Database:AdminPassword"] = password,
+            })));
 
     [Fact]
     public async Task 正确密码登录成功()
@@ -90,6 +119,56 @@ public sealed class AuthApiTests : IClassFixture<TestHostFactory>
         var me = await student.GetFromJsonAsync<UserDto>("/api/me");
         Assert.NotNull(me);
         Assert.Equal("Student", me.Role);
+        Assert.Equal("学生甲", me.DisplayName);
+    }
+
+    [Fact]
+    public void 导入角色策略只允许已明确授权的组合()
+    {
+        Assert.True(AccountService.CanImportRole(UserRole.Admin, UserRole.Teacher));
+        Assert.True(AccountService.CanImportRole(UserRole.Teacher, UserRole.Student));
+        Assert.False(AccountService.CanImportRole(UserRole.Teacher, UserRole.Teacher));
+        Assert.False(AccountService.CanImportRole(UserRole.Teacher, UserRole.Admin));
+        Assert.False(AccountService.CanImportRole(UserRole.Student, UserRole.Student));
+    }
+
+    [Fact]
+    public async Task 教师导入学生保留带逗号的显示名并统计重复行()
+    {
+        string password = Guid.NewGuid().ToString("N");
+        string teacherName = await _factory.ImportUserAsync("任课教师", password, "teacher");
+        using HttpClient teacher = await _factory.LoginAsync(teacherName, password);
+        string studentName = $"s-{Guid.NewGuid():N}";
+        string row = $"{studentName},\"班级,学生\",{password},student\r\n";
+        using HttpResponseMessage response = await teacher.PostAsync(
+            "/api/admin/users/import", new StringContent("用户名,显示名,初始密码,角色\r\n" + row + row));
+        response.EnsureSuccessStatusCode();
+        Assert.Equal(new ImportResult(1, 1, 0), await response.Content.ReadFromJsonAsync<ImportResult>());
+
+        using HttpClient student = await _factory.LoginAsync(studentName, password);
+        UserDto? me = await student.GetFromJsonAsync<UserDto>("/api/me");
+        Assert.Equal("班级,学生", me?.DisplayName);
+    }
+
+    [Fact]
+    public async Task 本人改密后重新登录并留下不含口令的审计()
+    {
+        string currentPassword = Guid.NewGuid().ToString("N");
+        string newPassword = Guid.NewGuid().ToString("N");
+        string name = await _factory.ImportStudentAsync("改密测试", currentPassword);
+        using HttpClient student = await _factory.LoginAsync(name, currentPassword);
+        using HttpResponseMessage response = await student.PostAsJsonAsync(
+            "/api/auth/change-password", new { currentPassword, newPassword });
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.True(response.Headers.Contains("Set-Cookie"));
+
+        using HttpClient renewed = await _factory.LoginAsync(name, newPassword);
+        Assert.Equal(name, (await renewed.GetFromJsonAsync<UserDto>("/api/me"))?.UserName);
+        using HttpClient admin = await _factory.LoginAsync("admin", AdminPassword);
+        List<AuditEntryDto>? audit = await admin.GetFromJsonAsync<List<AuditEntryDto>>("/api/admin/audit");
+        Assert.NotNull(audit);
+        Assert.Contains(audit, entry => entry.Action == "auth.password.changed" && entry.UserId == name
+            && entry.TargetId == name && entry.Detail == string.Empty);
     }
 
     [Fact]

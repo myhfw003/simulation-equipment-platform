@@ -10,13 +10,7 @@ namespace SimYard.Protocols.ModbusTcp;
 internal static class RegisterCodec
 {
     /// <summary>该数据类型占用的寄存器字数。</summary>
-    public static int WordCount(DataType type) => type switch
-    {
-        DataType.Bool or DataType.Int16 or DataType.UInt16 => 1,
-        DataType.Int32 or DataType.UInt32 or DataType.Float32 => 2,
-        DataType.Float64 => 4,
-        _ => throw new ArgumentOutOfRangeException(nameof(type)),
-    };
+    public static int WordCount(DataType type) => RegisterBinding.WordCount(type);
 
     /// <summary>把原始值编码成按字节序排好的寄存器字。</summary>
     public static ushort[] EncodeWords(DataType type, double rawValue, ByteOrder order)

@@ -1,14 +1,119 @@
-/**
- * 后端 API 客户端占位。M1 之后由 OpenAPI 契约生成类型化客户端，
- * 契约见 docs/02-架构设计.md §7.1。
- */
-const baseUrl = import.meta.env.VITE_API_BASE_URL ?? '';
+export type User = { userName: string; displayName: string; role: 'Admin' | 'Teacher' | 'Student' };
+export type Template = { id: number; name: string; ownerId: string };
+export type Lesson = {
+  experimentKind: 'heat' | null;
+  id: number; title: string; instructions: string; ownerId: string;
+  snapshotHash: string; publishedAt: string; runId: string | null;
+};
+export type Publication = {
+  title: string; instructions: string; studentUserNames: string[];
+  sceneTemplateId: number | null; probeMap?: 'A' | 'B' | 'heat';
+};
+export type Attempt = {
+  runId: string; studentUserName: string; startedAt: string; endedAt: string | null;
+  observationCount: number; interrupted: boolean;
+};
+type Experiment = { lessonId: number; experimentKind: 'heat'; attempts: Attempt[] };
+export type Trace = { kind: string; tagId: string; elapsedSeconds: number };
+export type AttemptDetail = Attempt & { elapsedSeconds: number | null; observations: Trace[]; events: Trace[] };
 
-export async function getHealth(): Promise<{ status: string }> {
-  const response = await fetch(`${baseUrl}/healthz`);
-  if (!response.ok) {
-    throw new Error(`健康检查失败：${response.status}`);
+export type Claim = { lessonId: number; runId: string; snapshotHash: string; reused: boolean };
+export type Run = { id: string; ownerId: string; modbusActivated: boolean; allowedIp: string | null };
+export type Connection = {
+  host: string; port: number; unitId: number; mqttHost: string; mqttPort: number;
+  mqttUserName: string | null; mqttPassword: string | null; mqttTopicPrefix: string;
+};
+type Binding = {
+  area: 'Coil' | 'DiscreteInput' | 'InputRegister' | 'HoldingRegister';
+  displayAddress: number; addressBase: number; offset: number; scale: number; valueOffset: number;
+  wordCount: number; byteOrder: string; unitId: number; writable: boolean;
+};
+type Topic = { deviceId: string; telemetryTopic: string; commandTopic: string | null; field: string };
+export type Point = {
+  deviceId: string; pointId: string; tagName: string; displayName: string; unit: string;
+  dataType: string; access: 'Read' | 'Write' | 'ReadWrite'; modbus: Binding[]; mqtt: Topic[];
+};
+export type Wiring = {
+  schemaVersion: number; runId: string; lessonId: number | null; snapshotHash: string | null;
+  rows: Point[];
+};
+
+async function request(path: string, method = 'GET', body?: unknown): Promise<Response> {
+  try {
+    return await fetch('/api' + path, {
+      method, credentials: 'same-origin', mode: 'same-origin', cache: 'no-store',
+      redirect: 'error', signal: AbortSignal.timeout(20000),
+      ...(body === undefined ? {} : {
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      }),
+    });
+  } catch {
+    throw new Error(method === 'GET' ? '无法连接服务器，请检查网络后重试。' : '没有收到服务器确认。请先刷新查看结果，再决定是否重试。');
+  }
+}
+
+async function json<T>(response: Response): Promise<T> {
+  try {
+    return await response.json();
+  } catch {
+    throw new Error('服务器返回的数据格式不正确，请检查服务地址。');
+  }
+}
+
+export async function currentUser() {
+  const response = await request('/me');
+  if (response.status === 401) return null;
+  if (!response.ok) throw new Error('无法确认登录状态，请重试。');
+  return json<User>(response);
+}
+
+export async function login(userName: string, password: string) {
+  const response = await request('/auth/login', 'POST', { userName, password });
+  if (response.status === 401) throw new Error('用户名或密码不正确。');
+  if (!response.ok) throw new Error('登录失败，请稍后重试。');
+  return json<User>(response);
+}
+
+export function createApi(expire: () => void) {
+  async function send(path: string, method = 'GET', body?: unknown) {
+    const result = await request(path, method, body);
+    if (result.ok) return result;
+    if (result.status === 401) {
+      expire();
+      throw new Error('登录已过期，请重新登录。');
+    }
+    if (result.status === 403) throw new Error('当前账号没有这项权限。');
+    if (result.status === 404) throw new Error('实验或实例已不可用，请刷新实验列表。');
+    if (result.status === 400 || result.status === 409) {
+      const data = await result.json().catch(() => null);
+      const message = typeof data === 'string' ? data : data?.detail;
+      if (typeof message === 'string' && message) throw new Error(message);
+    }
+    throw new Error('请求失败（' + result.status + '），请刷新后重试。');
   }
 
-  return (await response.json()) as { status: string };
+  const run = (id: string) => '/runs/' + encodeURIComponent(id);
+  return {
+    logout: () => send('/auth/logout', 'POST'),
+    templates: () => send('/scene-templates').then(json<Template[]>),
+    lessons: () => send('/lessons').then(json<Lesson[]>),
+    publish: (data: Publication) => send('/lessons', 'POST', data).then(json<Lesson>),
+    claim: (id: number) => send('/lessons/' + id + '/claim', 'POST').then(json<Claim>),
+    experiment: (lessonId: number) => send('/lessons/' + lessonId + '/experiment').then(json<Experiment>),
+    attempt: (lessonId: number, runId: string) =>
+      send('/lessons/' + lessonId + '/experiment/attempts/' + encodeURIComponent(runId)).then(json<AttemptDetail>),
+    detail: (id: string) => send(run(id)).then(json<Run>),
+    connection: (id: string) => send(run(id) + '/connection-info').then(json<Connection>),
+    toggle: (id: string, active: boolean) =>
+      send(run(id) + (active ? '/activate' : '/deactivate'), 'POST')
+        .then(json<{ runId: string; port: number; activated: boolean; allowedIp: string | null }>),
+    stop: (id: string) => send(run(id) + '/stop', 'POST'),
+    wiring: (id: string) => send(run(id) + '/wiring').then(json<Wiring>),
+    csv: async (id: string) => {
+      const result = await send(run(id) + '/wiring?format=csv');
+      if (!result.headers.get('content-type')?.includes('text/csv')) throw new Error('未收到 CSV 点表。');
+      return result.blob();
+    },
+  };
 }
+export type Api = ReturnType<typeof createApi>;

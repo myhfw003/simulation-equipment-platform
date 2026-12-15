@@ -27,6 +27,15 @@ public interface IComponentContext
     /// <summary>更新本组件的点位值。</summary>
     void WriteTag(string tagName, double value);
 
+    /// <summary>已完成的仿真步数。当前计算中的步号为 StepCount + 1。</summary>
+    long StepCount => throw new NotSupportedException();
+
+    /// <summary>测量中断，保留最后有效值及其采样时刻，仅把质量改为 Bad。</summary>
+    void MarkUnavailable(string tagName) => throw new NotSupportedException();
+
+    /// <summary>登记本步已发生的转换，内核在整步提交后统一发送。</summary>
+    void RecordEvent(string eventId, string tagName) => throw new NotSupportedException();
+
     /// <summary>记录一条日志。</summary>
     void Log(string level, string message);
 }

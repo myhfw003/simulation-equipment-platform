@@ -6,14 +6,18 @@ services:
     image: simyard/host:0.1.0
     restart: unless-stopped
     ports:
-      - "8080:8080"        # Web
-      - "1883:1883"        # MQTT
-      - "1502-1699:1502-1699"  # Modbus 端口池
+      # 容器内需要通配监听；宿主机默认只允许本机访问。
+      - "${SIMYARD_BIND_IP:-127.0.0.1}:8080:8080"        # Web
+      - "${SIMYARD_BIND_IP:-127.0.0.1}:1883:1883"        # MQTT
+      - "${SIMYARD_BIND_IP:-127.0.0.1}:1502-1699:1502-1699"  # Modbus 端口池
     environment:
       # 配置项在 ASP.NET Core 里用双下划线表示层级：Database__Provider 即 Database:Provider
       Database__Provider: "PostgreSql"
-      ConnectionStrings__SimYard: "Host=db;Port=5432;Database=simyard;Username=simyard;Password=${POSTGRES_PASSWORD:-simyard}"
-      Database__AdminPassword: "${ADMIN_PASSWORD:-change-me-now}"
+      ConnectionStrings__SimYard: "Host=db;Port=5432;Database=simyard;Username=simyard;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}"
+      Database__AdminPassword: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in deploy/.env}"
+      Modbus__BindAddress: "0.0.0.0"
+      Mqtt__BindAddress: "0.0.0.0"
+      SimYard__PublicHost: "${SIMYARD_PUBLIC_HOST:-127.0.0.1}"
       ASPNETCORE_URLS: "http://+:8080"
     depends_on:
       db:
@@ -25,7 +29,7 @@ services:
     environment:
       POSTGRES_DB: simyard
       POSTGRES_USER: simyard
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-simyard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:

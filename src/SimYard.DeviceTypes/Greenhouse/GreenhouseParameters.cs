@@ -10,6 +10,18 @@ namespace SimYard.DeviceTypes.Greenhouse;
 /// </remarks>
 public sealed record GreenhouseParameters
 {
+    /// <summary>初始室温（℃）；未指定时沿用原场景，从室外温度起步。</summary>
+    public double? InitialTemperature { get; init; }
+
+    /// <summary>每个相邻温区的传热系数（W/K），单温室默认为零。</summary>
+    public double NeighborConductance { get; init; }
+
+    /// <summary>可选的局部附加热源，时间窗取完整仿真步。</summary>
+    public StepWindow? HeatWindow { get; init; }
+
+    /// <summary>热源开启时的输入功率（W）。</summary>
+    public double PulseWatts { get; init; }
+
     /// <summary>有效热容（J/K）。</summary>
     public double ThermalCapacity { get; init; } = 1.5e4;
 
@@ -66,4 +78,10 @@ public sealed record GreenhouseParameters
 
     /// <summary>光合作用停止的 CO₂ 浓度阈值（ppm）。</summary>
     public double PhotosynthesisCutoff { get; init; } = 150;
+}
+
+/// <summary>以已完成步数为坐标的仿真时间窗，左闭右开。</summary>
+public readonly record struct StepWindow(long Start, long End)
+{
+    public bool Contains(long step) => step >= Start && step < End;
 }

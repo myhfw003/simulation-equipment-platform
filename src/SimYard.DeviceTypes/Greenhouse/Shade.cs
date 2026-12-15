@@ -38,6 +38,8 @@ public sealed class Shade : IComponent
             DisplayName = "开度给定",
             DataType = DataType.UInt16,
             Access = TagAccess.Write,
+            Min = 0,
+            Max = 100,
             Unit = "%",
         });
 
@@ -47,6 +49,8 @@ public sealed class Shade : IComponent
             DisplayName = "实际开度",
             DataType = DataType.UInt16,
             Access = TagAccess.Read,
+            Min = 0,
+            Max = 100,
             Unit = "%",
         });
     }

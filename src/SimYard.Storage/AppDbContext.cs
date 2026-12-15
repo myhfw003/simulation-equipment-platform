@@ -8,7 +8,7 @@ public enum UserRole
     /// <summary>管理员：全部权限。</summary>
     Admin,
 
-    /// <summary>教师：管理场景模板、查看全部运行实例、导入学生账号。</summary>
+    /// <summary>教师：管理自己的场景模板、发布实验、导入学生账号。</summary>
     Teacher,
 
     /// <summary>学生：只能操作自己的运行实例。</summary>
@@ -57,6 +57,9 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
     /// <summary>场景模板。</summary>
     public DbSet<SceneTemplateRecord> SceneTemplates => Set<SceneTemplateRecord>();
 
+    // 发布版本只通过 LessonPublicationService 追加和按归属读取，不向宿主暴露可修改的实体。
+    internal DbSet<LessonPublicationRow> LessonPublications => Set<LessonPublicationRow>();
+
     /// <summary>审计记录。</summary>
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
@@ -84,6 +87,45 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         template.Property(item => item.Json).HasColumnType("TEXT");
         template.Property(item => item.OwnerId).HasMaxLength(64);
         template.HasIndex(item => item.Name);
+
+        var lesson = modelBuilder.Entity<LessonPublicationRow>();
+        lesson.ToTable("LessonPublications");
+        lesson.HasKey(item => item.Id);
+        lesson.Property(item => item.Title).HasMaxLength(128);
+        lesson.Property(item => item.Instructions).HasMaxLength(4096);
+        lesson.Property(item => item.SnapshotJson).HasColumnType("TEXT");
+        lesson.Property(item => item.SnapshotHash).HasMaxLength(64);
+        lesson.Property(item => item.ExperimentKind).HasMaxLength(32);
+        lesson.HasOne(item => item.Owner).WithMany()
+            .HasForeignKey(item => item.OwnerAccountId).OnDelete(DeleteBehavior.Restrict);
+
+        var recipient = modelBuilder.Entity<LessonRecipient>();
+        recipient.ToTable("LessonRecipients");
+        recipient.HasKey(item => new { item.PublicationId, item.StudentAccountId });
+        recipient.HasIndex(item => new { item.StudentAccountId, item.PublicationId });
+        recipient.HasOne(item => item.Publication).WithMany(item => item.Recipients)
+            .HasForeignKey(item => item.PublicationId).OnDelete(DeleteBehavior.Cascade);
+        recipient.HasOne(item => item.Student).WithMany()
+            .HasForeignKey(item => item.StudentAccountId).OnDelete(DeleteBehavior.Restrict);
+
+        var attempt = modelBuilder.Entity<ExperimentAttemptRow>();
+        attempt.ToTable("ExperimentAttempts");
+        attempt.HasKey(item => item.RunId);
+        attempt.Property(item => item.RunId).HasMaxLength(64);
+        attempt.Property(item => item.StudentUserName).HasMaxLength(64);
+        // 两个独立外键只能证明课和账号各自存在。复合外键还保证该账号在本版名单内，
+        // 并阻止删除名单时级联抹掉已有尝试。重领只换 RunId，仍指向同一份名单。
+        attempt.HasOne(item => item.Recipient).WithMany()
+            .HasForeignKey(item => new { item.LessonId, item.StudentAccountId }).OnDelete(DeleteBehavior.Restrict);
+
+        var signal = modelBuilder.Entity<ExperimentSignalRow>();
+        signal.ToTable("ExperimentSignals");
+        signal.HasKey(item => new { item.RunId, item.Sequence });
+        signal.Property(item => item.RunId).HasMaxLength(64);
+        signal.Property(item => item.Kind).HasMaxLength(32);
+        signal.Property(item => item.TagId).HasMaxLength(128);
+        signal.HasOne<ExperimentAttemptRow>().WithMany(item => item.Signals)
+            .HasForeignKey(item => item.RunId).OnDelete(DeleteBehavior.Restrict);
 
         var audit = modelBuilder.Entity<AuditEntry>();
         audit.HasKey(item => item.Id);

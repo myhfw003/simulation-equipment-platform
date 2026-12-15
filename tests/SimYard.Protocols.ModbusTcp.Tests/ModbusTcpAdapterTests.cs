@@ -6,6 +6,55 @@ namespace SimYard.Protocols.ModbusTcp.Tests;
 public sealed class ModbusTcpAdapterTests
 {
     [Fact]
+    public async Task 批量写线圈在首个通知前已整批生效且响应不回显写入数据()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+        List<bool> committed = [];
+        fixture.Engine.TagChanged += _ =>
+        {
+            committed.Add(fixture.Engine.TryGetTagValue("device", "fanRun", out double fan) && fan == 1
+                && fixture.Engine.TryGetTagValue("device", "pumpRun", out double pump) && pump == 1);
+        };
+
+        byte[] result = await client.SendAsync(1, [0x0F, 0, 0, 0, 2, 1, 3]);
+
+        Assert.Equal(new byte[] { 0x0F, 0, 0, 0, 2 }, result);
+        Assert.Equal(new[] { true, true }, committed);
+    }
+
+    [Fact]
+    public async Task 批量写保持寄存器响应仅含地址和数量且多字读回一致()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        byte[] result = await client.SendAsync(1, [0x10, 0, 2, 0, 3, 6, 0, 45, 1, 2, 3, 4]);
+
+        Assert.Equal(new byte[] { 0x10, 0, 2, 0, 3 }, result);
+        byte[] readBack = await client.SendAsync(1, [0x03, 0, 2, 0, 3]);
+        Assert.Equal(new byte[] { 0x03, 6, 0, 45, 1, 2, 3, 4 }, readBack);
+    }
+
+    [Fact]
+    public async Task 正常连接活动只计一次且停止时收到配对断开事件()
+    {
+        List<string> events = [];
+        await using var fixture = new ModbusServerFixture(new ModbusTcpOptions
+        {
+            AuthorizeClient = _ => { events.Add("准入"); return true; },
+            OnClientConnected = _ => events.Add("接入"),
+            OnClientDisconnected = _ => events.Add("断开"),
+        });
+        await using var client = await fixture.ConnectAsync();
+        await client.SendAsync(1, [0x03, 0, 0, 0, 2]);
+        await client.SendAsync(1, [0x03, 0, 0, 0, 2]);
+        await fixture.Adapter.StopAsync(CancellationToken.None);
+
+        Assert.Equal(new[] { "准入", "接入", "断开" }, events);
+    }
+
+    [Fact]
     public async Task 读保持寄存器返回工程值换算后的原始值()
     {
         await using var fixture = new ModbusServerFixture();

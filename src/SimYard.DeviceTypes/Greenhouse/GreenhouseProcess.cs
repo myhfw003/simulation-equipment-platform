@@ -17,6 +17,7 @@ public sealed class GreenhouseProcess : IComponent
 
     private IComponentContext _context = null!;
     private double _temperature;
+    private double _lastPublishedTemperature;
     private double _humidity;
     private double _co2;
     private double _dTemperature;
@@ -42,6 +43,10 @@ public sealed class GreenhouseProcess : IComponent
         new("shade", PortDirection.In, PortKind.Analog),
         new("irrigation", PortDirection.In, PortKind.Digital),
         new("growLight", PortDirection.In, PortKind.Analog),
+        new("westTemperature", PortDirection.In, PortKind.Analog),
+        new("eastTemperature", PortDirection.In, PortKind.Analog),
+        new("outdoorTemperature", PortDirection.Out, PortKind.Analog),
+        new("heatActive", PortDirection.Out, PortKind.Digital),
         new("temperature", PortDirection.Out, PortKind.Analog),
         new("humidity", PortDirection.Out, PortKind.Analog),
         new("co2", PortDirection.Out, PortKind.Analog),
@@ -64,7 +69,8 @@ public sealed class GreenhouseProcess : IComponent
     public void Initialize(IComponentContext context)
     {
         _context = context;
-        _temperature = _outdoor.Temperature;
+        _temperature = _parameters.InitialTemperature ?? _outdoor.Temperature;
+        _lastPublishedTemperature = _temperature;
         _humidity = _outdoor.Humidity;
         _co2 = _outdoor.Co2;
     }
@@ -94,7 +100,23 @@ public sealed class GreenhouseProcess : IComponent
             * (_temperature - outdoorTemperature);
         var evaporative = _parameters.EvaporativeCooling * irrigation;
 
-        _dTemperature = (solar + heaterPower + (0.5 * growLight) - loss - evaporative) / _parameters.ThermalCapacity;
+        // 邻区取上一轮发布值，本区也取同一轮，双向等传热系数时净交换热量为零。
+        double exchange = _parameters.NeighborConductance == 0 ? 0
+            : NeighborHeat("westTemperature") + NeighborHeat("eastTemperature");
+        if (_parameters.HeatWindow is StepWindow window)
+        {
+            // 在 [t,t+dt) 按起点状态积分；提交给下游的是 t+dt 时刻的热源状态。
+            long step = _context.StepCount;
+            if (window.Contains(step))
+            {
+                heaterPower += _parameters.PulseWatts;
+            }
+
+            _context.WriteOutput("heatActive", window.Contains(step + 1) ? 1 : 0);
+        }
+
+        _dTemperature = (solar + heaterPower + (0.5 * growLight) - loss - evaporative + exchange)
+            / _parameters.ThermalCapacity;
 
         // 湿度：蒸腾 + 喷淋 − 自然散失 − 通风交换
         var transpiration = _parameters.TranspirationCoefficient * (_lightIn / _parameters.ReferenceLight);
@@ -114,6 +136,8 @@ public sealed class GreenhouseProcess : IComponent
 
         _dCo2 = -photosynthesis + _parameters.RespirationRate + co2Exchange;
 
+        _lastPublishedTemperature = _temperature;
+        _context.WriteOutput("outdoorTemperature", outdoorTemperature);
         _context.WriteOutput("temperature", _temperature);
         _context.WriteOutput("humidity", _humidity);
         _context.WriteOutput("co2", _co2);
@@ -127,6 +151,11 @@ public sealed class GreenhouseProcess : IComponent
         _humidity += _dHumidity * dt;
         _co2 += _dCo2 * dt;
     }
+
+    private double NeighborHeat(string portName) =>
+        _context.Inputs.TryGetValue(portName, out double other)
+            ? _parameters.NeighborConductance * (other - _lastPublishedTemperature)
+            : 0;
 
     private double Read(string portName) =>
         _context.Inputs.TryGetValue(portName, out var value) ? value : 0;

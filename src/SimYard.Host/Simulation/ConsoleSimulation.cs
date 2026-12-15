@@ -21,12 +21,19 @@ internal static class ConsoleSimulation
     /// <summary>运行命令行形态。</summary>
     public static async Task RunAsync(string[] args)
     {
-        var port = ParsePort(args, "--port", 1502);
-        var mqttPort = ParsePort(args, "--mqtt-port", 1883);
+        bool interop = args.Contains("--interop-ready", StringComparer.OrdinalIgnoreCase);
+        if (interop && (args.Length != 3 || args[0] != "--console" || args[1] != "--interop-ready"
+            || !Guid.TryParseExact(args[2], "N", out _) || !Console.IsInputRedirected || !Console.IsOutputRedirected))
+        {
+            throw new ArgumentException("互操作模式仅供仓库测试入口使用，不能指定端口。");
+        }
+
+        int port = interop ? 0 : ParsePort(args, "--port", 1502);
+        int mqttPort = interop ? 0 : ParsePort(args, "--mqtt-port", 1883);
         var template = GreenhouseTemplate.CreateDefault();
         var scene = GreenhouseTemplate.CreateBuilder().Build(template);
 
-        var broker = new MqttBroker(new MqttBrokerOptions { Port = mqttPort, BoundAddress = IPAddress.Loopback });
+        await using MqttBroker broker = new(new MqttBrokerOptions { Port = mqttPort, BoundAddress = IPAddress.Loopback });
         await broker.StartAsync();
         var credentials = broker.IssueCredentials("console");
 
@@ -45,36 +52,56 @@ internal static class ConsoleSimulation
                 MqttTopicPrefix = credentials.TopicPrefix,
             },
             RegisterBindings = scene.RegisterBindings,
-            MqttBindings = MqttDeviceBindings.Default,
+            MqttBindings = MqttDeviceBindings.For(scene.Engine),
         };
 
-        var adapter = new ModbusTcpAdapter();
+        await using ModbusTcpAdapter adapter = new(new ModbusTcpOptions { BoundAddress = IPAddress.Loopback });
         await adapter.StartAsync(run, CancellationToken.None);
 
-        var mqttAdapter = new MqttAdapter();
+        await using MqttAdapter mqttAdapter = new();
         await mqttAdapter.StartAsync(run, CancellationToken.None);
 
-        using var cancellation = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, eventArgs) =>
+        using CancellationTokenSource cancellation = new();
+        void Cancel(object? sender, ConsoleCancelEventArgs eventArgs)
         {
             eventArgs.Cancel = true;
             cancellation.Cancel();
-        };
+        }
 
-        PrintConnectionInfo(run, adapter.BoundPort!.Value);
-
-        var runner = new SimulationRunner(scene.Engine);
-        var status = PrintStatusAsync(scene.Engine, cancellation.Token);
-
+        Console.CancelKeyPress += Cancel;
+        Task status = Task.CompletedTask;
         try
         {
-            await runner.RunAsync(cancellation.Token);
+            SimulationRunner runner = new(scene.Engine);
+            if (interop)
+            {
+                // 由父进程的独占管道确认本次启动；不输出连接凭据，也不接受外部端口。
+                Console.WriteLine($"SIMYARD_READY {args[2]} {Environment.ProcessId} {adapter.BoundPort!.Value}");
+                Console.Out.Flush();
+                Task running = runner.RunAsync(cancellation.Token);
+                Task parentClosed = Task.Run(Console.ReadLine);
+                if (await Task.WhenAny(running, parentClosed) == parentClosed)
+                {
+                    await cancellation.CancelAsync();
+                }
+
+                await running;
+            }
+            else
+            {
+                PrintConnectionInfo(run, adapter.BoundPort!.Value);
+                status = PrintStatusAsync(scene.Engine, cancellation.Token);
+                await runner.RunAsync(cancellation.Token);
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            // Ctrl+C 或测试入口关闭管道均属正常结束。
         }
         finally
         {
-            await mqttAdapter.DisposeAsync();
-            await adapter.DisposeAsync();
-            await broker.DisposeAsync();
+            Console.CancelKeyPress -= Cancel;
+            await cancellation.CancelAsync();
             await status;
         }
     }

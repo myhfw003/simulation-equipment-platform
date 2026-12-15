@@ -1,18 +1,15 @@
+using SimYard.Core.Engine;
 using SimYard.Protocols.Abstractions;
 
 namespace SimYard.Host.Simulation;
 
-/// <summary>温室场景中可接入 MQTT 的设备清单。组件 Id 即设备 Id。</summary>
+/// <summary>每个有点位的组件对应一个 MQTT 设备，纯过程组件不建立连接。</summary>
 internal static class MqttDeviceBindings
 {
-    /// <summary>默认设备绑定。</summary>
-    public static IReadOnlyList<MqttBinding> Default { get; } =
-    [
-        new MqttBinding { ComponentId = "th", DeviceId = "th" },
-        new MqttBinding { ComponentId = "fan", DeviceId = "fan" },
-        new MqttBinding { ComponentId = "heater", DeviceId = "heater" },
-        new MqttBinding { ComponentId = "shade", DeviceId = "shade" },
-        new MqttBinding { ComponentId = "valve", DeviceId = "valve" },
-        new MqttBinding { ComponentId = "lamp", DeviceId = "lamp" },
-    ];
+    public static IReadOnlyList<MqttBinding> For(SimulationEngine engine) =>
+        engine.Snapshot()
+            .Select(tag => tag.ComponentId)
+            .Distinct(StringComparer.Ordinal)
+            .Select(id => new MqttBinding { ComponentId = id, DeviceId = id })
+            .ToArray();
 }

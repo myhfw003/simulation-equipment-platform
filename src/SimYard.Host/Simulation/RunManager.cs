@@ -1,51 +1,48 @@
-using System.Security.Cryptography;
-using Microsoft.Extensions.DependencyInjection;
+using System.Net;
+using Microsoft.Extensions.Logging.Abstractions;
 using SimYard.Protocols.Abstractions;
-using SimYard.Protocols.ModbusTcp;
 using SimYard.Protocols.Mqtt;
 using SimYard.Scenes;
 using SimYard.Storage;
 
 namespace SimYard.Host.Simulation;
 
-/// <summary>
-/// 运行实例管理器：负责实例的创建、查询、停止与资源回收。
-/// </summary>
-/// <remarks>
-/// 资源归属校验集中在这里，Controller 不自己判断——这是架构设计 §6.2 的要求。
-/// </remarks>
-public sealed class RunManager : IAsyncDisposable
+/// <summary>管理实例、端口、凭据及全宿主唯一的到期巡检。</summary>
+public sealed partial class RunManager : IHostedService, IAsyncDisposable
 {
     private readonly MqttBroker _broker;
     private readonly PortPool _ports;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<RunManager> _logger;
+    private readonly TimeProvider _clock;
     private readonly Dictionary<string, RunInstance> _runs = new(StringComparer.Ordinal);
     private readonly object _gate = new();
-    private readonly CancellationTokenSource _watchdog = new();
+    private readonly CancellationTokenSource _shutdown = new();
+    private Task? _watchdog;
+    private Task? _stopping;
 
-    /// <summary>创建管理器。</summary>
-    public RunManager(MqttBroker broker, IServiceScopeFactory scopeFactory, PortPool? ports = null)
+    public RunManager(
+        MqttBroker broker,
+        IServiceScopeFactory scopeFactory,
+        PortPool ports,
+        ILogger<RunManager>? logger = null,
+        TimeProvider? clock = null)
     {
         _broker = broker;
         _scopeFactory = scopeFactory;
-        _ports = ports ?? new PortPool();
+        _ports = ports;
+        _logger = logger ?? NullLogger<RunManager>.Instance;
+        _clock = clock ?? TimeProvider.System;
     }
 
-    /// <summary>每个用户最多可创建的实例数。</summary>
     public int MaxRunsPerUser { get; init; } = 2;
-
-    /// <summary>
-    /// 激活后多久没有客户端连接就自动撤销。默认 2 小时。
-    /// </summary>
-    /// <remarks>
-    /// 学生上完课忘了撤销，端口会一直开着；而端口开着就意味着隔离有洞。
-    /// </remarks>
+    public int MaxDurationMinutes { get; init; } = 240;
     public int ActivationTimeoutMinutes { get; init; } = 120;
-
-    /// <summary>看门狗的检查间隔（秒）。默认 30 秒。</summary>
     public int ActivationCheckSeconds { get; init; } = 30;
+    public string ModbusPublicHost { get; init; } = "127.0.0.1";
+    public string MqttPublicHost { get; init; } = "127.0.0.1";
 
-    /// <summary>当前实例数。</summary>
+    /// <summary>包含尚在启动的预留名额。</summary>
     public int Count
     {
         get
@@ -57,200 +54,251 @@ public sealed class RunManager : IAsyncDisposable
         }
     }
 
-    /// <summary>创建一个运行实例并启动它。</summary>
-    /// <exception cref="InvalidOperationException">超出配额或端口池耗尽。</exception>
-    public async Task<RunInstance> CreateAsync(
+    /// <inheritdoc />
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxRunsPerUser);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxDurationMinutes);
+        ArgumentOutOfRangeException.ThrowIfNegative(ActivationTimeoutMinutes);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ActivationCheckSeconds);
+        await _broker.StartAsync(cancellationToken);
+        _watchdog = WatchdogAsync(_shutdown.Token);
+    }
+
+    /// <summary>先构建和验证，成功后才预留配额、租约、凭据。</summary>
+    public Task<RunInstance> CreateAsync(
         string ownerId,
         string name,
         SceneTemplate template,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        StartNewAsync(ownerId, name, template, null, cancellationToken);
+
+    private async Task<RunInstance> StartNewAsync(
+        string ownerId,
+        string name,
+        SceneTemplate template,
+        LessonPublication? lesson,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
-
+        cancellationToken.ThrowIfCancellationRequested();
+        BuiltScene scene = GreenhouseTemplate.CreateBuilder().Build(template);
+        RunInstance instance;
+        CancellationTokenSource startup;
         lock (_gate)
         {
-            var owned = _runs.Values.Count(run => run.OwnerId == ownerId && run.State != RunState.Stopped);
-            if (owned >= MaxRunsPerUser)
+            if (_stopping is not null)
             {
-                throw new InvalidOperationException($"每个用户最多创建 {MaxRunsPerUser} 个运行实例。");
+                throw new RunConflictException("服务正在停止。");
+            }
+
+            if (_runs.Values.Count(run => run.OwnerId == ownerId) >= MaxRunsPerUser)
+            {
+                throw new RunConflictException($"每个用户最多创建 {MaxRunsPerUser} 个运行实例。");
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, lesson);
+            startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        }
+
+        using (startup)
+        {
+            try
+            {
+                await instance.StartAsync(startup.Token);
+                startup.Token.ThrowIfCancellationRequested();
+                return instance;
+            }
+            catch
+            {
+                await instance.DisposeAsync();
+                throw;
             }
         }
+    }
 
-        if (!_ports.TryAllocate(out var port))
+    // 在 _gate 内预留；Created 占配额，但不会通过查询接口提前公布。
+    private RunInstance Reserve(string ownerId, string name, BuiltScene scene, LessonPublication? lesson)
+    {
+        ExperimentProfile? profile = ExperimentProfile.Find(lesson?.ExperimentKind);
+        if (lesson?.ExperimentKind is not null && profile is null)
         {
-            throw new InvalidOperationException("Modbus 端口池已耗尽，请稍后再试或联系管理员。");
+            throw new RunConflictException("此版本的实验方案暂不可用，请联系授课教师。");
         }
 
-        // 目前只有内置的温室模板；场景模板存储落地后，这里按 template 的组件清单构建。
-        var scene = GreenhouseTemplate.CreateBuilder().Build(template);
-        var runId = NewRunId();
-        var credentials = _broker.IssueCredentials(runId);
-
-        var context = new RunContext
+        // 持久化尝试的标识须跨宿主重启保持唯一；普通练习延续已有短编号。
+        string runId;
+        do
         {
-            RunId = runId,
-            Engine = scene.Engine,
-            ConnectionInfo = new RunConnectionInfo
-            {
-                Host = "127.0.0.1",
-                Port = port,
-                UnitId = 1,
-                MqttHost = "127.0.0.1",
-                MqttPort = _broker.BoundPort,
-                MqttUserName = credentials.UserName,
-                MqttPassword = credentials.Password,
-                MqttTopicPrefix = credentials.TopicPrefix,
-            },
-            RegisterBindings = scene.RegisterBindings,
-            MqttBindings = MqttDeviceBindings.Default,
-        };
+            byte[] id = System.Security.Cryptography.RandomNumberGenerator.GetBytes(profile is null ? 4 : 12);
+            runId = "run-" + Convert.ToHexStringLower(id);
+        }
+        while (_runs.ContainsKey(runId));
 
-        var instance = new RunInstance(
-            runId,
-            string.IsNullOrWhiteSpace(name) ? template.Name : name,
-            ownerId,
-            context,
-            new MqttAdapter(),
-            _ports,
-            port);
+        if (!_ports.TryAllocate(out int port))
+        {
+            throw new RunConflictException("Modbus 端口池已耗尽，请稍后再试或联系管理员。");
+        }
 
         try
         {
-            await instance.StartAsync();
+            MqttCredentials credentials = _broker.IssueCredentials(runId);
+            string brokerHost = _broker.Endpoint.Host;
+            RunContext context = new()
+            {
+                RunId = runId,
+                Engine = scene.Engine,
+                ConnectionInfo = new RunConnectionInfo
+                {
+                    Port = port,
+                    MqttHost = brokerHost == "0.0.0.0" ? IPAddress.Loopback.ToString() : brokerHost,
+                    MqttPort = _broker.BoundPort,
+                    MqttUserName = credentials.UserName,
+                    MqttPassword = credentials.Password,
+                    MqttTopicPrefix = credentials.TopicPrefix,
+                },
+                RegisterBindings = scene.RegisterBindings,
+                MqttBindings = MqttDeviceBindings.For(scene.Engine),
+            };
+
+            RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release,
+                _clock, _logger, _scopeFactory)
+            {
+                Experiment = profile,
+                LessonId = lesson?.Id,
+                SnapshotHash = lesson?.SnapshotHash,
+            };
+            _runs.Add(runId, instance);
+            return instance;
         }
         catch
         {
             _broker.RevokeCredentials(runId);
             _ports.Release(port);
-            await instance.DisposeAsync();
             throw;
         }
-
-        lock (_gate)
-        {
-            _runs[runId] = instance;
-        }
-
-        _ = Task.Run(() => WatchdogAsync(_watchdog.Token), CancellationToken.None);
-
-        return instance;
     }
 
-    /// <summary>按 Id 查找实例。</summary>
+    private void Release(RunInstance instance)
+    {
+        lock (_gate)
+        {
+            if (_runs.GetValueOrDefault(instance.Id) != instance)
+            {
+                return;
+            }
+
+            _broker.RevokeCredentials(instance.Id);
+            _ports.Release(instance.Port);
+            _runs.Remove(instance.Id);
+        }
+    }
+
     public RunInstance? Find(string runId)
     {
         lock (_gate)
         {
-            return _runs.GetValueOrDefault(runId);
+            RunInstance? instance = _runs.GetValueOrDefault(runId);
+            return instance is not null && IsPublished(instance) ? instance : null;
         }
     }
 
-    /// <summary>列出某个用户的实例。</summary>
     public IReadOnlyList<RunInstance> ListFor(string ownerId)
     {
         lock (_gate)
         {
             return _runs.Values
-                .Where(run => run.OwnerId == ownerId)
+                .Where(run => run.OwnerId == ownerId && IsPublished(run))
                 .OrderBy(run => run.CreatedAt)
                 .ToList();
         }
     }
 
-    /// <summary>停止实例。归属不符时返回 false。</summary>
+    /// <summary>只有实际停止的调用返回 true；其余调用不重复归还租约。</summary>
     public async Task<bool> StopAsync(string ownerId, string runId)
     {
-        var instance = Find(runId);
-        if (instance is null || !instance.OwnerId.Equals(ownerId, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        await instance.StopAsync();
-        _broker.RevokeCredentials(runId);
-        _ports.Release(instance.Port);
-
-        lock (_gate)
-        {
-            _runs.Remove(runId);
-        }
-
-        await instance.DisposeAsync();
-        return true;
+        RunInstance? instance = Find(runId);
+        return instance is not null && instance.OwnerId == ownerId && await instance.StopAsync();
     }
 
-    /// <summary>定期检查：激活后长时间没有客户端连上的实例，自动撤销激活。</summary>
     private async Task WatchdogAsync(CancellationToken cancellationToken)
     {
-        while (!cancellationToken.IsCancellationRequested)
+        using PeriodicTimer timer = new(TimeSpan.FromSeconds(ActivationCheckSeconds), _clock);
+        try
         {
-            try
+            while (await timer.WaitForNextTickAsync(cancellationToken))
             {
-                await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, ActivationCheckSeconds)), cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
+                RunInstance[] snapshot;
+                lock (_gate)
+                {
+                    snapshot = _runs.Values.Where(IsPublished).ToArray();
+                }
 
-            await ExpireIdleActivationsAsync();
+                DateTimeOffset now = _clock.GetUtcNow();
+                foreach (RunInstance instance in snapshot)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await ExpireAsync(instance, now);
+                    }
+                    catch (Exception exception)
+                    {
+                        _logger.LogError(exception, "实例 {RunId} 到期处理失败", instance.Id);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 宿主退出。
         }
     }
 
-    private async Task ExpireIdleActivationsAsync()
+    private async Task ExpireAsync(RunInstance instance, DateTimeOffset now)
     {
-        var deadline = DateTimeOffset.UtcNow.AddMinutes(-Math.Max(0, ActivationTimeoutMinutes));
-
-        List<RunInstance> candidates;
-        lock (_gate)
+        bool expired = now - instance.CreatedAt >= TimeSpan.FromMinutes(MaxDurationMinutes);
+        bool changed = expired
+            ? await instance.StopAsync()
+            : await instance.DeactivateAsync(now.AddMinutes(-ActivationTimeoutMinutes));
+        if (!changed)
         {
-            candidates = _runs.Values.ToList();
+            return;
         }
 
-        foreach (var instance in candidates)
-        {
-            if (!instance.IsActivated
-                || instance.LastConnectionAt is null
-                || instance.LastConnectionAt > deadline)
-            {
-                continue;
-            }
-
-            await instance.DeactivateAsync();
-
-            using var scope = _scopeFactory.CreateScope();
-            var audit = scope.ServiceProvider.GetRequiredService<AuditService>();
-            await audit.RecordAsync(
-                "run.deactivate.timeout",
-                instance.OwnerId,
-                "run",
-                instance.Id,
-                $"{ActivationTimeoutMinutes} 分钟没有客户端连接",
-                null);
-        }
+        using IServiceScope scope = _scopeFactory.CreateScope();
+        AuditService audit = scope.ServiceProvider.GetRequiredService<AuditService>();
+        await audit.RecordAsync(
+            expired ? "run.stop.timeout" : "run.deactivate.timeout",
+            instance.OwnerId,
+            "run",
+            instance.Id,
+            expired ? $"达到 {MaxDurationMinutes} 分钟运行上限" : $"{ActivationTimeoutMinutes} 分钟没有客户端连接");
     }
 
     /// <inheritdoc />
-    public async ValueTask DisposeAsync()
+    public Task StopAsync(CancellationToken cancellationToken)
     {
-        await _watchdog.CancelAsync();
-        List<RunInstance> instances;
         lock (_gate)
         {
-            instances = _runs.Values.ToList();
-            _runs.Clear();
-        }
-
-        foreach (var instance in instances)
-        {
-            _broker.RevokeCredentials(instance.Id);
-            _ports.Release(instance.Port);
-            await instance.DisposeAsync();
+            return _stopping ??= ShutdownAsync(_runs.Values.ToArray());
         }
     }
 
-    /// <summary>实例 Id：短、随机、不含用户信息。</summary>
-    private static string NewRunId() =>
-        "run-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
+    private async Task ShutdownAsync(RunInstance[] snapshot)
+    {
+        await _shutdown.CancelAsync();
+        if (_watchdog is not null)
+        {
+            await _watchdog;
+        }
 
+        await Task.WhenAll(snapshot.Select(instance => instance.StopAsync()));
+        await _broker.StopAsync();
+        _shutdown.Dispose();
+    }
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync() => new(StopAsync(CancellationToken.None));
 }

@@ -7,6 +7,12 @@ internal sealed class ComponentContext(SimulationEngine engine, IComponent owner
 {
     public DateTimeOffset SimTime => engine.SimTime;
 
+    public long StepCount => engine.StepCount;
+
+    public void MarkUnavailable(string tagName) => engine.MarkUnavailable(owner.Id, tagName);
+
+    public void RecordEvent(string eventId, string tagName) => engine.RecordEvent(owner.Id, tagName, eventId);
+
     public IReadOnlyDictionary<string, double> Inputs => engine.GetInputs(owner.Id);
 
     public IReadOnlyDictionary<string, Tag> Tags => engine.GetTagDefinitions(owner.Id);

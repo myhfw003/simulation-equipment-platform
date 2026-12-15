@@ -77,9 +77,18 @@ public sealed class AccountService(AppDbContext database)
         return PasswordHasher.Verify(password, user.PasswordHash) ? user : null;
     }
 
-    /// <summary>批量导入账号。已存在的登录名跳过，格式错误的行计入失败数。</summary>
+    /// <summary>允许授予的角色。未知角色一律拒绝，教师只能导入学生。</summary>
+    public static bool CanImportRole(UserRole actor, UserRole target) => actor switch
+    {
+        UserRole.Admin => target is UserRole.Admin or UserRole.Teacher or UserRole.Student,
+        UserRole.Teacher => target is UserRole.Student,
+        _ => false,
+    };
+
+    /// <summary>批量导入账号。已存在的登录名跳过，格式错误、角色不允许的行计入失败数。</summary>
     public async Task<ImportResult> ImportAsync(
         IEnumerable<AccountImportRow> rows,
+        UserRole actor,
         CancellationToken cancellationToken = default)
     {
         var created = 0;
@@ -94,7 +103,9 @@ public sealed class AccountService(AppDbContext database)
 
         foreach (var row in rows)
         {
-            if (string.IsNullOrWhiteSpace(row.UserName) || string.IsNullOrEmpty(row.Password))
+            if (!CanImportRole(actor, row.Role) || string.IsNullOrWhiteSpace(row.UserName)
+                || string.IsNullOrWhiteSpace(row.Password) || row.UserName.Trim().Length > 64
+                || row.DisplayName.Trim().Length > 64)
             {
                 failed++;
                 continue;
@@ -124,21 +135,24 @@ public sealed class AccountService(AppDbContext database)
         return new ImportResult(created, skipped, failed);
     }
 
-    /// <summary>修改密码。</summary>
-    public async Task<bool> SetPasswordAsync(
+    /// <summary>校验原密码后修改。并发改密时只允许第一个更新成功。</summary>
+    public async Task<bool> ChangePasswordAsync(
         string userName,
+        string currentPassword,
         string newPassword,
         CancellationToken cancellationToken = default)
     {
-        var user = await FindAsync(userName, cancellationToken);
-        if (user is null || string.IsNullOrEmpty(newPassword))
+        UserAccount? user = await ValidateAsync(userName, currentPassword, cancellationToken);
+        if (user is null || string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 12
+            || newPassword == currentPassword)
         {
             return false;
         }
 
-        user.PasswordHash = PasswordHasher.Hash(newPassword);
-        await database.SaveChangesAsync(cancellationToken);
-        return true;
+        string nextHash = PasswordHasher.Hash(newPassword);
+        return await database.Users
+            .Where(item => item.Id == user.Id && item.IsActive && item.PasswordHash == user.PasswordHash)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.PasswordHash, nextHash), cancellationToken) == 1;
     }
 
     /// <summary>启用或停用账号。</summary>

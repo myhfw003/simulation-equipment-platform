@@ -1,0 +1,23 @@
+# 只发送构建所需文件，不把本机环境、数据库、缓存与 IDE 状态带入构建。
+**
+!Directory.Build.props
+!Directory.Packages.props
+!global.json
+!SimYard.slnx
+!src/**/*.cs
+!src/**/*.csproj
+!src/SimYard.Host/appsettings.json
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.ts
+!web/src/**/*.ts
+!web/src/**/*.tsx
+!web/src/**/*.css
+**/obj/
+**/bin/
+**/node_modules/
+**/.env*
+**/*.local
+**/*.db*

@@ -37,6 +37,100 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public void 同名输入按组件分别索引_冲突后保留原连线()
+    {
+        SimulationEngine engine = new(0.1, Start);
+        SinkComponent near = new("near");
+        SinkComponent far = new("far");
+        engine.Add(new CounterComponent("source"));
+        engine.Add(near);
+        engine.Add(far);
+        engine.Connect(new Connection("source", "out", "near", "in"));
+        engine.Connect(new Connection("source", "out", "far", "in"));
+        engine.Advance(3);
+        engine.Add(new CounterComponent("second")); // 迟三步启动，误覆盖就会读到不同的数。
+        Assert.Throws<InvalidOperationException>(() =>
+            engine.Connect(new Connection("second", "out", "near", "in")));
+
+        engine.Advance(3);
+        Assert.Equal(0.4, near.LastInput, 9);
+        Assert.Equal(near.LastInput, far.LastInput);
+    }
+
+    [Fact]
+    public void 选择快照按请求顺序复制_保留重复项且缺失时失败()
+    {
+        SimulationEngine engine = new(0.1, Start);
+        engine.Add(new CounterComponent("count"));
+        engine.Add(new SetpointComponent("setpoint"));
+        engine.EnqueueWrite(new TagWriteCommand("setpoint", "target", 42, "test"));
+        engine.Advance();
+
+        double[] captured = engine.SnapshotValues([("count", "value"), ("setpoint", "target"), ("count", "value")]);
+        engine.Advance();
+        Assert.Equal([0.1, 42.0, 0.1], captured);
+        Assert.Empty(engine.SnapshotValues([]));
+        Assert.Throws<KeyNotFoundException>(() =>
+            engine.SnapshotValues([("count", "value"), ("setpoint", "missing")]));
+    }
+
+    [Fact]
+    public void 测量中断只改变质量_整步结束后发事件_相同值恢复也会通知()
+    {
+        SimulationEngine engine = new(0.1, Start);
+        engine.Add(new IntermittentMeter());
+        List<TagState> changes = [];
+        List<SimulationEvent> events = [];
+        engine.TagChanged += changes.Add;
+        engine.EventOccurred += transition =>
+        {
+            Assert.Equal(engine.StepCount, transition.StepCount);
+            Assert.Equal(engine.SimTime, transition.SimTime);
+            Assert.Equal(TagQuality.Bad, Assert.Single(engine.Snapshot()).Quality);
+            events.Add(transition);
+        };
+        engine.Advance();
+        TagState sample = Assert.Single(engine.Snapshot());
+        engine.Advance(2);
+        Assert.Equal(sample with { Quality = TagQuality.Bad }, Assert.Single(engine.Snapshot()));
+        Assert.Equal(new SimulationEvent("pause", "meter", "reading", 2, Start.AddMilliseconds(200)), Assert.Single(events));
+        engine.Advance();
+        Assert.Equal([TagQuality.Good, TagQuality.Bad, TagQuality.Good], changes.Select(x => x.Quality));
+        Assert.Equal(sample.Value, changes[^1].Value);
+        Assert.True(changes[^1].Timestamp > sample.Timestamp);
+    }
+
+    private sealed class IntermittentMeter : IComponent
+    {
+        private IComponentContext _context = null!;
+        public string Id => "meter";
+        public IReadOnlyList<Port> Ports => [];
+
+        public void Initialize(IComponentContext context)
+        {
+            _context = context;
+            context.DeclareTag(new Tag { Name = "reading", InitialQuality = TagQuality.Uncertain });
+        }
+
+        public void ComputeOutputs(double dt)
+        {
+            if (_context.StepCount is 1 or 2)
+            {
+                _context.MarkUnavailable("reading");
+                if (_context.StepCount == 1)
+                {
+                    _context.RecordEvent("pause", "reading");
+                }
+                return;
+            }
+
+            _context.WriteTag("reading", 21);
+        }
+
+        public void ApplyState(double dt) { }
+    }
+
+    [Fact]
     public void 外部写入立即生效_读回即为新值()
     {
         var engine = new SimulationEngine(0.1, Start);
@@ -69,6 +163,8 @@ public sealed class EngineTests
         engine.Add(new CounterComponent("counter"));
 
         engine.EnqueueWrite(new TagWriteCommand("counter", "value", 42, "test"));
+        Assert.True(engine.TryGetTagValue("counter", "value", out double immediate));
+        Assert.Equal(0, immediate);
         engine.Advance(1);
 
         Assert.True(engine.TryGetTagValue("counter", "value", out var value));
@@ -139,7 +235,7 @@ internal sealed class CounterComponent(string id) : IComponent
     }
 }
 
-/// <summary>测试用给定值组件：声明一个只允许外部写入的点位，自身不写。</summary>
+/// <summary>测试用给定值组件：尝试覆盖外部给定，内核必须拒绝。</summary>
 internal sealed class SetpointComponent(string id) : IComponent
 {
     private IComponentContext _context = null!;
@@ -154,9 +250,7 @@ internal sealed class SetpointComponent(string id) : IComponent
         _context.DeclareTag(new Tag { Name = "target", Access = TagAccess.Write, DisplayName = "给定值" });
     }
 
-    public void ComputeOutputs(double dt)
-    {
-    }
+    public void ComputeOutputs(double dt) => _context.WriteTag("target", 7);
 
     public void ApplyState(double dt)
     {

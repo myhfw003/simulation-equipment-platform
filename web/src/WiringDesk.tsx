@@ -1,0 +1,143 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { Api, User, Connection } from './api/client';
+import type { Selection } from './Lessons';
+import { HeatGuide } from './Experiment';
+import { PointSheet } from './PointSheet';
+import { Loading, Version, useAction, useLoad } from './ui';
+
+function Endpoint({ host, port }: { host: string; port: number }) {
+  const [status, setStatus] = useState('');
+  const address = host + ':' + port;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(address);
+      setStatus('地址已复制');
+    } catch {
+      setStatus('浏览器不支持自动复制，请选中地址手动复制。');
+    }
+  }
+  return <div>
+    <div className="endpoint"><code>{address}</code>
+      <button type="button" className="plain" onClick={copy}>复制地址</button>
+    </div>
+    {status && <small role="status">{status}</small>}
+  </div>;
+}
+
+function Credentials({ api, id }: { api: Api; id: string }) {
+  const [secret, setSecret] = useState<Pick<Connection, 'mqttUserName' | 'mqttPassword'>>();
+  const action = useAction();
+  useEffect(() => {
+    if (!secret) return;
+    const hide = () => setSecret(undefined);
+    const timer = window.setTimeout(hide, 30000);
+    document.addEventListener('visibilitychange', hide);
+    window.addEventListener('pagehide', hide);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', hide);
+      window.removeEventListener('pagehide', hide);
+    };
+  }, [secret]);
+
+  function reveal() {
+    if (secret) return setSecret(undefined);
+    void action.run(async () => {
+      const { mqttUserName, mqttPassword } = await api.connection(id);
+      if (!mqttUserName || !mqttPassword) throw new Error('此实例没有可用的 MQTT 凭据。');
+      if (!document.hidden) setSecret({ mqttUserName, mqttPassword });
+    });
+  }
+
+  return <>
+    <button disabled={action.pending} onClick={reveal} aria-expanded={!!secret}>
+      {secret ? '隐藏凭据' : action.pending ? '正在获取…' : '查看凭据'}
+    </button>
+    {secret && <div className="secret">
+      <small>仅本人使用，30 秒后自动隐藏</small>
+      <div>用户名 <code>{secret.mqttUserName}</code></div>
+      <div>密码 <code>{secret.mqttPassword}</code></div>
+    </div>}
+    {action.error && <p role="alert">{action.error}</p>}
+  </>;
+}
+
+type Props = { api: Api; user: User; selection: Selection; back: () => void };
+
+export function WiringDesk({ api, user, selection, back }: Props) {
+  const { lesson, runId } = selection;
+  const load = useCallback(async () => {
+    const [run, sheet] = await Promise.all([api.detail(runId), api.wiring(runId)]);
+    if (run.ownerId !== user.userName || run.id !== runId || sheet.runId !== runId ||
+        sheet.lessonId !== lesson.id || sheet.snapshotHash !== lesson.snapshotHash) {
+      throw new Error('接线单与当前实验不匹配，请返回列表重新打开。');
+    }
+    const { host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix } = await api.connection(runId);
+    return { run, sheet, host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix };
+  }, [api, lesson, runId, user.userName]);
+  const desk = useLoad(load);
+  const action = useAction();
+  const [confirm, setConfirm] = useState(false);
+  const data = desk.data;
+  const heat = lesson.experimentKind === 'heat';
+
+  function toggle() {
+    if (!data) return;
+    void action.run(async () => {
+      await api.toggle(runId, !data.run.modbusActivated);
+      // 激活可能重新分配端口，必须读取最终的端口与绑定 IP。
+      // 升温示例首次激活才启动仿真钟；同步刷新 HeatGuide，不能以领取时间推算进度。
+      desk.reload();
+    });
+  }
+
+  return <>
+    <div className="sectionTitle">
+      <button className="plain" onClick={back} disabled={action.pending}>← 我的实验</button>
+      <div className="buttons">
+        <button onClick={desk.reload} disabled={action.pending}>刷新接线单</button>
+        {!confirm && <button className="danger" disabled={action.pending} onClick={() => setConfirm(true)}>停止实例</button>}
+      </div>
+    </div>
+    {confirm && <div className="warning" role="group" aria-label="确认停止">
+      <p>停止后当前连接将断开，仿真进度不保留。{heat && '已有上报记录仍可回看。'}你可以重新领取实验。</p>
+      <div className="buttons">
+        <button autoFocus disabled={action.pending} onClick={() => setConfirm(false)}>取消</button>
+        <button className="danger" disabled={action.pending} onClick={() => action.run(async () => {
+          await api.stop(runId);
+          back();
+        })}>确认停止</button>
+      </div>
+    </div>}
+    <div className="intro">
+      <h1>{lesson.title}</h1>
+      <div className="meta"><Version hash={lesson.snapshotHash} /><code>实例 {runId}</code></div>
+      {lesson.instructions && <p className="instructions">{lesson.instructions}</p>}
+    </div>
+    {action.error && <p role="alert">{action.error}</p>}
+    {!data ? <Loading {...desk} /> : <>
+      {heat && <HeatGuide api={api} lesson={lesson} user={user} runId={runId} />}
+      <div className="protocols">
+        <section className="panel">
+          <div className="row"><h2>Modbus TCP</h2>
+            <span className={'state' + (data.run.modbusActivated ? ' on' : '')}>
+              {data.run.modbusActivated ? '已激活' : '待激活'}
+            </span>
+          </div>
+          <Endpoint host={data.host} port={data.port} />
+          <p>站号 {data.unitId} · {data.run.modbusActivated ? '绑定 IP ' + data.run.allowedIp : '激活后请从同一台电脑连接'}</p>
+          <button className={data.run.modbusActivated ? '' : 'primary'} onClick={toggle} disabled={action.pending || confirm}>
+            {action.pending ? '处理中…' : data.run.modbusActivated ? '撤销激活' : heat ? '激活实验' : '激活 Modbus'}
+          </button>
+        </section>
+        <section className="panel">
+          <h2>MQTT</h2>
+          <Endpoint host={data.mqttHost} port={data.mqttPort} />
+          <p>主题前缀 <code>{data.mqttTopicPrefix}</code></p>
+          <Credentials api={api} id={runId} />
+        </section>
+      </div>
+      <PointSheet api={api} sheet={data.sheet} heat={heat} />
+    </>}
+  </>;
+}

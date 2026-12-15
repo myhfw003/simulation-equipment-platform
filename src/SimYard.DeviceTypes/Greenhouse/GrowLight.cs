@@ -8,6 +8,9 @@ public sealed class GrowLight : IComponent
 {
     private IComponentContext _context = null!;
 
+    /// <summary>补光灯最大给定功率（W）；未指定额定功率时保留原 UInt16 量程。</summary>
+    public double RatedPower { get; init; } = ushort.MaxValue;
+
     /// <inheritdoc />
     public string Id { get; init; } = "lamp";
 
@@ -36,6 +39,8 @@ public sealed class GrowLight : IComponent
             DisplayName = "补光功率",
             DataType = DataType.UInt16,
             Access = TagAccess.Write,
+            Min = 0,
+            Max = RatedPower,
             Unit = "W",
         });
     }
