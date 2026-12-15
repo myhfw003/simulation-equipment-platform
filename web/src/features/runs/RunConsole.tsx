@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Api, Snapshot, SnapshotTag } from '../../lib/api';
+import type { Api, FaultKind, Snapshot, SnapshotTag } from '../../lib/api';
 import { useAction } from '../../components/common/feedback';
 
 const SPEEDS = [0.1, 0.5, 1, 2, 5, 10, 30, 60];
+
+// 故障种类与说明。语义与后端一致：卡滞的质量戳仍是正常，学生只能靠时间戳判断。
+const FAULTS: { kind: FaultKind; label: string; hint: string; needsMagnitude: boolean }[] = [
+  { kind: 'offline', label: '断线', hint: '测量停止更新，质量置坏', needsMagnitude: false },
+  { kind: 'stuck', label: '卡滞', hint: '测量停止更新，质量仍正常', needsMagnitude: false },
+  { kind: 'drift', label: '漂移', hint: '读数每秒偏移一点', needsMagnitude: true },
+  { kind: 'noise', label: '噪声', hint: '读数随机抖动', needsMagnitude: true },
+];
 
 function format(value: number) {
   if (!Number.isFinite(value)) return '—';
@@ -48,6 +56,70 @@ function TagRow({ tag, api, runId }: { tag: SnapshotTag; api: Api; runId: string
 }
 
 /**
+ * 故障注入：给某个测量点位制造故障。
+ * 只有测量点位能承载故障——给定值是人的意图，不该被设备故障篡改。
+ */
+function FaultPanel({ api, runId, tags }: { api: Api; runId: string; tags: SnapshotTag[] }) {
+  const action = useAction();
+  const [kind, setKind] = useState<FaultKind>('offline');
+  const [magnitude, setMagnitude] = useState('1');
+  const [duration, setDuration] = useState('60');
+  const [target, setTarget] = useState('');
+
+  // 只有测量点位可选。语义由后端给出，前端不按点位名猜。
+  const measurable = tags.filter(tag => tag.semantic === 'Measurement');
+
+  async function inject() {
+    const [componentId, tagName] = target.split('|');
+    if (!componentId || !tagName) throw new Error('请先选择要注入故障的点位。');
+    const chosen = FAULTS.find(item => item.kind === kind)!;
+    const span = Number(duration);
+    await api.injectFault(
+      runId, componentId, tagName, kind,
+      chosen.needsMagnitude ? Number(magnitude) || 0 : 0,
+      Number.isFinite(span) && span > 0 ? span : undefined);
+  }
+
+  if (!measurable.length) return null;
+
+  return <div className="panel">
+    <div className="sectionTitle"><h2>故障注入</h2>
+      <span className="muted">教师现场给设备制造故障，学生据此排查</span>
+    </div>
+    <div className="row">
+      <label className="inline">
+        点位
+        <select value={target} onChange={event => setTarget(event.target.value)}>
+          <option value="">选择…</option>
+          {measurable.map(tag => <option key={tag.componentId + '|' + tag.tagName} value={tag.componentId + '|' + tag.tagName}>
+            {tag.componentId}.{tag.tagName}（{tag.displayName}）
+          </option>)}
+        </select>
+      </label>
+      <label className="inline">
+        故障
+        <select value={kind} onChange={event => setKind(event.target.value as FaultKind)}>
+          {FAULTS.map(item => <option key={item.kind} value={item.kind}>{item.label}</option>)}
+        </select>
+      </label>
+      <label className="inline">
+        幅度
+        <input
+          type="number" value={magnitude} step="any" disabled={!FAULTS.find(item => item.kind === kind)?.needsMagnitude}
+          onChange={event => setMagnitude(event.target.value)} aria-label="故障幅度" />
+      </label>
+      <label className="inline">
+        持续（秒）
+        <input type="number" value={duration} step="any" onChange={event => setDuration(event.target.value)} aria-label="持续秒数" />
+      </label>
+      <button onClick={() => void action.run(inject)} disabled={action.pending || !target}>注入</button>
+    </div>
+    <p className="muted">{FAULTS.find(item => item.kind === kind)?.hint}</p>
+    {action.error && <p role="alert">{action.error}</p>}
+  </div>;
+}
+
+/**
  * 实例控制台：点位树、写入与时钟控制。
  * 数据来自快照轮询；实时推送（SignalR）在 M2a-3 接入后替换轮询。
  */
@@ -83,6 +155,8 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
   }
 
   return <div className="console">
+    <FaultPanel api={api} runId={runId} tags={tags} />
+
     <div className="panel">
       <div className="sectionTitle">
         <h2>时钟控制</h2>

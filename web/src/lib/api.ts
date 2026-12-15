@@ -48,6 +48,7 @@ export type Clock = {
 export type Component = { id: string; type: string; displayName: string };
 export type SnapshotTag = {
   componentId: string; tagName: string; displayName: string; unit: string; access: string;
+  semantic: 'Measurement' | 'Setpoint' | 'Status' | 'Quality';
   value: number; quality: string; min: number; max: number; timestamp: string;
 };
 export type Snapshot = {
@@ -58,6 +59,30 @@ export type Snapshot = {
 export type Wiring = {
   schemaVersion: number; runId: string; lessonId: number | null; snapshotHash: string | null;
   rows: Point[];
+};
+
+// 设备类型元数据：由后端提供，前端不硬编码设备清单。
+export type DevicePort = { name: string; direction: 'In' | 'Out'; kind: string };
+export type DeviceTag = {
+  name: string; displayName: string;
+  semantic: 'Measurement' | 'Setpoint' | 'Status' | 'Quality';
+  access: string; dataType: string; unit: string;
+  min: number; max: number; scale: number; offset: number;
+};
+export type DeviceParameter = {
+  name: string; displayName: string; kind: 'number' | 'enum' | 'text';
+  unit: string; default: number; min: number; max: number;
+  options: string[]; description: string;
+};
+export type DeviceType = {
+  type: string; displayName: string; category: string;
+  ports: DevicePort[]; tags: DeviceTag[]; parameters: DeviceParameter[];
+};
+
+export type FaultKind = 'offline' | 'stuck' | 'drift' | 'noise';
+export type Fault = {
+  componentId: string; tagName: string; kind: string;
+  startSeconds: number; endSeconds: number; magnitude: number; injectedAtSeconds: number;
 };
 
 async function request(path: string, method = 'GET', body?: unknown): Promise<Response> {
@@ -143,6 +168,16 @@ export function createApi(expire: () => void) {
     writeTag: (id: string, componentId: string, tagName: string, value: number) =>
       send(run(id) + '/tags/' + encodeURIComponent(componentId) + '/' + encodeURIComponent(tagName) + '/write', 'POST', { value })
         .then(json<SnapshotTag>),
+    deviceTypes: () => send('/component-types').then(json<DeviceType[]>),
+    injectFault: (
+      id: string, componentId: string, tagName: string, kind: FaultKind,
+      magnitude: number, durationSeconds?: number) =>
+      send(run(id) + '/faults', 'POST', {
+        componentId, tagName, kind, magnitude,
+        ...(durationSeconds === undefined ? {} : { durationSeconds }),
+      }).then(json<Fault>),
+    clearFault: (id: string, componentId: string, tagName: string) =>
+      send(run(id) + '/faults/' + encodeURIComponent(componentId) + '/' + encodeURIComponent(tagName), 'DELETE'),
     csv: async (id: string) => {
       const result = await send(run(id) + '/wiring?format=csv');
       if (!result.headers.get('content-type')?.includes('text/csv')) throw new Error('未收到 CSV 点表。');

@@ -1,0 +1,85 @@
+namespace SimYard.Core;
+
+/// <summary>
+/// 设备类型的元数据。描述这类设备有哪些端口、哪些点位、哪些可调参数。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 这份描述是前端画布与参数表单的依据。没有它，每加一种设备就要在前端硬编码一份，
+/// 设备一多就会漏改、乱套。
+/// </para>
+/// <para>
+/// 元数据由实际构建的组件推导，不是另写一份：端口取自组件实例，点位取自引擎里已声明的点位。
+/// 这样设备改了端口或点位，元数据自动跟着变，不会出现两处不一致。
+/// </para>
+/// </remarks>
+public sealed record DeviceTypeDescriptor(
+    string Type,
+    string DisplayName,
+    string Category,
+    IReadOnlyList<DevicePortDescriptor> Ports,
+    IReadOnlyList<DeviceTagDescriptor> Tags,
+    IReadOnlyList<DeviceParameterDescriptor> Parameters);
+
+/// <summary>设备的一个端口。</summary>
+/// <param name="Name">端口名。</param>
+/// <param name="Direction">方向。</param>
+/// <param name="Kind">数据类别。</param>
+public sealed record DevicePortDescriptor(string Name, string Direction, string Kind);
+
+/// <summary>设备的一个点位。</summary>
+/// <param name="Name">点位名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Semantic">语义角色：测量 / 给定 / 状态 / 质量。</param>
+/// <param name="Access">读写方向。</param>
+/// <param name="DataType">协议上的数据类型。</param>
+/// <param name="Unit">工程单位。</param>
+/// <param name="Min">量程下限。</param>
+/// <param name="Max">量程上限。</param>
+/// <param name="Scale">换算系数。</param>
+/// <param name="Offset">换算偏置。</param>
+public sealed record DeviceTagDescriptor(
+    string Name,
+    string DisplayName,
+    string Semantic,
+    string Access,
+    string DataType,
+    string Unit,
+    double Min,
+    double Max,
+    double Scale,
+    double Offset);
+
+/// <summary>设备的一个可调参数。</summary>
+/// <param name="Name">参数名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Kind">参数类型：数值 / 枚举 / 文本。</param>
+/// <param name="Unit">单位。</param>
+/// <param name="Default">默认值。</param>
+/// <param name="Min">下限。</param>
+/// <param name="Max">上限。</param>
+/// <param name="Options">枚举可选值。</param>
+/// <param name="Description">说明。写给用这个模板的人看。</param>
+public sealed record DeviceParameterDescriptor(
+    string Name,
+    string DisplayName,
+    string Kind,
+    string Unit,
+    double Default,
+    double Min,
+    double Max,
+    IReadOnlyList<string> Options,
+    string Description);
+
+/// <summary>参数类型。数值参数用 <c>number</c>，枚举用 <c>enum</c>，文本用 <c>text</c>。</summary>
+public static class DeviceParameterKind
+{
+    /// <summary>数值参数。</summary>
+    public const string Number = "number";
+
+    /// <summary>枚举参数。</summary>
+    public const string Enum = "enum";
+
+    /// <summary>文本参数。</summary>
+    public const string Text = "text";
+}

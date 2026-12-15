@@ -5,6 +5,7 @@ using SimYard.Host.Api;
 using SimYard.Host.Hubs;
 using SimYard.Host.Simulation;
 using SimYard.Protocols.Mqtt;
+using SimYard.Scenes;
 using SimYard.Storage;
 
 if (ConsoleSimulation.IsRequested(args))
@@ -94,6 +95,9 @@ builder.Services.AddSingleton(services =>
     };
 });
 builder.Services.AddHostedService(services => services.GetRequiredService<RunManager>());
+
+// 设备类型元数据：前端画布与参数表单据此渲染，不在前端硬编码设备清单。
+builder.Services.AddSingleton(_ => GreenhouseTemplate.CreateBuilder().DescribeTypes());
 
 var app = builder.Build();
 bool hasFrontend = app.Environment.WebRootFileProvider.GetFileInfo("index.html").Exists;

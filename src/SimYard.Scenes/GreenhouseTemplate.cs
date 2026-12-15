@@ -1,3 +1,4 @@
+using SimYard.Core;
 using SimYard.DeviceTypes.Greenhouse;
 
 namespace SimYard.Scenes;
@@ -27,9 +28,37 @@ public static partial class GreenhouseTemplate
                 BuildOutdoor(template))
             {
                 Id = component.Id,
+            }, new DeviceTypeSpec
+            {
+                DisplayName = "温室过程",
+                Category = "过程",
+                Parameters =
+                [
+                    DeviceParameter.Number("initialTemperature", "初始温度", 30, "℃", -40, 80),
+                    DeviceParameter.Number("thermalCapacity", "热容", 13500, "J/℃", 100),
+                    DeviceParameter.Number("envelopeLoss", "围护散热", 50, "W/℃", 0),
+                    DeviceParameter.Number("floorArea", "地面面积", 1.6, "m²", 0),
+                    DeviceParameter.Number("neighborConductance", "邻区传热", 15, "W/(㎡·℃)", 0),
+                ],
             });
 
-        builder.Register("TemperatureProbe", BuildProbe);
+        builder.Register("TemperatureProbe", BuildProbe, new DeviceTypeSpec
+        {
+            DisplayName = "温度探头",
+            Category = "传感器",
+            Parameters =
+            [
+                DeviceParameter.Number("sampleSeconds", "采样周期", 1, "s", 0.1),
+                DeviceParameter.Number("phaseSteps", "采样相位", 0, "步", 0),
+                DeviceParameter.Number("responseSeconds", "热惯性时间", 3, "s", 0.1),
+                DeviceParameter.Number("calibration", "校准偏差", 0, "℃", -40, 40),
+                DeviceParameter.Number("temperatureNoise", "噪声标准差", 0.03, "℃", 0),
+                DeviceParameter.Number("seed", "随机种子", 20260101, "", 1),
+                DeviceParameter.Choice("exposeQualityPoint", "质量寄存器", ["0", "1"], 0,
+                    "是否把质量做成独立数值点，好让寄存器客户端识别停测"),
+            ],
+        });
+
         builder.Register("TempHumiditySensor", (template, component) => new TemperatureHumiditySensor(
                 sampleSeconds: SamplePeriod(template, component),
                 temperatureNoise: Parameter(component, "temperatureNoise", 0.1),
@@ -37,11 +66,30 @@ public static partial class GreenhouseTemplate
                 seed: (ulong)Parameter(component, "seed", 20260101))
             {
                 Id = component.Id,
+            }, new DeviceTypeSpec
+            {
+                DisplayName = "温湿度变送器",
+                Category = "传感器",
+                Parameters =
+                [
+                    DeviceParameter.Number("sampleSeconds", "采样周期", 1, "s", 0.1),
+                    DeviceParameter.Number("temperatureNoise", "温度噪声", 0.1, "℃", 0),
+                    DeviceParameter.Number("humidityNoise", "湿度噪声", 0.5, "%RH", 0),
+                    DeviceParameter.Number("seed", "随机种子", 20260101, "", 1),
+                ],
             });
 
         builder.Register("Fan", (_, component) => new Fan(rampSeconds: Parameter(component, "rampSeconds", 5.0))
         {
             Id = component.Id,
+        }, new DeviceTypeSpec
+        {
+            DisplayName = "风机",
+            Category = "执行器",
+            Parameters =
+            [
+                DeviceParameter.Number("rampSeconds", "转速爬升时间", 5, "s", 0.1),
+            ],
         });
 
         builder.Register("Heater", (template, component) => new Heater(
@@ -49,19 +97,45 @@ public static partial class GreenhouseTemplate
                 ratedPower: RatedPower(template, component, "heaterPower", "heaterRatedPower", 800))
             {
                 Id = component.Id,
-            });
+            }, new DeviceTypeSpec
+        {
+            DisplayName = "加热器",
+            Category = "执行器",
+            Parameters =
+            [
+                DeviceParameter.Number("rampSeconds", "功率跟随时间", 10, "s", 0.1),
+                DeviceParameter.Number("ratedPower", "额定功率", 800, "W", 1),
+            ],
+        });
 
         builder.Register("Shade", (_, component) => new Shade(travelSeconds: Parameter(component, "travelSeconds", 30.0))
         {
             Id = component.Id,
+        }, new DeviceTypeSpec
+        {
+            DisplayName = "遮阳帘",
+            Category = "执行器",
+            Parameters =
+            [
+                DeviceParameter.Number("travelSeconds", "行程时间", 30, "s", 0.1),
+            ],
         });
 
-        builder.Register("IrrigationValve", (_, component) => new IrrigationValve { Id = component.Id });
+        builder.Register("IrrigationValve", (_, component) => new IrrigationValve { Id = component.Id },
+            new DeviceTypeSpec { DisplayName = "灌溉阀", Category = "执行器" });
 
         builder.Register("GrowLight", (template, component) => new GrowLight
         {
             Id = component.Id,
             RatedPower = RatedPower(template, component, "growLight", "growLightPower", ushort.MaxValue),
+        }, new DeviceTypeSpec
+        {
+            DisplayName = "补光灯",
+            Category = "执行器",
+            Parameters =
+            [
+                DeviceParameter.Number("ratedPower", "额定功率", 65535, "W", 1),
+            ],
         });
 
         return builder;
@@ -157,7 +231,7 @@ public static partial class GreenhouseTemplate
             Calibration = Parameter(component, "calibration", 0),
             NoiseSigma = Parameter(component, "temperatureNoise", 0.03),
             Seed = (ulong)Parameter(component, "seed", 20260101),
-            Outage = Window(template, component, "outageStartSeconds", "outageEndSeconds"),
+            ExposeQualityPoint = Parameter(component, "exposeQualityPoint", 0) != 0,
             OverheatCelsius = component.Parameters.ContainsKey("overheatCelsius")
                 ? Parameter(component, "overheatCelsius", 0) : null,
         };

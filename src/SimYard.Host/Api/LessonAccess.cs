@@ -26,4 +26,17 @@ public static class LessonAccess
 
     public static bool CanReportObservation(UserRole role, string viewer, string owner) =>
         CanClaim(role) && !string.IsNullOrWhiteSpace(viewer) && viewer == owner;
+
+    /// <summary>
+    /// 谁可以给运行实例注入故障。
+    /// </summary>
+    /// <remarks>
+    /// 教师与管理员可对任何实例注入：注入故障是教学动作，学生看不到教师什么时候动手脚，
+    /// 才能练出「凭数据判断哪台设备出了问题」的能力。这是对巡视只读口径的一处明确例外，
+    /// 与凭据、接线单、写入仍只给归属者并不冲突。
+    /// 学生只能给自己的实例注入。
+    /// </remarks>
+    public static bool CanInjectFault(UserRole role, string viewer, string owner) =>
+        CanViewAllInstances(role)
+        || (!string.IsNullOrWhiteSpace(viewer) && viewer == owner);
 }

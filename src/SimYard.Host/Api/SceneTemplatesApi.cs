@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore.Storage;
+using SimYard.Core;
 using SimYard.Host.Contracts;
 using SimYard.Scenes;
 using SimYard.Storage;
@@ -20,10 +21,19 @@ public static class SceneTemplatesApi
 
         group.MapGet("/", List);
         group.MapPost("/", CreateAsync);
+        // 设备类型元数据：界面据此画布与生成参数表单，不在前端硬编码设备清单。
+        app.MapGet("/api/component-types", ListDeviceTypes).RequireAuthorization();
         group.MapGet("/{id:int}", Get);
         group.MapPut("/{id:int}", UpdateAsync);
         group.MapDelete("/{id:int}", DeleteAsync)
             .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
+    }
+
+    /// <summary>列出设备类型元数据：端口、点位与可调参数。</summary>
+    private static IResult ListDeviceTypes(HttpContext context, IReadOnlyList<DeviceTypeDescriptor> types)
+    {
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(types);
     }
 
     private static async Task<IResult> List(

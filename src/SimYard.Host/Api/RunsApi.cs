@@ -34,6 +34,8 @@ public static class RunsApi
         group.MapPost("/{runId}/step", Step);
         group.MapPost("/{runId}/speed", SetSpeed);
         group.MapPost("/{runId}/tags/{componentId}/{tagName}/write", WriteTag);
+        group.MapPost("/{runId}/faults", InjectFault);
+        group.MapDelete("/{runId}/faults/{componentId}/{tagName}", ClearFault);
     }
 
     /// <summary>取本人实例；不可见时给出 401 / 404 / 403。</summary>
@@ -99,6 +101,8 @@ public static class RunsApi
                     definition?.DisplayName ?? state.TagName,
                     definition?.Unit ?? string.Empty,
                     definition?.Access.ToString() ?? "Read",
+                    // 语义角色决定哪些点位能承载故障：界面据此给注入目标，不按点位名猜。
+                    definition?.EffectiveSemantic.ToString() ?? "Measurement",
                     state.Value, state.Quality.ToString(),
                     definition?.Min ?? double.MinValue,
                     definition?.Max ?? double.MaxValue,
@@ -233,6 +237,114 @@ public static class RunsApi
 
         return Results.Ok(new TagValueDto(
             componentId, tagName, request.Value, TagQuality.Good.ToString(), run.Engine.SimTime));
+    }
+
+    /// <summary>
+    /// 注入故障：教师现场给某个学生的实例制造故障，学生据此排查。
+    /// </summary>
+    /// <remarks>
+    /// 注入的起点是当前的仿真时刻，所以复现同一堂课时要按记录的仿真秒数重新注入。
+    /// 每次注入都记审计，事后能查清是谁在什么时候动了哪台设备。
+    /// </remarks>
+    private static async Task<IResult> InjectFault(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        AuditService audit,
+        FaultInjectionRequest? request,
+        CancellationToken cancellationToken)
+    {
+        string? viewer = CurrentUserResolver.Resolve(context);
+        if (viewer is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (CurrentUserResolver.Role(context) is not { } role
+            || !LessonAccess.CanInjectFault(role, viewer, run.OwnerId))
+        {
+            await audit.RecordAsync("run.fault.denied", viewer, "run", runId,
+                "无权注入故障", SourceIp(context), cancellationToken);
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        if (request is null
+            || string.IsNullOrWhiteSpace(request.ComponentId)
+            || string.IsNullOrWhiteSpace(request.TagName)
+            || !Enum.TryParse(request.Kind, ignoreCase: true, out FaultKind kind))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "故障种类或点位无效。");
+        }
+
+        if (!double.IsFinite(request.Magnitude)
+            || (request.DurationSeconds is { } duration && (!double.IsFinite(duration) || duration <= 0)))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "故障幅度或时长无效。");
+        }
+
+        double start = run.ElapsedSeconds;
+        double end = request.DurationSeconds is { } span ? start + span : double.MaxValue;
+        FaultRule rule = new(request.ComponentId, request.TagName, kind, start, end, request.Magnitude, request.Seed);
+        try
+        {
+            run.Engine.AddFault(rule);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: exception.Message);
+        }
+
+        await audit.RecordAsync("run.fault.inject", viewer, "run", runId,
+            $"{request.ComponentId}.{request.TagName} {kind.ToString().ToLowerInvariant()}，仿真 {start:F1} 秒起",
+            SourceIp(context), cancellationToken);
+
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(new FaultDto(
+            request.ComponentId, request.TagName, kind.ToString().ToLowerInvariant(),
+            start, end, request.Magnitude, start));
+    }
+
+    /// <summary>撤掉某个组件某点位的全部故障。学生本人或教师都能撤。</summary>
+    private static async Task<IResult> ClearFault(
+        string runId,
+        string componentId,
+        string tagName,
+        HttpContext context,
+        RunManager manager,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? viewer = CurrentUserResolver.Resolve(context);
+        if (viewer is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (CurrentUserResolver.Role(context) is not { } role
+            || !LessonAccess.CanInjectFault(role, viewer, run.OwnerId))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        bool cleared = run.Engine.ClearFaults(componentId, tagName);
+        await audit.RecordAsync(cleared ? "run.fault.clear" : "run.fault.clear.miss",
+            viewer, "run", runId, $"{componentId}.{tagName}", SourceIp(context), cancellationToken);
+
+        return cleared
+            ? Results.Ok(new FaultDto(componentId, tagName, "none", 0, 0, 0, run.ElapsedSeconds))
+            : Results.NotFound();
     }
 
     private static async Task<IResult> CreateAsync(

@@ -1,0 +1,50 @@
+namespace SimYard.Core;
+
+/// <summary>
+/// 设备类型的人工描述部分：显示名、分类与可调参数。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 端口与点位不写在这里：它们由实际构建的组件推导，重复写一遍必然与实现走偏。
+/// 这里只放机器推不出来的东西——给人看的名字、分类，以及参数的范围与说明。
+/// </para>
+/// <para>
+/// 参数是设备作者的约定，平台不猜：不同厂商的同一类设备，参数名与取值范围都可能不同。
+/// </para>
+/// </remarks>
+public sealed class DeviceTypeSpec
+{
+    /// <summary>显示名。界面与文档里用它，不用类型名。</summary>
+    public string DisplayName { get; init; } = string.Empty;
+
+    /// <summary>分类：传感器 / 执行器 / 过程 / 其他。界面按它分组。</summary>
+    public string Category { get; init; } = "其他";
+
+    /// <summary>可调参数。顺序即界面上的顺序。</summary>
+    public IReadOnlyList<DeviceParameterDescriptor> Parameters { get; init; } = [];
+}
+
+/// <summary>便捷构造参数描述。</summary>
+public static class DeviceParameter
+{
+    /// <summary>数值参数。</summary>
+    public static DeviceParameterDescriptor Number(
+        string name,
+        string displayName,
+        double defaultValue,
+        string unit = "",
+        double min = double.MinValue,
+        double max = double.MaxValue,
+        string description = "") =>
+        new(name, displayName, DeviceParameterKind.Number, unit, defaultValue, min, max, [], description);
+
+    /// <summary>枚举参数。</summary>
+    public static DeviceParameterDescriptor Choice(
+        string name,
+        string displayName,
+        IReadOnlyList<string> options,
+        int defaultIndex = 0,
+        string description = "") =>
+        new(name, displayName, DeviceParameterKind.Enum, "", defaultIndex, double.MinValue,
+            double.MaxValue, options, description);
+}

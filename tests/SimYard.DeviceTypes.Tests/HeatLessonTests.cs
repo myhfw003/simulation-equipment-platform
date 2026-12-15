@@ -21,7 +21,8 @@ public sealed class HeatLessonTests(ITestOutputHelper output)
             Assert.Equal(engine.SimTime, e.SimTime);
             Assert.Equal(scene.StartTime.AddMilliseconds(e.StepCount * 100), e.SimTime);
             Assert.Equal("temperature", e.TagName);
-            Assert.Equal(e.EventId.StartsWith("probe.", StringComparison.Ordinal) ? "th2" : "th3", e.ComponentId);
+            // 故障事件属于被注入故障的探头，其余属于临窗探头。
+            Assert.Equal(e.EventId.StartsWith("fault.", StringComparison.Ordinal) ? "th2" : "th3", e.ComponentId);
             TagState tag = Read(engine, e.ComponentId);
             output.WriteLine($"{e.EventId} step={e.StepCount} {e.ComponentId}.{e.TagName}={tag.Value:F2} {tag.Quality}");
             events.Add(e);
@@ -54,7 +55,7 @@ public sealed class HeatLessonTests(ITestOutputHelper output)
         Assert.Equal(firstCrossing, Assert.Single(events, e => e.EventId == "overheat").StepCount);
         TagState last = Read(engine, "th2");
         engine.Advance();
-        Assert.Equal(450, Assert.Single(events, e => e.EventId == "probe.lost").StepCount);
+        Assert.Equal(450, Assert.Single(events, e => e.EventId == "fault.offline").StepCount);
         Assert.Equal(last with { Quality = TagQuality.Bad }, Read(engine, "th2"));
         Assert.Equal(1, Read(engine, "th2", "quality").Value);
         engine.Advance(199);
@@ -62,7 +63,7 @@ public sealed class HeatLessonTests(ITestOutputHelper output)
         Assert.True(Read(engine, "th3").Timestamp > last.Timestamp);
 
         engine.Advance();
-        Assert.Equal(650, Assert.Single(events, e => e.EventId == "probe.restored").StepCount);
+        Assert.Equal(650, Assert.Single(events, e => e.EventId == "fault.cleared").StepCount);
         Assert.Equal(TagQuality.Good, Read(engine, "th2").Quality);
         Assert.True(Read(engine, "th2").Timestamp > last.Timestamp);
         Assert.Equal(0, Read(engine, "th2", "quality").Value);
@@ -72,7 +73,7 @@ public sealed class HeatLessonTests(ITestOutputHelper output)
         double hot = Read(engine, "th3").Value;
         engine.Advance(300);
         Assert.True(Read(engine, "th3").Value < hot);
-        Assert.Equal(["heat.on", "overheat", "probe.lost", "probe.restored", "heat.off"], events.Select(e => e.EventId));
+        Assert.Equal(["heat.on", "overheat", "fault.offline", "fault.cleared", "heat.off"], events.Select(e => e.EventId));
     }
 
     [Fact]
@@ -110,7 +111,8 @@ public sealed class HeatLessonTests(ITestOutputHelper output)
     {
         SceneTemplate low = GreenhouseTemplate.CreateHeatLesson();
         low.Components.Single(c => c.Id == "window").Parameters["pulseWatts"] = 10;
-        low.Components.Single(c => c.Id == "th2").Parameters["outageEndSeconds"] = 65.3;
+        // 故障窗口延到 65.3 秒：解除在第 653 步，新读数要等下一次采样（第 660 步）。
+        low.Faults.Single(f => f.Component == "th2").EndSeconds = 65.3;
         SimulationEngine engine = Load(low).Engine;
         SimulationEngine hot = Load(GreenhouseTemplate.CreateHeatLesson()).Engine;
         List<SimulationEvent> events = [];
@@ -122,7 +124,7 @@ public sealed class HeatLessonTests(ITestOutputHelper output)
         Assert.InRange(Zone(hot, "env") - Zone(engine, "env"), 0.01, 1);
         Assert.Equal(TagQuality.Bad, Read(engine, "th2").Quality);
         engine.Advance();
-        Assert.Equal(660, Assert.Single(events, e => e.EventId == "probe.restored").StepCount);
+        Assert.Equal(653, Assert.Single(events, e => e.EventId == "fault.cleared").StepCount);
         engine.Advance(300);
         Assert.Contains(events, e => e.EventId == "heat.on");
         Assert.Contains(events, e => e.EventId == "heat.off");

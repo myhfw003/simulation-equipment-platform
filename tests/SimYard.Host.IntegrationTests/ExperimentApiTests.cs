@@ -60,7 +60,7 @@ public sealed class ExperimentApiTests
         host.Clock.Advance(15.5);
         Detail offline = await WaitAsync(teacher, review, 45.5, 3);
         Assert.Equal(new ExperimentSignal("overheat", "th3.temperature", 41), offline.Events[1]);
-        Assert.Equal(new ExperimentSignal("probe.lost", "th2.temperature", 45), offline.Events[2]);
+        Assert.Equal(new ExperimentSignal("fault.offline", "th2.temperature", 45), offline.Events[2]);
 
         ObservationRequest mark = new("offline", "th2.temperature");
         ExperimentSignal[] pair = await Task.WhenAll(ReportAsync(student, post, mark), ReportAsync(student, post, mark));
@@ -68,7 +68,7 @@ public sealed class ExperimentApiTests
         await CommandAsync(student, runPath, "deactivate");
         host.Clock.Advance(19.5);
         Detail restored = await WaitAsync(teacher, review, 65, 4);
-        Assert.Equal(new ExperimentSignal("probe.restored", "th2.temperature", 65), restored.Events[3]);
+        Assert.Equal(new ExperimentSignal("fault.cleared", "th2.temperature", 65), restored.Events[3]);
         Assert.Equal(pair[0], await ReportAsync(student, post, mark));
         await ReportAsync(student, post, new("recovery", "th2.temperature"));
         host.Clock.Advance(25);

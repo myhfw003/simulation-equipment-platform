@@ -31,6 +31,43 @@ public sealed class SceneTemplate
 
     /// <summary>点位与 Modbus 寄存器的绑定。</summary>
     public List<BindingTemplate> Bindings { get; init; } = [];
+
+    /// <summary>声明式故障。课次冻结快照时一并冻结，学生领取后必然遇到同样的故障。</summary>
+    public List<FaultTemplate> Faults { get; init; } = [];
+}
+
+/// <summary>
+/// 模板里的一条故障声明。作用在「组件 + 点位」上，时间以仿真秒计。
+/// </summary>
+/// <param name="Component">组件 Id。</param>
+/// <param name="Tag">点位名。必须是该组件的测量点位。</param>
+/// <param name="Kind">故障种类：<c>offline</c> / <c>stuck</c> / <c>drift</c> / <c>noise</c>。</param>
+/// <param name="StartSeconds">生效时刻，仿真起点后的秒数。</param>
+/// <param name="EndSeconds">失效时刻。缺省表示一直生效。</param>
+/// <param name="Magnitude">幅度。漂移为每秒偏差，噪声为标准差。</param>
+/// <param name="Seed">噪声随机种子。缺省按组件与点位派生。</param>
+public sealed class FaultTemplate
+{
+    /// <summary>组件 Id。</summary>
+    public string Component { get; set; } = string.Empty;
+
+    /// <summary>点位名。</summary>
+    public string Tag { get; set; } = string.Empty;
+
+    /// <summary>故障种类。</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>生效时刻，仿真起点后的秒数。</summary>
+    public double StartSeconds { get; set; }
+
+    /// <summary>失效时刻。缺省表示一直生效。</summary>
+    public double? EndSeconds { get; set; }
+
+    /// <summary>幅度。漂移为每秒偏差，噪声为标准差。</summary>
+    public double Magnitude { get; set; }
+
+    /// <summary>噪声随机种子。</summary>
+    public ulong Seed { get; set; }
 }
 
 /// <summary>室外条件。</summary>

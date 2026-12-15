@@ -29,6 +29,8 @@ public sealed class SceneBuilder
     private readonly Dictionary<string, Func<SceneTemplate, ComponentTemplate, IComponent>> _factories =
         new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly Dictionary<string, DeviceTypeSpec> _specs = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>注册一个组件类型。</summary>
     public SceneBuilder Register(string type, Func<SceneTemplate, ComponentTemplate, IComponent> factory)
     {
@@ -36,8 +38,114 @@ public sealed class SceneBuilder
         return this;
     }
 
+    /// <summary>
+    /// 注册一个组件类型，并给出它的显示名、分类与可调参数。
+    /// </summary>
+    /// <remarks>
+    /// 参数是设备作者的约定，平台不猜；端口与点位则由实际构建的组件推导。
+    /// </remarks>
+    public SceneBuilder Register(
+        string type,
+        Func<SceneTemplate, ComponentTemplate, IComponent> factory,
+        DeviceTypeSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        _factories[type] = factory;
+        _specs[type] = spec;
+        return this;
+    }
+
     /// <summary>已注册的组件类型。</summary>
     public IReadOnlyCollection<string> RegisteredTypes => _factories.Keys;
+
+    /// <summary>
+    /// 列出各设备类型的元数据：端口、点位与可调参数。
+    /// </summary>
+    /// <remarks>
+    /// 端口与点位取自实际构建出来的组件，不是另写一份描述。
+    /// 这样设备改了端口或点位，界面上的元数据自动跟着变，不会出现两处不一致。
+    /// </remarks>
+    public IReadOnlyList<DeviceTypeDescriptor> DescribeTypes()
+    {
+        List<DeviceTypeDescriptor> result = [];
+        foreach (string type in _factories.Keys.OrderBy(name => name, StringComparer.Ordinal))
+        {
+            _specs.TryGetValue(type, out DeviceTypeSpec? spec);
+            result.Add(new DeviceTypeDescriptor(
+                type,
+                spec?.DisplayName ?? type,
+                spec?.Category ?? "其他",
+                ProbePorts(type),
+                ProbeTags(type),
+                spec?.Parameters ?? []));
+        }
+
+        return result;
+    }
+
+    // 探针场景：只放一个组件，不连线。用于读出该类型的端口与已声明点位。
+    private IComponent Probe(string type)
+    {
+        SceneTemplate template = new()
+        {
+            Name = $"probe-{type}",
+            Components = [new ComponentTemplate { Id = "probe", Type = type }],
+        };
+        BuiltScene scene = Build(template);
+        return scene.Engine.Components[0];
+    }
+
+    private IReadOnlyList<DevicePortDescriptor> ProbePorts(string type)
+    {
+        try
+        {
+            return
+            [
+                .. Probe(type).Ports
+                    .Select(port => new DevicePortDescriptor(
+                        port.Name, port.Direction.ToString(), port.Kind.ToString())),
+            ];
+        }
+        catch (Exception)
+        {
+            // 某些类型在缺少场景上下文时构造不出来。宁可少一项，也不能让整个清单失败。
+            return [];
+        }
+    }
+
+    private IReadOnlyList<DeviceTagDescriptor> ProbeTags(string type)
+    {
+        try
+        {
+            SceneTemplate template = new()
+            {
+                Name = $"probe-{type}",
+                Components = [new ComponentTemplate { Id = "probe", Type = type }],
+            };
+            BuiltScene scene = Build(template);
+            return
+            [
+                .. scene.Engine.TagDefinitions
+                    .Where(pair => pair.Key.StartsWith("probe.", StringComparison.Ordinal))
+                    .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .Select(pair => new DeviceTagDescriptor(
+                        pair.Value.Name,
+                        pair.Value.DisplayName,
+                        pair.Value.EffectiveSemantic.ToString(),
+                        pair.Value.Access.ToString(),
+                        pair.Value.DataType.ToString(),
+                        pair.Value.Unit,
+                        pair.Value.Min,
+                        pair.Value.Max,
+                        pair.Value.Scale,
+                        pair.Value.Offset)),
+            ];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
 
     /// <summary>按模板构建场景。</summary>
     public BuiltScene Build(SceneTemplate template)
@@ -75,7 +183,49 @@ public sealed class SceneBuilder
 
         Dictionary<string, string> componentTypes = template.Components.ToDictionary(
             item => item.Id, item => item.Type, StringComparer.Ordinal);
-        return new BuiltScene(engine, BuildBindings(template, engine), startTime, componentTypes);
+        BuiltScene scene = new(engine, BuildBindings(template, engine), startTime, componentTypes);
+        ApplyFaults(template, scene);
+        return scene;
+    }
+
+    /// <summary>
+    /// 把模板里声明的故障交给内核。
+    /// </summary>
+    /// <remarks>
+    /// 故障在内核统一施加：新增设备类型不必实现自己的停测、漂移与噪声逻辑，
+    /// 同一故障在不同设备上的表现也一致。
+    /// </remarks>
+    private static void ApplyFaults(SceneTemplate template, BuiltScene scene)
+    {
+        foreach (FaultTemplate item in template.Faults)
+        {
+            if (!Enum.TryParse(item.Kind, ignoreCase: true, out FaultKind kind))
+            {
+                throw new SceneValidationException($"未知的故障种类：{item.Kind}。");
+            }
+
+            double end = item.EndSeconds ?? double.MaxValue;
+            if (!double.IsFinite(item.StartSeconds) || item.StartSeconds < 0
+                || !double.IsFinite(end) || end < item.StartSeconds)
+            {
+                throw new SceneValidationException($"故障 {item.Component}.{item.Tag} 的时间窗无效。");
+            }
+
+            if (!double.IsFinite(item.Magnitude))
+            {
+                throw new SceneValidationException($"故障 {item.Component}.{item.Tag} 的幅度无效。");
+            }
+
+            FaultRule rule = new(item.Component, item.Tag, kind, item.StartSeconds, end, item.Magnitude, item.Seed);
+            try
+            {
+                scene.Engine.AddFault(rule);
+            }
+            catch (InvalidOperationException exception)
+            {
+                throw new SceneValidationException($"故障声明无效：{exception.Message}");
+            }
+        }
     }
 
     private static void ValidateTemplate(SceneTemplate template)
@@ -90,9 +240,10 @@ public sealed class SceneBuilder
             throw new SceneValidationException("stepSeconds 必须在 0.1 至 86400 秒之间。");
         }
 
-        if (template.Components is not { Count: > 0 } || template.Connections is null || template.Bindings is null)
+        if (template.Components is not { Count: > 0 } || template.Connections is null || template.Bindings is null
+            || template.Faults is null)
         {
-            throw new SceneValidationException("模板必须包含组件，且 connections、bindings 不能为 null。");
+            throw new SceneValidationException("模板必须包含组件，且 connections、bindings、faults 不能为 null。");
         }
 
         HashSet<string> ids = new(StringComparer.Ordinal);

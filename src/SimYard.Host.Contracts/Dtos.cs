@@ -158,6 +158,7 @@ public sealed record SnapshotTagDto(
     string DisplayName,
     string Unit,
     string Access,
+    string Semantic,
     double Value,
     string Quality,
     double Min,
@@ -205,3 +206,35 @@ public sealed record WriteTagRequest(double Value);
 /// <param name="MqttPort">MQTT 端口。</param>
 public sealed record RunEndpointsDto(
     string Host, int Port, int UnitId, string MqttHost, int MqttPort, string MqttTopicPrefix);
+
+/// <summary>注入故障的请求。</summary>
+/// <param name="ComponentId">组件 Id。</param>
+/// <param name="TagName">点位名。必须是该组件的测量点位。</param>
+/// <param name="Kind">故障种类：<c>offline</c> / <c>stuck</c> / <c>drift</c> / <c>noise</c>。</param>
+/// <param name="Magnitude">幅度。漂移为每秒偏差，噪声为标准差。</param>
+/// <param name="DurationSeconds">持续时长（秒）。缺省表示直到实例停止。</param>
+/// <param name="Seed">噪声随机种子。缺省按组件与点位派生。</param>
+public sealed record FaultInjectionRequest(
+    string ComponentId,
+    string TagName,
+    string Kind,
+    double Magnitude = 0,
+    double? DurationSeconds = null,
+    ulong Seed = 0);
+
+/// <summary>当前生效或已登记的故障规则。</summary>
+/// <param name="ComponentId">组件 Id。</param>
+/// <param name="TagName">点位名。</param>
+/// <param name="Kind">故障种类。</param>
+/// <param name="StartSeconds">生效时刻，仿真起点后的秒数。</param>
+/// <param name="EndSeconds">失效时刻。</param>
+/// <param name="Magnitude">幅度。</param>
+/// <param name="InjectedAtSeconds">注入时刻的仿真秒数。模板声明的故障为 0。</param>
+public sealed record FaultDto(
+    string ComponentId,
+    string TagName,
+    string Kind,
+    double StartSeconds,
+    double EndSeconds,
+    double Magnitude,
+    double InjectedAtSeconds);

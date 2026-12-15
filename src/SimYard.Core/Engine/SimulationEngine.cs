@@ -26,6 +26,10 @@ public sealed class SimulationEngine
     private readonly Dictionary<string, DateTimeOffset> _tagTimestamps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, double>> _tagValuesByComponent = new(StringComparer.Ordinal);
 
+    // 「组件 + 目标点位」到镜像点位清单的对照。千台阵列每次写点都要同步质量，
+    // 线性扫全部点位定义会退化，这里按目标点位建索引。
+    private readonly Dictionary<(string ComponentId, string TagName), List<string>> _qualityMirrors = new();
+
     private readonly Dictionary<string, Dictionary<string, double>> _parameters = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, double>> _inputs = new(StringComparer.Ordinal);
     private readonly Dictionary<(string ComponentId, string Port), double> _published = [];
@@ -33,6 +37,30 @@ public sealed class SimulationEngine
 
     private readonly List<TagState> _changedTags = [];
     private readonly List<(string EventId, string ComponentId, string TagName)> _events = [];
+    private readonly List<FaultState> _faults = [];
+
+    /// <summary>故障的运行态。噪声要用自己的随机流，否则规则一多就互相干扰。</summary>
+    private sealed class FaultState(FaultRule rule)
+    {
+        public FaultRule Rule { get; } = rule;
+
+        public DeterministicRandom Random { get; } = new(rule.Seed == 0 ? DeriveSeed(rule) : rule.Seed);
+
+        /// <summary>上一轮是否生效。用于判断是否要发故障开始或结束事件。</summary>
+        public bool Active { get; set; }
+
+        /// <summary>种子没给时按组件与点位派生，保证同一条规则在任何机器上取到同一串噪声。</summary>
+        private static ulong DeriveSeed(FaultRule rule)
+        {
+            ulong hash = 1469598103934665603UL;
+            foreach (char c in rule.ComponentId + "." + rule.TagName)
+            {
+                hash = (hash ^ c) * 1099511628211UL;
+            }
+
+            return hash == 0 ? 1UL : hash;
+        }
+    }
 
     /// <summary>仿真步提交后在锁外发出。不含未来计划，事件订阅方不得阻塞步进。</summary>
     public event Action<SimulationEvent>? EventOccurred;
@@ -51,6 +79,82 @@ public sealed class SimulationEngine
 
     /// <summary>已推进的步数。</summary>
     public long StepCount { get; private set; }
+
+    /// <summary>仿真起点后已经过的秒数。故障时间窗以它为准，不用墙钟。</summary>
+    public double ElapsedSeconds => StepCount * StepSeconds;
+
+    /// <summary>
+    /// 当前正在推进的那一步对应的时刻。
+    /// </summary>
+    /// <remarks>
+    /// 组件在 ComputeOutputs 里写点位时，这一步还没算完。
+    /// 故障的生效与失效都按这个时刻判断，否则「45 秒停测」会差一步。
+    /// </remarks>
+    private double CurrentStepSeconds => (StepCount + 1) * StepSeconds;
+
+    /// <summary>当前生效的故障规则。运行时会变化，读取要加锁。</summary>
+    public IReadOnlyList<FaultRule> Faults
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _faults.Select(state => state.Rule).ToList();
+            }
+        }
+    }
+
+    /// <summary>加一条故障规则。重复加同一条规则不会叠加两层效果。</summary>
+    public void AddFault(FaultRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        ArgumentException.ThrowIfNullOrWhiteSpace(rule.ComponentId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(rule.TagName);
+        if (!double.IsFinite(rule.StartSeconds) || !double.IsFinite(rule.EndSeconds)
+            || rule.StartSeconds < 0 || rule.EndSeconds < rule.StartSeconds)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rule), "故障的时间窗无效。");
+        }
+
+        if (!double.IsFinite(rule.Magnitude))
+        {
+            throw new ArgumentOutOfRangeException(nameof(rule), "故障幅度必须是有限值。");
+        }
+
+        lock (_gate)
+        {
+            if (!_tagDefinitions.TryGetValue(Key(rule.ComponentId, rule.TagName), out Tag? tag))
+            {
+                throw new InvalidOperationException($"故障指向了不存在的点位：{rule.ComponentId}.{rule.TagName}");
+            }
+
+            if (!tag.IsMeasurement)
+            {
+                // 给定值与状态量不承载故障：否则「停测」会把风机的启停命令也冻住，
+                // 学生看到的现象和真实设备对不上。
+                throw new InvalidOperationException($"点位 {rule.ComponentId}.{rule.TagName} 不是测量值，不能施加故障。");
+            }
+
+            if (_faults.Any(state => state.Rule == rule))
+            {
+                return;
+            }
+
+            _faults.Add(new FaultState(rule));
+        }
+    }
+
+    /// <summary>撤掉某个组件某点位的全部故障。返回是否确实撤掉了。</summary>
+    public bool ClearFaults(string componentId, string tagName)
+    {
+        lock (_gate)
+        {
+            int removed = _faults.RemoveAll(state =>
+                state.Rule.ComponentId.Equals(componentId, StringComparison.Ordinal)
+                && state.Rule.TagName.Equals(tagName, StringComparison.Ordinal));
+            return removed > 0;
+        }
+    }
 
     /// <summary>场景内的组件。</summary>
     public IReadOnlyList<IComponent> Components => _components;
@@ -345,6 +449,9 @@ public sealed class SimulationEngine
         {
             changed = [];
 
+            // 故障状态先推进：组件在本步写点位时，规则是否生效已经确定。
+            AdvanceFaults();
+
             foreach (var component in _components)
             {
                 component.ComputeOutputs(StepSeconds);
@@ -432,6 +539,18 @@ public sealed class SimulationEngine
     internal void DeclareTag(string componentId, Tag tag, double initialValue = 0)
     {
         _tagDefinitions[Key(componentId, tag.Name)] = tag;
+        if (tag.IsQualityMirror && !string.IsNullOrEmpty(tag.QualityMirrorOf))
+        {
+            // 镜像点跟随目标点位的质量。目标点位由同一组件声明，声明顺序不影响结果。
+            List<string> mirrors = _qualityMirrors.GetValueOrDefault((componentId, tag.QualityMirrorOf)) ?? [];
+            if (!mirrors.Contains(tag.Name, StringComparer.Ordinal))
+            {
+                mirrors.Add(tag.Name);
+            }
+
+            _qualityMirrors[(componentId, tag.QualityMirrorOf)] = mirrors;
+        }
+
         SetTagValue(componentId, tag.Name, initialValue, tag.InitialQuality);
     }
 
@@ -459,6 +578,33 @@ public sealed class SimulationEngine
         _tagQualities[key] = TagQuality.Bad;
         _changedTags.Add(new TagState(componentId, tagName, _tagValuesByComponent[componentId][tagName],
             TagQuality.Bad, _tagTimestamps[key]));
+        SyncQualityMirrors(componentId, tagName, TagQuality.Bad);
+    }
+
+    /// <summary>
+    /// 把质量同步到镜像点位。
+    /// </summary>
+    /// <remarks>
+    /// 有些仪表把质量做成独立数值点，好让寄存器客户端能读到。
+    /// 内核替设备维护这个点：目标点位的质量变了，镜像点跟着变。
+    /// 设备类型不必各自实现一遍质量同步，也不会出现两边不一致。
+    /// </remarks>
+    private void SyncQualityMirrors(string componentId, string tagName, TagQuality quality)
+    {
+        if (!_qualityMirrors.TryGetValue((componentId, tagName), out List<string>? mirrors))
+        {
+            return;
+        }
+
+        // 镜像点的数值就是质量码：0 正常、1 坏、2 未就绪。
+        double code = (int)quality;
+        foreach (string mirror in mirrors)
+        {
+            if (SetTagValue(componentId, mirror, code, TagQuality.Good) is TagState changed)
+            {
+                _changedTags.Add(changed);
+            }
+        }
     }
 
     internal void WriteTag(string componentId, string tagName, double value)
@@ -484,11 +630,93 @@ public sealed class SimulationEngine
             quality = TagQuality.Bad;
         }
 
+        // 故障在内核统一施加：设备类型不必各自实现停测、漂移与噪声。
+        if (tag.IsMeasurement && _faults.Count > 0)
+        {
+            ApplyFaults(componentId, tagName, ref value, ref quality, out bool dropped);
+            if (dropped)
+            {
+                // 断线与卡滞都保留最后一次有效值与采样时刻。质量在故障生效时已经置好。
+                return;
+            }
+        }
+
         if (SetTagValue(componentId, tagName, value, quality) is TagState changed)
         {
             _changedTags.Add(changed);
         }
+
+        SyncQualityMirrors(componentId, tagName, quality);
     }
+
+    /// <summary>按生效中的故障规则修正测量值。断线与卡滞返回 dropped=true，表示不要落值。</summary>
+    private void ApplyFaults(string componentId, string tagName, ref double value, ref TagQuality quality, out bool dropped)
+    {
+        dropped = false;
+        double stepTime = CurrentStepSeconds;
+        foreach (FaultState state in _faults)
+        {
+            FaultRule rule = state.Rule;
+            if (!rule.ComponentId.Equals(componentId, StringComparison.Ordinal)
+                || !rule.TagName.Equals(tagName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!state.Active)
+            {
+                continue;
+            }
+
+            switch (rule.Kind)
+            {
+                case FaultKind.Offline:
+                case FaultKind.Stuck:
+                    // 值不再更新：保留最后一次有效值与采样时刻。
+                    dropped = true;
+                    break;
+                case FaultKind.Drift:
+                    value += rule.Magnitude * (stepTime - rule.StartSeconds);
+                    break;
+                case FaultKind.Noise:
+                    value += state.Random.NextGaussian(rule.Magnitude);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 推进故障状态机。生效与失效都发生在确定的步上，不依赖设备何时写点位。
+    /// </summary>
+    private void AdvanceFaults()
+    {
+        double stepTime = CurrentStepSeconds;
+        foreach (FaultState state in _faults)
+        {
+            FaultRule rule = state.Rule;
+            bool active = stepTime >= rule.StartSeconds && stepTime < rule.EndSeconds;
+            if (active == state.Active)
+            {
+                continue;
+            }
+
+            state.Active = active;
+            if (active)
+            {
+                _events.Add(($"fault.{rule.Kind.ToString().ToLowerInvariant()}", rule.ComponentId, rule.TagName));
+                if (rule.Kind == FaultKind.Offline)
+                {
+                    // 断线即刻置坏质量：学生不必等到下一次采样才发现读数陈旧。
+                    MarkUnavailable(rule.ComponentId, rule.TagName);
+                }
+            }
+            else
+            {
+                _events.Add(("fault.cleared", rule.ComponentId, rule.TagName));
+            }
+        }
+    }
+
 
     /// <summary>每次有效刷新更新时间戳；仅在值或质量改变时产生变更事件。</summary>
     private TagState? SetTagValue(string componentId, string tagName, double value, TagQuality quality = TagQuality.Good)

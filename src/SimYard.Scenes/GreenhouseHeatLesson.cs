@@ -42,8 +42,14 @@ public static partial class GreenhouseTemplate
         template.Connections.Add(new() { From = "window.heatActive", To = "th3.heatActive" });
         window.Parameters["overheatCelsius"] = OverheatThresholdCelsius;
 
-        vent.Parameters["outageStartSeconds"] = 45;
-        vent.Parameters["outageEndSeconds"] = 65;
+        // 近风口探头在 45~65 秒停测。故障由内核统一施加，与设备类型无关：
+        // 换一种传感器（pH、压力）声明同样的故障即可，行为完全一致。
+        vent.Parameters["exposeQualityPoint"] = 1;
+        template.Faults.Add(new()
+        {
+            Component = "th2", Tag = "temperature", Kind = "offline",
+            StartSeconds = 45, EndSeconds = 65,
+        });
         template.Bindings.Add(new() { Component = "th2", Tag = "quality", Address = 6 });
         return template;
     }
@@ -53,6 +59,6 @@ public static partial class GreenhouseTemplate
     public static bool IsHeatLesson(SceneTemplate template) =>
         template.Components.Any(c => c.Id == "window" && c.Parameters.ContainsKey("pulseWatts"))
         && template.Components.Any(c => c.Id == "th3" && c.Parameters.ContainsKey("overheatCelsius"))
-        && template.Components.Any(c => c.Id == "th2" && c.Parameters.ContainsKey("outageStartSeconds"))
+        && template.Faults.Any(f => f.Component == "th2" && f.Tag == "temperature")
         && template.Bindings.Any(b => b.Component == "th2" && b.Tag == "quality");
 }

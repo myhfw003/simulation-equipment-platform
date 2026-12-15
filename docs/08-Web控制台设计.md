@@ -343,7 +343,7 @@ M2 要补的：
 画布要画端口，就得知道每个组件类型有哪些端口、参数怎么填、点位有哪些。**必须由后端提供**，前端不硬编码——两处一漂移，画布就会连错线。
 
 ```
-GET /api/component-types        # 待做
+GET /api/component-types        # 已交付（后端）
 ```
 
 响应（每个已注册类型一项）：
@@ -353,18 +353,19 @@ GET /api/component-types        # 待做
   {
     "type": "TempHumiditySensor",
     "displayName": "温湿度变送器",
-    "shortName": "th",
-    "kind": "device",
-    "icon": "thermometer",
-    "inputs": [ { "name": "temperature", "displayName": "温度", "dataType": "number" } ],
-    "outputs": [],
+    "category": "传感器",
+    "ports": [
+      { "name": "temperature", "direction": "In", "kind": "Analog" },
+      { "name": "humidity", "direction": "In", "kind": "Analog" }
+    ],
     "parameters": [
-      { "name": "sampleSeconds", "displayName": "采样周期", "dataType": "number",
-        "required": true, "default": 1, "min": 0.1, "max": 60, "unit": "s" }
+      { "name": "sampleSeconds", "displayName": "采样周期", "kind": "number",
+        "unit": "s", "default": 1, "min": 0.1, "max": 86400, "options": [], "description": "" }
     ],
     "tags": [
-      { "name": "temperature", "displayName": "温度", "access": "Read", "dataType": "Int16",
-        "min": -40, "max": 80, "scale": 0.1, "offset": 0, "unit": "℃", "widget": "number" }
+      { "name": "temperature", "displayName": "温度", "semantic": "Measurement",
+        "access": "Read", "dataType": "Int16", "unit": "℃",
+        "min": -40, "max": 80, "scale": 0.1, "offset": 0 }
     ]
   }
 ]
@@ -374,14 +375,21 @@ GET /api/component-types        # 待做
 
 | 字段 | 说明 |
 | --- | --- |
-| `kind` | `device`（持有点位）或 `process`（无点位，`tags` 为空数组） |
-| 端口 `dataType` | `number` / `bool`（端口只有数值与布尔两类） |
-| 参数 `dataType` | `number` / `bool`；`required` 表示模板里必须给出 |
+| `category` | 传感器 / 执行器 / 过程 / 其他，界面按它分组 |
+| 端口 `direction` | 内核 `PortDirection`：`In` / `Out` |
+| 端口 `kind` | 内核 `PortKind`：`Analog` / `Digital` / `Enum` |
+| 参数 `kind` | `number` / `enum` / `text` |
+| 点位 `semantic` | 内核 `TagSemantic`：`Measurement` / `Setpoint` / `Status` / `Quality`。测量值才承载故障 |
 | 点位 `dataType` | 内核 `Tag.DataType`：`Bool` / `Int16` / `UInt16` / `Int32` / `UInt32` / `Float32` / `Float64` |
 | 点位 `access` | 内核 `Tag.Access`：`Read` / `Write` / `ReadWrite` |
-| 点位 `widget` | 可写点位的控件提示：`switch` / `slider` / `number` |
 
-实现前提：端口、参数、点位的定义目前写在 `GreenhouseTemplate.CreateBuilder()` 与各组件里，要抽成一份可查询的注册表。可参照已有的两处派生逻辑：运行期的 `MqttDeviceBindings.For(engine)`（从引擎快照派生设备）与 `WiringSheet.From`（从运行实例反投影映射）——它们说明「元数据从哪来」已有两个可用来源：编辑期从**组件类型注册表**，运行期从**引擎实例**。
+**元数据从哪来**：端口与点位取自实际构建出来的组件实例与引擎里已声明的点位，不另写一份描述；
+显示名、分类与参数范围由设备作者登记（`DeviceTypeSpec`），但不重复写。
+这样设备改了端口或点位，画布上的元数据自动跟着变，不会两处漂移。
+设计依据见 [设备抽象与故障注入设计 §6](./12-设备抽象与故障注入设计.md)。
+
+**尚未交付的前端侧字段**：`shortName`（组件 Id 简称）、`icon`（图标）、点位 `widget`（控件提示）。
+这些属于界面表现，前端自己定即可，不进后端契约。
 
 ### 5.4 画布交互规则
 
@@ -518,7 +526,7 @@ GET    /api/admin/audit                      审计（最近 200 条）
 
 | 接口 | 用途 | 期次 |
 | --- | --- | --- |
-| `GET /api/component-types` | 组件类型元数据（画布与绑定表前提） | M2b |
+| `GET /api/component-types` | 组件类型元数据（画布与绑定表前提） | **已交付（后端）** |
 | `POST /api/scene-templates/{id}/validate` 与 `POST /api/scene-templates/validate` | 服务端校验（V1~V11） | M2b |
 | `GET /api/runs/{id}/snapshot` | 全量点位当前值 + 组件清单 + 时钟状态 | **已完成** |
 | `POST /api/runs/{id}/pause` `/resume` `/step` | 时钟控制（单步仅暂停时可用；接口等这一步走完再返回） | **已完成** |
@@ -604,8 +612,9 @@ web/src/
 - **PR #1**：发课 / 领取 / 接线单 / 点表 / 证据与复核 / 前端五页 / 部署文件 / CI / 互操作加固 / 千点验收工具。
 - **D1 教师巡视**：`GET /api/runs` 与实例详情对教师、管理员开放，凭据与接线单仍只给归属者；三项集成测试覆盖。
 - **M2a-1 控制台外壳**：react-router 路由表与未登录跳转、按角色的顶栏菜单、工作台页、实例列表页（教师可按归属筛选）、模板清单页、错误边界与占位页；PR 的四个组件按业务切分搬进 `features/`。
+- **设备抽象与故障注入**：内核统一故障模型（断线 / 卡滞 / 漂移 / 噪声）、场景模板的剧本式声明、运行时注入接口、点位语义角色、质量镜像点、设备类型元数据接口。设计与扩展边界见 [设备抽象与故障注入设计](./12-设备抽象与故障注入设计.md)。
 
-后端测试 182 项全绿，前端构建通过。
+后端测试 203 项全绿，前端构建通过。
 
 ### 11.2 待做
 
