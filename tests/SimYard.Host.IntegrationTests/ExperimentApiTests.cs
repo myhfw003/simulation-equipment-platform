@@ -169,17 +169,35 @@ public sealed class ExperimentApiTests
     private static async Task<Detail> ReadAsync(HttpClient client, string path) =>
         (await client.GetFromJsonAsync<Detail>(path))!;
 
+    /// <summary>
+    /// 等后台仿真推进到期望的仿真时刻与事件数。
+    /// </summary>
+    /// <remarks>
+    /// 整仓并行跑时后台推进可能落后，等待要给足时间；超时时要报出当时读到了什么，
+    /// 而不是甩一个取消异常让人猜。
+    /// </remarks>
     private static async Task<Detail> WaitAsync(HttpClient client, string path, double elapsed, int events)
     {
-        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
-        while (true)
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
+        Detail? latest = null;
+        try
         {
-            Detail detail = await ReadAsync(client, path);
-            if (detail.ElapsedSeconds == elapsed && detail.Events.Length == events)
+            while (true)
             {
-                return detail;
+                latest = await ReadAsync(client, path);
+                if (latest.ElapsedSeconds == elapsed && latest.Events.Length == events)
+                {
+                    return latest;
+                }
+                await Task.Delay(20, timeout.Token);
             }
-            await Task.Delay(20, timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            Assert.Fail(
+                $"等待仿真推进到 {elapsed} 秒、{events} 条事件超时；最后一次读到 " +
+                $"elapsed={latest?.ElapsedSeconds}、events={latest?.Events.Length}。");
+            throw;
         }
     }
 
