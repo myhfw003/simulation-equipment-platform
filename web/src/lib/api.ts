@@ -1,5 +1,35 @@
 export type User = { userName: string; displayName: string; role: 'Admin' | 'Teacher' | 'Student' };
-export type Template = { id: number; name: string; ownerId: string };
+export type Template = {
+  id: number; name: string; ownerId: string;
+  schemaVersion: number; isPublic: boolean; updatedAt: string;
+};
+
+/** 模板里的一个组件。参数值都是数值，枚举参数按下标传入。 */
+export type TemplateComponent = { id: string; type: string; parameters: Record<string, number> };
+/** 组件之间的一条连线，格式「组件Id.端口名」。 */
+export type TemplateConnection = { from: string; to: string };
+/** 点位与 Modbus 寄存器的绑定。 */
+export type TemplateBinding = {
+  component: string; tag: string; area: string; address: number; order: string; base: number;
+};
+/** 声明式故障。 */
+export type TemplateFault = {
+  component: string; tag: string; kind: string;
+  startSeconds: number; endSeconds: number | null; magnitude: number; seed: number;
+};
+export type Outdoor = {
+  mode: string; temperature: number; light: number; humidity: number; co2: number;
+  meanTemperature: number; temperatureAmplitude: number; peakLight: number;
+};
+/** 场景模板的完整内容。与后端 SceneTemplate 一一对应。 */
+export type SceneTemplate = {
+  schemaVersion: number; name: string; stepSeconds: number; startTime: string;
+  outdoor: Outdoor;
+  components: TemplateComponent[];
+  connections: TemplateConnection[];
+  bindings: TemplateBinding[];
+  faults: TemplateFault[];
+};
 export type Lesson = {
   experimentKind: 'heat' | null;
   id: number; title: string; instructions: string; ownerId: string;
@@ -70,7 +100,7 @@ export type DeviceTag = {
   min: number; max: number; scale: number; offset: number;
 };
 export type DeviceParameter = {
-  name: string; displayName: string; kind: 'number' | 'enum' | 'text';
+  name: string; displayName: string; kind: 'number' | 'enum';
   unit: string;
   // 默认值按类型分开：数值看 defaultNumber，枚举与文本看 defaultText。
   // 枚举的默认值是选项本身，不是选项下标。
@@ -148,6 +178,12 @@ export function createApi(expire: () => void) {
   return {
     logout: () => send('/auth/logout', 'POST'),
     templates: () => send('/scene-templates').then(json<Template[]>),
+    // 模板的完整内容：组件、参数、连线、寄存器绑定与故障声明。
+    template: (id: number) => send('/scene-templates/' + id).then(json<SceneTemplate>),
+    createTemplate: (data: SceneTemplate) => send('/scene-templates', 'POST', data).then(json<Template>),
+    updateTemplate: (id: number, data: SceneTemplate) =>
+      send('/scene-templates/' + id, 'PUT', data).then(json<Template>),
+    deleteTemplate: (id: number) => send('/scene-templates/' + id, 'DELETE'),
     lessons: () => send('/lessons').then(json<Lesson[]>),
     publish: (data: Publication) => send('/lessons', 'POST', data).then(json<Lesson>),
     claim: (id: number) => send('/lessons/' + id + '/claim', 'POST').then(json<Claim>),

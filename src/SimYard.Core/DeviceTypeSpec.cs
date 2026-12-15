@@ -25,6 +25,11 @@ public sealed class DeviceTypeSpec
 }
 
 /// <summary>便捷构造参数描述。</summary>
+/// <remarks>
+/// 参数值一律是数值：模板里的组件参数按数值存，界面、模板 JSON 与设备读取用的是同一份。
+/// 枚举参数的选项因此必须能写成数字（如 <c>["0", "1"]</c>），这样选项与参数值一一对应，
+/// 不会出现「界面上选的是 on，模板里存的是下标」这种错位。
+/// </remarks>
 public static class DeviceParameter
 {
     /// <summary>数值参数。</summary>
@@ -41,7 +46,7 @@ public static class DeviceParameter
     /// <summary>枚举参数。</summary>
     /// <param name="name">参数名。</param>
     /// <param name="displayName">显示名。</param>
-    /// <param name="options">可选值。</param>
+    /// <param name="options">可选值。每一项都必须能写成数字。</param>
     /// <param name="defaultIndex">默认选项的下标。取到的选项文本才是对外的默认值。</param>
     /// <param name="description">说明。</param>
     public static DeviceParameterDescriptor Choice(
@@ -57,15 +62,18 @@ public static class DeviceParameter
                 nameof(defaultIndex), defaultIndex, $"枚举参数 {name} 的默认下标超出选项范围。");
         }
 
+        foreach (string option in options)
+        {
+            if (!double.TryParse(option, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double value)
+                || !double.IsFinite(value))
+            {
+                throw new ArgumentException(
+                    $"枚举参数 {name} 的选项必须是数字（模板里的参数按数值存）：{option}。", nameof(options));
+            }
+        }
+
         return new(name, displayName, DeviceParameterKind.Enum, "", null, options[defaultIndex],
             null, null, options, description);
     }
-
-    /// <summary>文本参数。</summary>
-    public static DeviceParameterDescriptor Text(
-        string name,
-        string displayName,
-        string defaultText = "",
-        string description = "") =>
-        new(name, displayName, DeviceParameterKind.Text, "", null, defaultText, null, null, [], description);
 }

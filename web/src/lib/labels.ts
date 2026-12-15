@@ -18,7 +18,7 @@ export const DIRECTION_LABEL: Record<string, string> = {
 };
 
 export const PARAMETER_KIND_LABEL: Record<string, string> = {
-  number: '数值', enum: '枚举', text: '文本',
+  number: '数值', enum: '枚举',
 };
 
 export function label(table: Record<string, string>, value: string) {

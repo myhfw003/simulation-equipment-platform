@@ -78,7 +78,10 @@ public sealed record DeviceParameterDescriptor(
     IReadOnlyList<string> Options,
     string Description);
 
-/// <summary>参数类型。数值参数用 <c>number</c>，枚举用 <c>enum</c>，文本用 <c>text</c>。</summary>
+/// <summary>参数类型。数值参数用 <c>number</c>，枚举用 <c>enum</c>。</summary>
+/// <remarks>
+/// 只有这两种：模板里的组件参数按数值存，枚举的选项因此必须能写成数字。
+/// </remarks>
 public static class DeviceParameterKind
 {
     /// <summary>数值参数。</summary>
@@ -86,7 +89,4 @@ public static class DeviceParameterKind
 
     /// <summary>枚举参数。</summary>
     public const string Enum = "enum";
-
-    /// <summary>文本参数。</summary>
-    public const string Text = "text";
 }

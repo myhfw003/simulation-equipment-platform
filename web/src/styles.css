@@ -214,3 +214,15 @@ label.inline select { width: auto; }
 .groupTitle { margin: 6px 0 12px; }
 .deviceType h3 { margin: 20px 0 6px; }
 .deviceType table.tags { margin-top: 0; }
+
+/* 模板编辑器：基本信息、组件参数、连线、绑定与故障声明。 */
+.editor { display: grid; gap: 24px; margin-bottom: 32px; }
+.editor .sectionTitle { min-height: 0; }
+.editor h2 { margin-bottom: 12px; }
+.paramGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px 18px; }
+.paramGrid label { font-weight: 600; }
+.editorRow { padding: 14px 0; border-top: 1px solid var(--line); }
+.editorRow:first-of-type { border-top: 0; }
+.editorRow .row { margin-bottom: 10px; }
+.editor label.inline input, .editor label.inline select { width: auto; min-width: 140px; }
+.editor input.mono { font-family: 'Cascadia Mono', Consolas, monospace; }

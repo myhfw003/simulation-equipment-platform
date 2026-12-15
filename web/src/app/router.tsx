@@ -7,7 +7,7 @@ import { WorkbenchPage } from '../features/home/WorkbenchPage';
 import { LessonsRoute } from '../features/lessons/LessonsPage';
 import { RunRoute } from '../features/runs/RunPage';
 import { RunsListPage } from '../features/runs/RunsListPage';
-import { TemplatesPage } from '../features/templates/TemplatesPage';
+import { TemplateEditorRoute, TemplatesPage } from '../features/templates/TemplatesPage';
 import { Placeholder } from '../components/common/Placeholder';
 import { DevicesPage } from '../features/devices/DevicesPage';
 
@@ -33,6 +33,8 @@ export const router = createBrowserRouter([
       { path: '/runs', element: <RunsListPage /> },
       { path: '/runs/:runId', element: <RunRoute /> },
       { path: '/templates', element: <TemplatesPage /> },
+      { path: '/templates/new', element: <TemplateEditorRoute /> },
+      { path: '/templates/:templateId', element: <TemplateEditorRoute /> },
       { path: '/devices', element: <DevicesPage /> },
       { path: '/class', element: <Placeholder title="课堂总览"
         plan="按归属巡视各组状态、批量发布并分配课次。M2b 交付。" /> },
