@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Api, FaultKind, Snapshot, SnapshotTag } from '../../lib/api';
+import { useEffect, useState } from 'react';
+import type { Api, FaultKind, SnapshotTag } from '../../lib/api';
 import { SEMANTIC_LABEL, label } from '../../lib/labels';
 import { useAuth } from '../../app/auth';
 import { useAction, useLoad } from '../../components/common/feedback';
 import { TrendPanel, type TrendSample } from './TrendPanel';
+import { useRunStream } from './useRunStream';
 
 const SPEEDS = [0.1, 0.5, 1, 2, 5, 10, 30, 60];
 
@@ -139,10 +140,7 @@ function FaultPanel({ api, runId, tags }: { api: Api; runId: string; tags: Snaps
 export function RunConsole({ api, runId }: { api: Api; runId: string }) {
   const { user } = useAuth();
   const action = useAction();
-  const [snapshot, setSnapshot] = useState<Snapshot>();
   const [history, setHistory] = useState<TrendSample[]>([]);
-  const [error, setError] = useState('');
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   // 归属关系决定能做什么：写入与时钟归归属者，故障注入教师对任何实例都能做。
   const detail = useLoad(() => api.detail(runId));
@@ -151,33 +149,25 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
   const canControl = isOwner;
   const canInject = isTeacher || isOwner;
 
-  const load = useCallback(async () => {
-    try {
-      const next = await api.snapshot(runId);
-      setSnapshot(next);
-      setError('');
-      // 趋势用的采样缓冲：仿真时刻没推进就不重复采（暂停时曲线也不该动）。
-      setHistory(previous => {
-        const last = previous[previous.length - 1];
-        if (last && last.elapsed === next.elapsedSeconds) return previous;
-        const sample: TrendSample = {
-          elapsed: next.elapsedSeconds,
-          values: new Map(next.tags.map(tag => [tag.componentId + '.' + tag.tagName, tag.value])),
-        };
-        const grown = [...previous, sample];
-        return grown.length > 300 ? grown.slice(grown.length - 300) : grown;
-      });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '读取快照失败。');
-    }
-  }, [api, runId]);
+  // 实时数据：走 SignalR，连不上就退回轮询。
+  const stream = useRunStream(api, runId);
+  const snapshot = stream.snapshot;
+  const error = stream.error;
 
-  // 轮询：暂停时不必频繁刷新，但状态变化要立刻反映，所以仍然定时拉取。
+  // 趋势用的采样缓冲：仿真时刻没推进就不重复采（暂停时曲线也不该动）。
   useEffect(() => {
-    void load();
-    timer.current = setInterval(() => { void load(); }, 1000);
-    return () => { if (timer.current) clearInterval(timer.current); };
-  }, [load]);
+    if (!snapshot) return;
+    setHistory(previous => {
+      const last = previous[previous.length - 1];
+      if (last && last.elapsed === snapshot.elapsedSeconds) return previous;
+      const sample: TrendSample = {
+        elapsed: snapshot.elapsedSeconds,
+        values: new Map(snapshot.tags.map(tag => [tag.componentId + '.' + tag.tagName, tag.value])),
+      };
+      const grown = [...previous, sample];
+      return grown.length > 300 ? grown.slice(grown.length - 300) : grown;
+    });
+  }, [snapshot]);
 
   const components = snapshot?.components ?? [];
   const tags = snapshot?.tags ?? [];
@@ -200,12 +190,12 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
       </div>
       <div className="buttons">
         {snapshot?.paused
-          ? <button className="primary" onClick={() => void action.run(async () => { await api.resume(runId); await load(); })}>继续</button>
-          : <button onClick={() => void action.run(async () => { await api.pause(runId); await load(); })}>暂停</button>}
+          ? <button className="primary" onClick={() => void action.run(async () => { await api.resume(runId); })}>继续</button>
+          : <button onClick={() => void action.run(async () => { await api.pause(runId); })}>暂停</button>}
         <button
           disabled={!snapshot?.paused}
           title={snapshot?.paused ? undefined : '先暂停再单步'}
-          onClick={() => void action.run(async () => { await api.step(runId, 1); await load(); })}>
+          onClick={() => void action.run(async () => { await api.step(runId, 1); })}>
           单步
         </button>
         <label className="inline">
@@ -214,7 +204,6 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
             value={snapshot?.speed ?? 1}
             onChange={event => void action.run(async () => {
               await api.speed(runId, Number(event.target.value));
-              await load();
             })}>
             {SPEEDS.map(speed => <option key={speed} value={speed}>{speed}×</option>)}
           </select>
@@ -235,7 +224,10 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
 
     <div className="panel">
       <div className="sectionTitle"><h2>点位</h2>
-        <button className="plain" onClick={() => void load()}>刷新</button>
+        <span className="muted">
+          {stream.live ? '实时推送中' : '轮询中'}
+          {stream.degraded && '（实时通道未连上：数据每秒刷新一次）'}
+        </span>
       </div>
       {error && <p role="alert">{error}</p>}
       {!snapshot ? <p className="muted">正在读取…</p> : components.length === 0

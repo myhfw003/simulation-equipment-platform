@@ -239,3 +239,57 @@ public sealed record FaultDto(
     double EndSeconds,
     double Magnitude,
     double InjectedAtSeconds);
+
+/// <summary>实时推送：一个点位的当前值。</summary>
+/// <param name="ComponentId">组件 Id。</param>
+/// <param name="TagName">点位名。</param>
+/// <param name="Value">工程值。</param>
+/// <param name="Quality">质量戳：Good / Bad / Uncertain。</param>
+/// <param name="Timestamp">最近更新的仿真时刻。</param>
+public sealed record TagStateDto(
+    string ComponentId,
+    string TagName,
+    double Value,
+    string Quality,
+    DateTimeOffset Timestamp);
+
+/// <summary>实时推送：点位增量。一批里的点位是同一个推送间隔内变化的。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="SimTime">推送时刻的仿真时刻。</param>
+/// <param name="ElapsedSeconds">已推进的仿真时长（秒）。</param>
+/// <param name="Tags">变化的点位。</param>
+public sealed record TagsChangedDto(
+    string RunId,
+    DateTimeOffset SimTime,
+    double ElapsedSeconds,
+    IReadOnlyList<TagStateDto> Tags);
+
+/// <summary>实时推送：时钟与实例状态。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="State">实例状态。</param>
+/// <param name="Speed">倍速。</param>
+/// <param name="Paused">时钟是否暂停。</param>
+/// <param name="SimTime">当前仿真时刻。</param>
+/// <param name="ElapsedSeconds">已推进的仿真时长（秒）。</param>
+public sealed record RunStateChangedDto(
+    string RunId,
+    string State,
+    double Speed,
+    bool Paused,
+    DateTimeOffset SimTime,
+    double ElapsedSeconds);
+
+/// <summary>实时推送：领域事件（故障发生、越阈、模式切换等）。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="Kind">事件种类。</param>
+/// <param name="ComponentId">组件 Id。</param>
+/// <param name="TagName">点位名。</param>
+/// <param name="StepCount">事件发生时的步数。</param>
+/// <param name="SimTime">事件发生时的仿真时刻。</param>
+public sealed record RunEventDto(
+    string RunId,
+    string Kind,
+    string ComponentId,
+    string TagName,
+    long StepCount,
+    DateTimeOffset SimTime);

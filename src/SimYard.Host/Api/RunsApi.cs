@@ -100,40 +100,8 @@ public static class RunsApi
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
-        IReadOnlyList<ComponentDto> components = run.Engine.Components
-            .OrderBy(component => component.Id, StringComparer.Ordinal)
-            .Select(component =>
-            {
-                string type = run.ComponentTypes.GetValueOrDefault(component.Id, "Component");
-                return new ComponentDto(component.Id, type, type);
-            })
-            .ToList();
-
-        IReadOnlyDictionary<string, Tag> definitions = run.Context.Tags;
-        IReadOnlyList<SnapshotTagDto> tags = run.Engine.Snapshot()
-            .OrderBy(state => state.ComponentId, StringComparer.Ordinal)
-            .ThenBy(state => state.TagName, StringComparer.Ordinal)
-            .Select(state =>
-            {
-                definitions.TryGetValue(state.ComponentId + "." + state.TagName, out Tag? definition);
-                return new SnapshotTagDto(
-                    state.ComponentId, state.TagName,
-                    definition?.DisplayName ?? state.TagName,
-                    definition?.Unit ?? string.Empty,
-                    definition?.Access.ToString() ?? "Read",
-                    // 语义角色决定哪些点位能承载故障：界面据此给注入目标，不按点位名猜。
-                    definition?.EffectiveSemantic.ToString() ?? "Measurement",
-                    state.Value, state.Quality.ToString(),
-                    definition?.Min ?? double.MinValue,
-                    definition?.Max ?? double.MaxValue,
-                    state.Timestamp);
-            })
-            .ToList();
-
         context.Response.Headers.CacheControl = "private, no-store";
-        return Results.Ok(new RunSnapshotDto(
-            run.Id, run.State.ToString(), run.Speed, run.IsPaused, run.ElapsedSeconds, run.Engine.SimTime,
-            run.Engine.StepSeconds, components, tags));
+        return Results.Ok(RunSnapshots.Build(run));
     }
 
     private static IResult Pause(string runId, HttpContext context, RunManager manager, AuditService audit)

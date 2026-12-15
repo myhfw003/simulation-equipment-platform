@@ -96,6 +96,9 @@ builder.Services.AddSingleton(services =>
 });
 builder.Services.AddHostedService(services => services.GetRequiredService<RunManager>());
 
+// 实时推送：订阅中的实例才挂引擎事件，没有订阅者时没有推送开销。
+builder.Services.AddSingleton<RunBroadcaster>();
+
 // 设备类型元数据：前端画布与参数表单据此渲染，不在前端硬编码设备清单。
 builder.Services.AddSingleton(_ => GreenhouseTemplate.CreateBuilder().DescribeTypes());
 

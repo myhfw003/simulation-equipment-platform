@@ -71,6 +71,20 @@ public class TestHostFactory : WebApplicationFactory<Program>
         return client;
     }
 
+    /// <summary>登录并返回会话 Cookie。给 SignalR 客户端用：它不走 HttpClient 的 Cookie 容器。</summary>
+    public async Task<string> LoginCookieAsync(string userName, string password)
+    {
+        var client = CreateClient(new WebApplicationFactoryClientOptions
+        {
+            HandleCookies = false,
+            AllowAutoRedirect = false,
+        });
+
+        var response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(userName, password));
+        response.EnsureSuccessStatusCode();
+        return response.Headers.GetValues("Set-Cookie").First().Split(';')[0];
+    }
+
     /// <summary>以管理员身份导入一个学生账号，返回登录名。</summary>
     public Task<string> ImportStudentAsync(string displayName = "学生", string password = "student123") =>
         ImportUserAsync(displayName, password, "student");
