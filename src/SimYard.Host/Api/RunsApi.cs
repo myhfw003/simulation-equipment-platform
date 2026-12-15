@@ -97,8 +97,19 @@ public static class RunsApi
             return Results.Unauthorized();
         }
 
-        var runs = manager.ListFor(owner).Select(ToDetail);
-        return Results.Ok(runs);
+        // 学生只看自己的实例；教师与管理员巡视全部实例，可用 owner 参数按归属筛选。
+        bool mayViewAll = CurrentUserResolver.Role(context) is { } role && LessonAccess.CanViewAllInstances(role);
+        IReadOnlyList<RunInstance> runs = mayViewAll ? manager.ListAll() : manager.ListFor(owner);
+        if (mayViewAll)
+        {
+            string? ownerFilter = context.Request.Query["owner"].FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(ownerFilter))
+            {
+                runs = runs.Where(run => run.OwnerId.Equals(ownerFilter, StringComparison.Ordinal)).ToList();
+            }
+        }
+
+        return Results.Ok(runs.Select(ToDetail));
     }
 
     private static IResult Get(string runId, HttpContext context, RunManager manager)
@@ -115,7 +126,9 @@ public static class RunsApi
             return Results.NotFound();
         }
 
-        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        // 教师与管理员可查看他人实例的状态，用于巡视与排障；凭据与接线单仍只给归属者。
+        bool mayViewAll = CurrentUserResolver.Role(context) is { } role && LessonAccess.CanViewAllInstances(role);
+        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal) && !mayViewAll)
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }

@@ -215,6 +215,18 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         }
     }
 
+    /// <summary>全部已发布实例，供教师巡视与管理员排障使用。</summary>
+    public IReadOnlyList<RunInstance> ListAll()
+    {
+        lock (_gate)
+        {
+            return _runs.Values
+                .Where(IsPublished)
+                .OrderBy(run => run.CreatedAt)
+                .ToList();
+        }
+    }
+
     /// <summary>只有实际停止的调用返回 true；其余调用不重复归还租约。</summary>
     public async Task<bool> StopAsync(string ownerId, string runId)
     {

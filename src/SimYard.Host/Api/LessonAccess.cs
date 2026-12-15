@@ -7,6 +7,12 @@ public static class LessonAccess
 {
     public static bool CanPublish(UserRole role) => role is UserRole.Teacher or UserRole.Admin;
 
+    /// <summary>
+    /// 教师与管理员可以巡视全部运行实例（需求规格 §3 的教师主路径含「巡视各组状态」）。
+    /// 这只是查看权：连接凭据、接线单、激活与写入仍只对归属者开放。
+    /// </summary>
+    public static bool CanViewAllInstances(UserRole role) => role is UserRole.Teacher or UserRole.Admin;
+
     public static bool CanClaim(UserRole role) => role == UserRole.Student;
 
     public static bool CanUseTemplate(string userName, SceneTemplateRecord template) =>
