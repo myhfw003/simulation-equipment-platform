@@ -1,9 +1,11 @@
+import { useNavigate, useParams } from 'react-router';
+import { useAuth } from '../../app/auth';
 import { useCallback, useEffect, useState } from 'react';
-import type { Api, User, Connection } from './api/client';
-import type { Selection } from './Lessons';
-import { HeatGuide } from './Experiment';
-import { PointSheet } from './PointSheet';
-import { Loading, Version, useAction, useLoad } from './ui';
+import type { Api, User, Connection } from '../../lib/api';
+import type { Selection } from '../lessons/LessonsPage';
+import { HeatGuide } from '../lessons/ExperimentPanel';
+import { PointSheet } from './PointSheetPanel';
+import { Loading, Version, useAction, useLoad } from '../../components/common/feedback';
 
 function Endpoint({ host, port }: { host: string; port: number }) {
   const [status, setStatus] = useState('');
@@ -140,4 +142,27 @@ export function WiringDesk({ api, user, selection, back }: Props) {
       <PointSheet api={api} sheet={data.sheet} heat={heat} />
     </>}
   </>;
+}
+
+/**
+ * 实例路由：从 URL 取实例号，找到它所属的课次再打开接线单。
+ * 接线单与连接凭据只对归属者开放，教师巡视走实例列表即可。
+ */
+export function RunRoute() {
+  const { api, user } = useAuth();
+  const { runId = '' } = useParams();
+  const navigate = useNavigate();
+  const lessons = useLoad(api.lessons);
+
+  if (!user) return null;
+  if (!lessons.data) return <Loading {...lessons} />;
+  const lesson = lessons.data.find(item => item.runId === runId);
+  if (!lesson) {
+    return <div className="feedback" role="alert">
+      找不到这个实例对应的实验，它可能属于其他同学的课次。
+      <div className="buttons"><button onClick={() => navigate('/lessons')}>返回我的实验</button></div>
+    </div>;
+  }
+  return <WiringDesk api={api} user={user} selection={{ lesson, runId }}
+    back={() => navigate('/lessons')} />;
 }

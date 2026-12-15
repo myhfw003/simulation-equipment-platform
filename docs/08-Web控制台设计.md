@@ -36,6 +36,7 @@
 | D2 | **领取制是课堂线的主路径**：教师发布课次并分配名单，学生各自领取；「为全班批量布置」是批量发布并分配，不另建一套批量建实例的机制 | 两套入口会带来两套配额、两套状态机与两套失败语义 |
 | D3 | **实时曲线与时钟控制保留在 M2**，但排在课堂线之后 | FR-4.3 / FR-4.4 与教师巡视、课堂演示都依赖实时视图 |
 | D4 | 场景模板沿用 `IsPublic` 表示可见性，**不引入第二套发布标记**；「发布」一词专指课次 | 两套互相矛盾的发布标记会污染接口与文档 |
+| D6 | **样式底座保留现有 CSS 变量体系**（语义变量 + 手写语义类），不整体改写为 Tailwind + shadcn/ui；组件库引入与否推迟到画布阶段一次性决定 | 现有 `web/` 已有 180 行成体系的 CSS，全量改写要重写约 540 行 TSX 的 className，多花 6~10 小时且有视觉回退风险；两套体系并存期最容易出不一致 |
 | D5 | 画布的绑定表字段**沿用接线单口径**（`offset` / `wordCount` / `byteOrder` / `scale` / `valueOffset` / `writable`），不自造命名 | 接线单已在运行中验证过，学生程序按它接线 |
 
 ### 0.3 术语
@@ -146,13 +147,11 @@
 
 ### 3.4 视觉风格
 
-轻量自定义风格：shadcn/ui + Tailwind v4。
+轻量自定义风格，**保留现有 CSS 变量体系**（D6）：`:root` 里定义语义变量（`--accent` / `--muted` / `--line` / `--danger`），组件用语义类名（`.panel` / `.state` / `.empty` / `.menuItem`），不引入 Tailwind 与组件库。
 
-> shadcn/ui 是源码复制式的——`npx shadcn add table form dialog` 把组件源码拷进项目，底层是 Radix UI 的无样式原语。真实成本在装配、定制与一致性维护，不在从零写。
+理由：现有 `web/` 的手写 CSS 已经是完整的设计系统（变量、按钮、表单、表格、焦点可见、响应式断点），换栈要重写四个页面约 540 行 TSX 的 className，属于纯损耗。真正需要组件库的是画布阶段（React Flow 的节点与端口要深度定制），届时再一次性引入，不做两套体系并存。
 
-Tailwind v4 用 `@tailwindcss/vite` 插件，CSS 入口写 `@import "tailwindcss";`，不需要 `tailwind.config.js`（主题变量直接在 CSS 里定义）。
-
-**现状差距**：当前 `web/` 只依赖 react 与 react-dom，无组件库、无图表库、无路由库（见 §9）。本节描述的是 M2 目标形态。
+**现状差距**：当前 `web/` 已接入 react-router（路由与守卫），图表库、组件库仍未引入（见 §9）。
 
 ## 4. 页面设计
 
@@ -475,8 +474,8 @@ Tailwind v4 用 CSS 变量定义主题，语义色只暴露四档：`success`（
 | 用途 | 选择 | 理由 | 备选 |
 | --- | --- | --- | --- |
 | 画布 | `@xyflow/react` v12 | React 19 兼容，节点与端口自定义能力强 | — |
-| 基础组件 | shadcn/ui（Radix 原语） | 源码可控，样式随 Tailwind | Ant Design |
-| 样式 | Tailwind CSS v4 | `@tailwindcss/vite`，主题用 CSS 变量 | CSS Modules |
+| 基础组件 | 手写语义类（现状）+ 必要时按需引入 Radix 原语 | 不为已有能力引整栈依赖；弹层、下拉等难手写的交互再按需引入 | shadcn/ui（Radix 原语） |
+| 样式 | CSS 变量 + 手写语义类（D6） | 已有成体系的 180 行样式，改栈是纯损耗 | Tailwind CSS v4 |
 | 路由 | react-router | 只需路由与鉴权守卫 | TanStack Router |
 | 服务端状态 | TanStack Query | 缓存、失效、重试现成；轮询与推送共用一套 | 手写 fetch + SWR |
 | 表单 | react-hook-form + zod | 与 shadcn Form 配套 | Formik |
@@ -487,7 +486,7 @@ Tailwind v4 用 CSS 变量定义主题，语义色只暴露四档：`success`（
 
 **不使用**：全局状态库。控制台的状态九成来自服务端，多一个状态库就多一处不一致的来源。
 
-**与现状的差距**：当前 `web/` 只有 react / react-dom，组件库、图表库、路由库、SignalR 客户端都还没进依赖（docs/02 §11 已登记许可证：Tailwind、Radix、xyflow、Recharts、TanStack、react-hook-form、zod、dagre 均为 MIT）。
+**与现状的差距**：当前 `web/` 已有 react、react-dom 与 react-router；组件库、图表库、SignalR 客户端还没进依赖（docs/02 §11 已登记许可证：Radix、xyflow、Recharts、TanStack、react-hook-form、zod、dagre 均为 MIT）。
 
 ## 9. 后端接口清单
 
@@ -574,38 +573,43 @@ PR #1 的前端是单页状态切换（`App.tsx` + 4 个功能组件），没有
 ```
 web/src/
 ├─ app/                  # 路由、布局、鉴权守卫
-│  ├─ router.tsx
-│  ├─ layout.tsx
-│  └─ auth.tsx           # 登录态（Context）
-├─ components/
-│  ├─ ui/                # shadcn 组件
-│  ├─ layout/            # 顶栏、侧边栏、页头
-│  └─ common/            # 状态点、复制按钮、空态、错误态
+│  ├─ router.tsx         # 路由表 + 未登录跳转（记住原路径）
+│  ├─ layout.tsx         # 顶栏 + 按角色的菜单
+│  └─ auth.tsx           # 登录态与 API 客户端（Context）
+├─ components/common/    # 反馈件：错误边界、加载态、占位页
+│  ├─ feedback.tsx       # useLoad / useAction / Loading / Version / Brand
+│  ├─ ErrorBoundary.tsx
+│  └─ Placeholder.tsx
 ├─ features/
 │  ├─ auth/              # 登录页
-│  ├─ lessons/           # 课次列表、发布、领取、复核      ← PR 的 Lessons.tsx / Experiment.tsx
-│  ├─ runs/              # 实例列表、详情、接线单、点表      ← PR 的 WiringDesk.tsx / PointSheet.tsx
-│  ├─ telemetry/         # 曲线、点位树、实时订阅
-│  ├─ templates/         # 模板列表、编辑器、画布、属性抽屉
-│  ├─ class/             # 课堂总览
-│  └─ admin/             # 账号、审计
-├─ lib/                  # api 客户端、生成的类型、工具函数
+│  ├─ home/              # 工作台
+│  ├─ lessons/           # 课次发布、领取、复核     ← PR 的 Lessons.tsx / Experiment.tsx
+│  ├─ runs/              # 实例列表、接线单、点表     ← PR 的 WiringDesk.tsx / PointSheet.tsx
+│  ├─ templates/         # 模板列表（表单与画布待做）
+│  ├─ telemetry/         # 曲线、点位树、实时订阅（M2a）
+│  ├─ class/             # 课堂总览（M2b）
+│  └─ admin/             # 账号、审计（M2b）
+├─ lib/api.ts            # API 客户端
 └─ styles.css
 ```
 
-迁移要点：PR 的四个组件按业务切分搬进 `features/`，`api/client.ts` 换成 TanStack Query 包装；组件状态保留（接线单的凭据遮蔽、点表搜索、复核时间线都不要重写）。
+已完成的重组：PR 的四个组件按业务切分搬进 `features/`，API 客户端移到 `lib/`，路由与布局落在 `app/`。组件内部状态一律保留（接线单的凭据遮蔽、点表搜索、复核时间线都不重写）。**服务端状态仍用 `useLoad` 轻量钩子**；引入 TanStack Query 的时机是 M2a-2 做实例详情页——那时才有轮询与推送的缓存失效问题。
 
 ## 11. 工作拆分与工时
 
-### 11.1 已完成（PR #1）
+### 11.1 已完成
 
-发课 / 领取 / 接线单 / 点表 / 证据与复核 / 前端五页 / 部署文件 / CI / 互操作加固 / 千点验收工具。测试 179 项全绿（合并 D1 后 182 项）。
+- **PR #1**：发课 / 领取 / 接线单 / 点表 / 证据与复核 / 前端五页 / 部署文件 / CI / 互操作加固 / 千点验收工具。
+- **D1 教师巡视**：`GET /api/runs` 与实例详情对教师、管理员开放，凭据与接线单仍只给归属者；三项集成测试覆盖。
+- **M2a-1 控制台外壳**：react-router 路由表与未登录跳转、按角色的顶栏菜单、工作台页、实例列表页（教师可按归属筛选）、模板清单页、错误边界与占位页；PR 的四个组件按业务切分搬进 `features/`。
+
+后端测试 182 项全绿，前端构建通过。
 
 ### 11.2 待做
 
 | 阶段 | 内容 | 估计 | 验收 |
 | --- | --- | --- | --- |
-| M2a-1 | 控制台外壳：react-router、角色菜单、布局、API 客户端、错误边界；把 PR 的四页迁进来 | 10 h | 三种角色登录看到不同菜单，课次与接线单流程照旧可用 |
+| M2a-1 | 控制台外壳：react-router、角色菜单、布局、API 客户端、错误边界；把 PR 的四页迁进来 | 10 h（**已完成**） | 三种角色登录看到不同菜单，课次与接线单流程照旧可用 |
 | M2a-2 | 时钟控制后端 + 实例详情页（点位树、连接信息卡、执行器操作） | 12 h | 能开实例、激活、写点位、调速与单步 |
 | M2a-3 | SignalR + 快照 + 趋势曲线（前端 6h + 后端 6h） | 12 h | 曲线随仿真滚动，暂停冻结，复位清空 |
 | M2b-1 | 模板列表 + 参数表单 + 绑定表（复用接线单字段与既有校验） | 8 h | 能用表单改出一个模板并发布课次 |

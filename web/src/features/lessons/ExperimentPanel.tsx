@@ -1,6 +1,6 @@
 import { useCallback, useId, useRef, useState } from 'react';
-import type { Api, AttemptDetail, Lesson, Trace, User } from './api/client';
-import { Loading, Version, useLoad } from './ui';
+import type { Api, AttemptDetail, Lesson, Trace, User } from '../../lib/api';
+import { Loading, Version, useLoad } from '../../components/common/feedback';
 
 type Props = { lesson: Lesson; user: User; api: Api };
 const clock = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });

@@ -1,0 +1,45 @@
+import type { ReactNode } from 'react';
+import { Navigate, createBrowserRouter, useLocation } from 'react-router';
+import { useAuth } from './auth';
+import { ConsoleLayout } from './layout';
+import { LoginPage } from '../features/auth/LoginPage';
+import { WorkbenchPage } from '../features/home/WorkbenchPage';
+import { LessonsRoute } from '../features/lessons/LessonsPage';
+import { RunRoute } from '../features/runs/RunPage';
+import { RunsListPage } from '../features/runs/RunsListPage';
+import { TemplatesPage } from '../features/templates/TemplatesPage';
+import { Placeholder } from '../components/common/Placeholder';
+
+/** 未登录时把人送回登录页，并记住原路径，登录后跳回。 */
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { user, checking } = useAuth();
+  const location = useLocation();
+  if (checking) return <p className="muted" role="status">正在确认登录状态…</p>;
+  if (!user) {
+    const redirect = location.pathname + location.search;
+    return <Navigate to={`/login?redirect=${encodeURIComponent(redirect)}`} replace />;
+  }
+  return children;
+}
+
+export const router = createBrowserRouter([
+  { path: '/login', element: <LoginPage /> },
+  {
+    element: <RequireAuth><ConsoleLayout /></RequireAuth>,
+    children: [
+      { path: '/', element: <WorkbenchPage /> },
+      { path: '/lessons', element: <LessonsRoute /> },
+      { path: '/runs', element: <RunsListPage /> },
+      { path: '/runs/:runId', element: <RunRoute /> },
+      { path: '/templates', element: <TemplatesPage /> },
+      { path: '/class', element: <Placeholder title="课堂总览"
+        plan="按归属巡视各组状态、批量发布并分配课次。M2b 交付。" /> },
+      { path: '/users', element: <Placeholder title="账号管理"
+        plan="批量导入、停用与启用、管理员重置口令。M2b 交付。" /> },
+      { path: '/audit', element: <Placeholder title="审计日志"
+        plan="按动作、操作者与时间范围过滤。M2b 交付。" /> },
+      { path: '*', element: <Placeholder title="页面不存在"
+        plan="这个地址没有对应的页面。" /> },
+    ],
+  },
+]);

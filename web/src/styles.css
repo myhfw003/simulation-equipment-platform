@@ -178,3 +178,17 @@ body:has(.history[open]) { overflow: hidden; }
 @media print {
   .history, .guide button { display: none; }
 }
+
+/* 控制台外壳：顶栏菜单、通用列表与链接口。 */
+.menu { display: flex; gap: 4px; flex-wrap: wrap; }
+.menuItem { padding: 6px 12px; border-radius: 8px; text-decoration: none; color: var(--muted); font-weight: 600; }
+.menuItem:hover { background: #eef6f2; color: var(--accent); }
+.menuItem.on { background: #e6f2ec; color: var(--accent); }
+.plainList { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.plainList li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.plainList li time, .plainList li small { color: var(--muted); }
+.buttonLink {
+  display: inline-block; padding: 8px 15px; border-radius: 7px; font-weight: 600;
+  border: 1px solid #bccdc5; background: white; color: inherit; text-decoration: none;
+}
+.buttonLink:hover { border-color: var(--accent); background: #eef6f2; }

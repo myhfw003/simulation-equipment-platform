@@ -1,7 +1,9 @@
+import { useNavigate } from 'react-router';
+import { useAuth } from '../../app/auth';
 import { useState, type FormEvent } from 'react';
-import type { Api, Lesson, Publication, User } from './api/client';
-import { Loading, Version, useAction, useLoad } from './ui';
-import { ReviewButton } from './Experiment';
+import type { Api, Lesson, Publication, User } from '../../lib/api';
+import { Loading, Version, useAction, useLoad } from '../../components/common/feedback';
+import { ReviewButton } from './ExperimentPanel';
 
 const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -147,4 +149,15 @@ export function Assignments({ api, user, open }: { api: Api; user: User; open: (
           </div>
         </article>)}</div>}
   </section>;
+}
+
+/** 课次路由：学生看到「我的实验」，教师与管理员看到发布入口。 */
+export function LessonsRoute() {
+  const { api, user } = useAuth();
+  const navigate = useNavigate();
+  if (!user) return null;
+  return user.role === 'Student'
+    ? <Assignments api={api} user={user}
+        open={selection => navigate(`/runs/${encodeURIComponent(selection.runId)}`)} />
+    : <Publish api={api} user={user} />;
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { Api, Point, Wiring } from './api/client';
-import { useAction } from './ui';
+import type { Api, Point, Wiring } from '../../lib/api';
+import { useAction } from '../../components/common/feedback';
 
 const areas = {
   Coil: '线圈', DiscreteInput: '离散输入', InputRegister: '输入寄存器', HoldingRegister: '保持寄存器',

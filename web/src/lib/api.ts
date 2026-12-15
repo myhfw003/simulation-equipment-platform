@@ -18,7 +18,11 @@ export type Trace = { kind: string; tagId: string; elapsedSeconds: number };
 export type AttemptDetail = Attempt & { elapsedSeconds: number | null; observations: Trace[]; events: Trace[] };
 
 export type Claim = { lessonId: number; runId: string; snapshotHash: string; reused: boolean };
-export type Run = { id: string; ownerId: string; modbusActivated: boolean; allowedIp: string | null };
+export type Run = {
+  id: string; ownerId: string; name: string; state: string; createdAt: string;
+  componentCount: number; stepSeconds: number; simTime: string;
+  modbusActivated: boolean; allowedIp: string | null;
+};
 export type Connection = {
   host: string; port: number; unitId: number; mqttHost: string; mqttPort: number;
   mqttUserName: string | null; mqttPassword: string | null; mqttTopicPrefix: string;
@@ -103,6 +107,8 @@ export function createApi(expire: () => void) {
     attempt: (lessonId: number, runId: string) =>
       send('/lessons/' + lessonId + '/experiment/attempts/' + encodeURIComponent(runId)).then(json<AttemptDetail>),
     detail: (id: string) => send(run(id)).then(json<Run>),
+    // 学生只返回自己的实例；教师与管理员返回全部，可用 owner 过滤。
+    runs: (owner?: string) => send('/runs' + (owner ? '?owner=' + encodeURIComponent(owner) : '')).then(json<Run[]>),
     connection: (id: string) => send(run(id) + '/connection-info').then(json<Connection>),
     toggle: (id: string, active: boolean) =>
       send(run(id) + (active ? '/activate' : '/deactivate'), 'POST')
