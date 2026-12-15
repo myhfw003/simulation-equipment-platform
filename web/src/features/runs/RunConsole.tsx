@@ -3,6 +3,7 @@ import type { Api, FaultKind, Snapshot, SnapshotTag } from '../../lib/api';
 import { SEMANTIC_LABEL, label } from '../../lib/labels';
 import { useAuth } from '../../app/auth';
 import { useAction, useLoad } from '../../components/common/feedback';
+import { TrendPanel, type TrendSample } from './TrendPanel';
 
 const SPEEDS = [0.1, 0.5, 1, 2, 5, 10, 30, 60];
 
@@ -139,6 +140,7 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
   const { user } = useAuth();
   const action = useAction();
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [history, setHistory] = useState<TrendSample[]>([]);
   const [error, setError] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -151,8 +153,20 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
 
   const load = useCallback(async () => {
     try {
-      setSnapshot(await api.snapshot(runId));
+      const next = await api.snapshot(runId);
+      setSnapshot(next);
       setError('');
+      // 趋势用的采样缓冲：仿真时刻没推进就不重复采（暂停时曲线也不该动）。
+      setHistory(previous => {
+        const last = previous[previous.length - 1];
+        if (last && last.elapsed === next.elapsedSeconds) return previous;
+        const sample: TrendSample = {
+          elapsed: next.elapsedSeconds,
+          values: new Map(next.tags.map(tag => [tag.componentId + '.' + tag.tagName, tag.value])),
+        };
+        const grown = [...previous, sample];
+        return grown.length > 300 ? grown.slice(grown.length - 300) : grown;
+      });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '读取快照失败。');
     }
@@ -216,6 +230,8 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
       </div>
       <p className="muted">这是巡视视图：只能看点位与注入故障，时钟与写入仍归实例归属者。</p>
     </div>}
+
+    <TrendPanel tags={tags} history={history} />
 
     <div className="panel">
       <div className="sectionTitle"><h2>点位</h2>
