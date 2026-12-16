@@ -166,6 +166,14 @@ export type DevicePage = { items: DeviceInstance[]; total: number };
 /** 批量创建里的一项：类型 × 数量。 */
 export type DeviceBatchItem = { type: string; count: number; parameters?: Record<string, number> };
 /** 一条设备指派。 */
+/** 批量铺开的结果：一个学生分到了什么。 */
+export type DeviceDistributeItem = {
+  assignee: string; count: number; serialNumbers: string[];
+};
+/** 批量铺开的结果。unassigned 是没分到设备的学生。 */
+export type DeviceDistributeResult = {
+  items: DeviceDistributeItem[]; unassigned: string[];
+};
 export type DeviceAssignment = {
   instanceId: number; serialNumber: string; displayName: string;
   type: string; assigneeUserName: string;
@@ -337,6 +345,10 @@ export function createApi(expire: () => void) {
     unassignDevices: (instanceIds: number[]) =>
       send('/devices/assign', 'DELETE', { assigneeUserName: '', instanceIds }).then(json<{ unassigned: number }>),
     deviceAssignments: () => send('/devices/assignments').then(json<DeviceAssignment[]>),
+    // 按学生名单批量铺开：设备按顺序连续切分，每人一份。
+    distributeDevices: (instanceIds: number[], assignees: string[]) =>
+      send('/devices/distribute', 'POST', { instanceIds, assignees })
+        .then(json<DeviceDistributeResult>),
     // 共享池：教师点名对外开放（只读）的设备。
     poolDevices: () => send('/devices/pool').then(json<DeviceInstance[]>),
     addToPool: (instanceIds: number[]) =>

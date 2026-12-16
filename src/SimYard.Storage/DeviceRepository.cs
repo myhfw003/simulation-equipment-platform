@@ -171,6 +171,23 @@ public sealed class DeviceRepository(AppDbContext database)
     public Task<DeviceInstanceRow?> FindAsync(int id, CancellationToken cancellationToken = default) =>
         database.Devices.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
 
+    /// <summary>按 Id 批量查找，按 Id 升序返回；找不到的 Id 不出现在结果里。</summary>
+    public async Task<IReadOnlyList<DeviceInstanceRow>> ListByIdsAsync(
+        IReadOnlyCollection<int> ids,
+        CancellationToken cancellationToken = default)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        return await database.Devices
+            .AsNoTracking()
+            .Where(item => ids.Contains(item.Id))
+            .OrderBy(item => item.Id)
+            .ToListAsync(cancellationToken);
+    }
+
     /// <summary>按序列号查找。</summary>
     public Task<DeviceInstanceRow?> FindBySerialNumberAsync(string serialNumber, CancellationToken cancellationToken = default) =>
         database.Devices.FirstOrDefaultAsync(item => item.SerialNumber == serialNumber, cancellationToken);
@@ -407,6 +424,62 @@ public sealed class DeviceAssignmentRepository(AppDbContext database)
         return instanceIds.Count;
     }
 
+    /// <summary>
+    /// 一次给多个学生分别指派设备。整个分配只落一次库，中途出错不会出现半铺状态。
+    /// </summary>
+    /// <param name="groups">每个学生及其拿到的设备 Id。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>实际指派的台数。</returns>
+    public async Task<int> AssignManyAsync(
+        IReadOnlyList<KeyValuePair<string, IReadOnlyList<int>>> groups,
+        CancellationToken cancellationToken = default)
+    {
+        List<int> allIds = groups.SelectMany(group => group.Value).Distinct().ToList();
+        if (allIds.Count == 0)
+        {
+            return 0;
+        }
+
+        List<DeviceAssignmentRow> existing = await database.DeviceAssignments
+            .Where(item => allIds.Contains(item.InstanceId))
+            .ToListAsync(cancellationToken);
+
+        Dictionary<int, DeviceAssignmentRow> byInstance = existing.ToDictionary(item => item.InstanceId);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        foreach (KeyValuePair<string, IReadOnlyList<int>> group in groups)
+        {
+            foreach (int id in group.Value)
+            {
+                if (byInstance.TryGetValue(id, out DeviceAssignmentRow? row))
+                {
+                    // 已有指派：改派给新的学生。同一台设备不会同时属于两个人。
+                    row.AssigneeUserName = group.Key;
+                    continue;
+                }
+
+                DeviceAssignmentRow added = new()
+                {
+                    InstanceId = id,
+                    AssigneeUserName = group.Key,
+                    CreatedAt = now,
+                };
+                database.DeviceAssignments.Add(added);
+                byInstance[id] = added;
+            }
+        }
+
+        // 指派与共享池互斥：被指派的设备从池里取出来，不再对所有人开放。
+        await database.Devices
+            .Where(item => allIds.Contains(item.Id) && item.State == DeviceInstanceState.Shared)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(item => item.State, DeviceInstanceState.Available),
+                cancellationToken);
+
+        await database.SaveChangesAsync(cancellationToken);
+        return allIds.Count;
+    }
+
     /// <summary>取消指派。设备回到库存，要共享得由教师重新放进共享池。</summary>
     /// <param name="instanceIds">设备 Id。</param>
     /// <param name="cancellationToken">取消令牌。</param>
@@ -442,12 +515,18 @@ public sealed class DeviceAssignmentRepository(AppDbContext database)
             .ToListAsync(cancellationToken);
 
     /// <summary>列出所有指派关系。</summary>
-    public async Task<IReadOnlyList<DeviceAssignmentRow>> ListAllAsync(CancellationToken cancellationToken = default) =>
-        await database.DeviceAssignments
+    public async Task<IReadOnlyList<DeviceAssignmentRow>> ListAllAsync(CancellationToken cancellationToken = default)
+    {
+        // 排序放在内存里做：带比较器的 OrderBy 无法被 EF 翻译到 SQL，
+        // 直接写进查询会在运行时抛异常。
+        List<DeviceAssignmentRow> rows = await database.DeviceAssignments
             .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        return rows
             .OrderBy(item => item.AssigneeUserName, StringComparer.Ordinal)
             .ThenBy(item => item.InstanceId)
-            .ToListAsync(cancellationToken);
+            .ToList();
+    }
 
     /// <summary>
     /// 列出共享池里的设备。

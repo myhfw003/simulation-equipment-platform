@@ -37,6 +37,7 @@ export function DeviceLibraryPage() {
   const [count, setCount] = useState(4);
   const [picked, setPicked] = useState<number[]>([]);
   const [assignee, setAssignee] = useState('');
+  const [pickedStudents, setPickedStudents] = useState<string[]>([]);
   const [notice, setNotice] = useState('');
 
   if (!user) return null;
@@ -95,6 +96,26 @@ export function DeviceLibraryPage() {
     const result = await api.unassignDevices(picked);
     setNotice(`已取消 ${result.unassigned} 台设备的指派，它们回到库存。`);
     setPicked([]);
+    refresh();
+  }
+
+  function toggleStudent(userName: string) {
+    setPickedStudents(previous => previous.includes(userName)
+      ? previous.filter(item => item !== userName)
+      : [...previous, userName]);
+  }
+
+  async function distribute() {
+    if (!picked.length) throw new Error('请先在清单里勾选设备。');
+    if (!pickedStudents.length) throw new Error('请先勾选要分给的学生。');
+    const result = await api.distributeDevices(picked, pickedStudents);
+    const given = result.items.reduce((sum, item) => sum + item.count, 0);
+    const missing = result.unassigned.length
+      ? `；${result.unassigned.join('、')} 没分到（设备不够）`
+      : '';
+    setNotice(`已铺开 ${given} 台设备给 ${result.items.length} 个学生${missing}。`);
+    setPicked([]);
+    setPickedStudents([]);
     refresh();
   }
 
@@ -173,6 +194,30 @@ export function DeviceLibraryPage() {
     </div>
 
     <div className="cards">
+      <div className="panel">
+        <h2>按学生批量铺开</h2>
+        <p className="muted">
+          一个班几十台设备一台台指派不现实。这里勾好设备、再勾好学生，
+          设备按序列号顺序连续切分，一人一份，数量尽量均等；设备不够时排在后面的人分不到。
+        </p>
+        <div className="roster">
+          {students.length === 0 && <span className="muted">还没有学生账号。</span>}
+          {students.map(student =>
+            <label className="mapping" key={student.userName}>
+              <input type="checkbox" checked={pickedStudents.includes(student.userName)}
+                onChange={() => toggleStudent(student.userName)} />
+              {student.displayName}（{student.userName}）
+            </label>)}
+        </div>
+        <div className="buttons">
+          <span className="muted">
+            已勾选 {picked.length} 台设备 · {pickedStudents.length} 个学生
+          </span>
+          <button className="primary" disabled={action.pending}
+            onClick={() => void action.run(distribute)}>铺开</button>
+        </div>
+      </div>
+
       <div className="panel">
         <h2>共享池</h2>
         <p className="muted">共享池里的设备对所有学生开放，只能读。学生领取实验时会带上它们。</p>

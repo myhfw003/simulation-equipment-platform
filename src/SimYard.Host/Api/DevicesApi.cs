@@ -33,6 +33,10 @@ public static class DevicesApi
         group.MapDelete("/assign", UnassignAsync);
         group.MapGet("/assignments", ListAssignmentsAsync);
 
+        // 批量铺开：把一批设备按学生名单一次分完。
+        group.MapPost("/distribute", DistributeAsync);
+        group.MapGet("/students", ListStudentsAsync);
+
         // 共享池：教师点名哪些设备对所有学生开放（只读）。
         group.MapPost("/pool", AddToPoolAsync);
         group.MapDelete("/pool", RemoveFromPoolAsync);
@@ -213,6 +217,69 @@ public static class DevicesApi
         await audit.RecordAsync("device.assign", owner, "device", null,
             $"指派 {count} 台设备给 {request.AssigneeUserName}", SourceIp(context), cancellationToken);
         return Results.Ok(new { assigned = count });
+    }
+
+    /// <summary>按学生名单把一批设备铺开。</summary>
+    private static async Task<IResult> DistributeAsync(
+        HttpContext context,
+        DeviceDistributionService distribution,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (!IsTeacher(context))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        DeviceDistributeRequest? request =
+            await context.Request.ReadFromJsonAsync<DeviceDistributeRequest>(cancellationToken);
+        if (request is null)
+        {
+            return Results.BadRequest("请提供设备与学生名单。");
+        }
+
+        DeviceDistributeResultDto result;
+        try
+        {
+            result = await distribution.DistributeAsync(
+                request.InstanceIds, request.Assignees, cancellationToken);
+        }
+        catch (DeviceLibraryException error)
+        {
+            return Results.BadRequest(error.Message);
+        }
+
+        int assigned = result.Items.Sum(item => item.Count);
+        await audit.RecordAsync("device.distribute", owner, "device", null,
+            $"批量铺开 {assigned} 台设备给 {result.Items.Count} 个学生"
+            + (result.Unassigned.Count > 0 ? $"，{result.Unassigned.Count} 人没分到" : string.Empty),
+            SourceIp(context), cancellationToken);
+        return Results.Ok(result);
+    }
+
+    /// <summary>列出在读的学生账号，供教师点名。</summary>
+    private static async Task<IResult> ListStudentsAsync(
+        HttpContext context,
+        DeviceDistributionService distribution,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserResolver.Resolve(context) is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (!IsTeacher(context))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        return Results.Ok(await distribution.ListStudentsAsync(cancellationToken));
     }
 
     /// <summary>取消指派。设备回到共享池。</summary>

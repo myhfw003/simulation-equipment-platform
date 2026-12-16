@@ -103,6 +103,7 @@ builder.Services.AddSingleton<RunBroadcaster>();
 
 // 设备库：把「类型 × 数量」展开成一批具体的设备。
 builder.Services.AddScoped<DeviceLibraryService>();
+builder.Services.AddScoped<DeviceDistributionService>();
 builder.Services.AddScoped<DeviceGroupService>();
 builder.Services.AddScoped<DevicePointTableService>();
 builder.Services.AddScoped<ConnectionGuideService>();

@@ -458,6 +458,30 @@ public sealed record DeviceRecipeRequest(string Name, IReadOnlyList<DeviceBatchI
 /// <param name="InstanceIds">设备 Id。</param>
 public sealed record DeviceAssignRequest(string AssigneeUserName, IReadOnlyList<int> InstanceIds);
 
+/// <summary>按学生批量铺开设备的请求。</summary>
+/// <param name="InstanceIds">设备 Id。设备按 Id 升序连续切分给学生。</param>
+/// <param name="Assignees">学生登录名，按顺序领设备。设备不够时排在后面的人分不到。</param>
+public sealed record DeviceDistributeRequest(
+    IReadOnlyList<int> InstanceIds, IReadOnlyList<string> Assignees);
+
+/// <summary>一个学生分到的设备。</summary>
+/// <param name="Assignee">学生登录名。</param>
+/// <param name="Count">分到的台数。</param>
+/// <param name="SerialNumbers">分到的设备序列号。</param>
+public sealed record DeviceDistributeItemDto(
+    string Assignee, int Count, IReadOnlyList<string> SerialNumbers);
+
+/// <summary>批量铺开的结果。</summary>
+/// <param name="Items">每个学生分到了什么。</param>
+/// <param name="Unassigned">没分到设备的学生登录名。</param>
+public sealed record DeviceDistributeResultDto(
+    IReadOnlyList<DeviceDistributeItemDto> Items, IReadOnlyList<string> Unassigned);
+
+/// <summary>学生名单里的一项。</summary>
+/// <param name="UserName">登录名。</param>
+/// <param name="DisplayName">显示名。</param>
+public sealed record DeviceStudentDto(string UserName, string DisplayName);
+
 /// <summary>一条设备指派。</summary>
 /// <param name="InstanceId">设备 Id。</param>
 /// <param name="SerialNumber">序列号。</param>
