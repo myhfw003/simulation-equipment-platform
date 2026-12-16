@@ -1,14 +1,24 @@
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../app/auth';
-import { Loading, Version, useLoad } from '../../components/common/feedback';
+import { useState } from 'react';
+import { Loading, Version, useAction, useLoad } from '../../components/common/feedback';
 
 const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
 /** 工作台只回答一个问题：我现在能干什么。 */
 export function WorkbenchPage() {
   const { api, user } = useAuth();
+  const navigate = useNavigate();
   const lessons = useLoad(api.lessons);
   const runs = useLoad(api.runs);
+  const create = useAction();
+  const [practiceName, setPracticeName] = useState('温室教学箱');
+
+  // 自由练习：不挂课次，用内置场景开一个自己的实例。
+  async function openPractice() {
+    const run = await api.createRun(practiceName.trim() || '温室教学箱');
+    navigate(`/runs/${encodeURIComponent(run.id)}`);
+  }
 
   if (!user) return null;
   const teacher = user.role !== 'Student';
@@ -49,6 +59,24 @@ export function WorkbenchPage() {
             <p className="muted">领取课次后拿到接线单，用你自己的程序接 Modbus 与 MQTT。</p>
             <div className="buttons">
               <Link className="buttonLink" to="/lessons">我的实验</Link>
+            </div>
+          </div>
+          <div className="panel">
+            <h2>自由练习</h2>
+            <p className="muted">
+              不挂课次，用内置的《温室教学箱》开一个自己的实例：自己拿点表、自己接线采集。
+            </p>
+            <label>实例名称
+              <input value={practiceName} maxLength={64}
+                onChange={event => setPracticeName(event.target.value)}
+                aria-label="自由练习实例名称" />
+            </label>
+            {create.error && <p role="alert">{create.error}</p>}
+            <div className="buttons">
+              <button className="primary" disabled={create.pending}
+                onClick={() => void create.run(openPractice)}>
+                {create.pending ? '创建中…' : '用《温室教学箱》开一个实例'}
+              </button>
             </div>
           </div>
           <div className="panel">

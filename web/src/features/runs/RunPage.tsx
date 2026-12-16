@@ -1,7 +1,7 @@
 import { useNavigate, useParams } from 'react-router';
 import { useAuth } from '../../app/auth';
 import { useCallback, useEffect, useState } from 'react';
-import type { Api, User, Connection } from '../../lib/api';
+import type { Api, User, Connection, Run } from '../../lib/api';
 import type { Selection } from '../lessons/LessonsPage';
 import { HeatGuide } from '../lessons/ExperimentPanel';
 import { PointSheet } from './PointSheetPanel';
@@ -65,6 +65,42 @@ function Credentials({ api, id }: { api: Api; id: string }) {
   </>;
 }
 
+/** 连接端点、激活与凭据。课次接线单与自由练习点表共用这一块。 */
+function RunAccess({ api, runId, data, heat, pending, confirm, onToggle }: {
+  api: Api;
+  runId: string;
+  data: {
+    run: Run;
+    host: string; port: number; unitId: number;
+    mqttHost: string; mqttPort: number; mqttTopicPrefix: string;
+  };
+  heat: boolean;
+  pending: boolean;
+  confirm: boolean;
+  onToggle: () => void;
+}) {
+  return <div className="protocols">
+    <section className="panel">
+      <div className="row"><h2>Modbus TCP</h2>
+        <span className={'state' + (data.run.modbusActivated ? ' on' : '')}>
+          {data.run.modbusActivated ? '已激活' : '待激活'}
+        </span>
+      </div>
+      <Endpoint host={data.host} port={data.port} />
+      <p>站号 {data.unitId} · {data.run.modbusActivated ? '绑定 IP ' + data.run.allowedIp : '激活后请从同一台电脑连接'}</p>
+      <button className={data.run.modbusActivated ? '' : 'primary'} onClick={onToggle} disabled={pending || confirm}>
+        {pending ? '处理中…' : data.run.modbusActivated ? '撤销激活' : heat ? '激活实验' : '激活 Modbus'}
+      </button>
+    </section>
+    <section className="panel">
+      <h2>MQTT</h2>
+      <Endpoint host={data.mqttHost} port={data.mqttPort} />
+      <p>主题前缀 <code>{data.mqttTopicPrefix}</code></p>
+      <Credentials api={api} id={runId} />
+    </section>
+  </div>;
+}
+
 type Props = { api: Api; user: User; selection: Selection; back: () => void };
 
 export function WiringDesk({ api, user, selection, back }: Props) {
@@ -122,27 +158,68 @@ export function WiringDesk({ api, user, selection, back }: Props) {
     {action.error && <p role="alert">{action.error}</p>}
     {!data ? <Loading {...desk} /> : <>
       {heat && <HeatGuide api={api} lesson={lesson} user={user} runId={runId} />}
-      <div className="protocols">
-        <section className="panel">
-          <div className="row"><h2>Modbus TCP</h2>
-            <span className={'state' + (data.run.modbusActivated ? ' on' : '')}>
-              {data.run.modbusActivated ? '已激活' : '待激活'}
-            </span>
-          </div>
-          <Endpoint host={data.host} port={data.port} />
-          <p>站号 {data.unitId} · {data.run.modbusActivated ? '绑定 IP ' + data.run.allowedIp : '激活后请从同一台电脑连接'}</p>
-          <button className={data.run.modbusActivated ? '' : 'primary'} onClick={toggle} disabled={action.pending || confirm}>
-            {action.pending ? '处理中…' : data.run.modbusActivated ? '撤销激活' : heat ? '激活实验' : '激活 Modbus'}
-          </button>
-        </section>
-        <section className="panel">
-          <h2>MQTT</h2>
-          <Endpoint host={data.mqttHost} port={data.mqttPort} />
-          <p>主题前缀 <code>{data.mqttTopicPrefix}</code></p>
-          <Credentials api={api} id={runId} />
-        </section>
-      </div>
+      <RunAccess api={api} runId={runId} data={data} heat={heat}
+        pending={action.pending} confirm={confirm} onToggle={toggle} />
       <PointSheet api={api} sheet={data.sheet} heat={heat} />
+    </>}
+  </>;
+}
+
+/**
+ * 自由练习实例的接线页：没有课次，也没有冻结的点表版本，
+ * 但归属者同样要拿到端点、凭据与点表，才能用自己的程序采集。
+ */
+export function PracticeDesk({ api, runId, back }: { api: Api; runId: string; back: () => void }) {
+  const action = useAction();
+  const desk = useLoad(async () => {
+    const [run, sheet] = await Promise.all([api.detail(runId), api.wiring(runId)]);
+    // 端点与凭据不需要课次：与课次接线单取的是同一套接口。
+    const { host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix } = await api.endpoints(runId);
+    return { run, sheet, host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix };
+  });
+  const [confirm, setConfirm] = useState(false);
+  const data = desk.data;
+
+  function toggle() {
+    if (!data) return;
+    void action.run(async () => {
+      await api.toggle(runId, !data.run.modbusActivated);
+      // 激活可能重新分配端口，端点要重新取。
+      desk.reload();
+    });
+  }
+
+  return <>
+    <div className="sectionTitle">
+      <button className="plain" onClick={back} disabled={action.pending}>← 我的实例</button>
+      <div className="buttons">
+        <button onClick={desk.reload} disabled={action.pending}>刷新点表</button>
+        {!confirm && <button className="danger" disabled={action.pending} onClick={() => setConfirm(true)}>停止实例</button>}
+      </div>
+    </div>
+    {confirm && <div className="warning" role="group" aria-label="确认停止">
+      <p>停止后当前连接将断开，仿真进度不保留。自由练习没有课次可重领。</p>
+      <div className="buttons">
+        <button autoFocus disabled={action.pending} onClick={() => setConfirm(false)}>取消</button>
+        <button className="danger" disabled={action.pending} onClick={() => action.run(async () => {
+          await api.stop(runId);
+          back();
+        })}>确认停止</button>
+      </div>
+    </div>}
+    <div className="intro">
+      <h1>自由练习</h1>
+      <div className="meta"><code>实例 {runId}</code></div>
+      <p className="instructions">
+        这个实例不属于任何课次，点表随本次实例的配置而定，没有冻结版本。
+        下面是与课次接线单同一份映射：程序按它接线即可。
+      </p>
+    </div>
+    {action.error && <p role="alert">{action.error}</p>}
+    {!data ? <Loading {...desk} /> : <>
+      <RunAccess api={api} runId={runId} data={data} heat={false}
+        pending={action.pending} confirm={confirm} onToggle={toggle} />
+      <PointSheet api={api} sheet={data.sheet} heat={false} />
     </>}
   </>;
 }
@@ -172,10 +249,7 @@ export function RunRoute() {
     {owned
       ? (lesson
         ? <WiringDesk api={api} user={user} selection={{ lesson, runId }} back={() => navigate('/lessons')} />
-        : <div className="feedback" role="alert">
-          这个实例不属于任何课次，没有接线单可看。
-          <div className="buttons"><button onClick={() => navigate('/runs')}>返回实例列表</button></div>
-        </div>)
+        : <PracticeDesk api={api} runId={runId} back={() => navigate('/runs')} />)
       : <div className="panel">
         <h2>巡视视图</h2>
         <p className="muted">
