@@ -11,6 +11,8 @@ import { TemplateEditorRoute, TemplatesPage } from '../features/templates/Templa
 import { Placeholder } from '../components/common/Placeholder';
 import { DevicesPage } from '../features/devices/DevicesPage';
 import { ClassroomPage } from '../features/classroom/ClassroomPage';
+import { UsersPage } from '../features/admin/UsersPage';
+import { AuditPage } from '../features/admin/AuditPage';
 
 /** 未登录时把人送回登录页，并记住原路径，登录后跳回。 */
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -38,10 +40,8 @@ export const router = createBrowserRouter([
       { path: '/templates/:templateId', element: <TemplateEditorRoute /> },
       { path: '/devices', element: <DevicesPage /> },
       { path: '/class', element: <ClassroomPage /> },
-      { path: '/users', element: <Placeholder title="账号管理"
-        plan="批量导入、停用与启用、管理员重置口令。M2b 交付。" /> },
-      { path: '/audit', element: <Placeholder title="审计日志"
-        plan="按动作、操作者与时间范围过滤。M2b 交付。" /> },
+      { path: '/users', element: <UsersPage /> },
+      { path: '/audit', element: <AuditPage /> },
       { path: '*', element: <Placeholder title="页面不存在"
         plan="这个地址没有对应的页面。" /> },
     ],

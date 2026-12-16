@@ -173,6 +173,34 @@ public sealed class AccountService(AppDbContext database)
         return true;
     }
 
+    /// <summary>
+    /// 管理员重置口令。不需要原口令，但新口令同样要求至少 12 位。
+    /// </summary>
+    /// <remarks>
+    /// 口令哈希变了，登录票据里的会话版本随之变化，旧会话在下一次请求时失效。
+    /// </remarks>
+    public async Task<bool> ResetPasswordAsync(
+        string userName,
+        string newPassword,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 12)
+        {
+            return false;
+        }
+
+        UserAccount? user = await FindAsync(userName, cancellationToken);
+        if (user is null)
+        {
+            return false;
+        }
+
+        string nextHash = PasswordHasher.Hash(newPassword);
+        return await database.Users
+            .Where(item => item.Id == user.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.PasswordHash, nextHash), cancellationToken) == 1;
+    }
+
     /// <summary>账号数。</summary>
     public Task<int> CountAsync(CancellationToken cancellationToken = default) =>
         database.Users.CountAsync(cancellationToken);

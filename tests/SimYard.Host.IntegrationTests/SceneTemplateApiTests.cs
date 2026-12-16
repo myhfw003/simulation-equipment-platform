@@ -29,7 +29,8 @@ public sealed class SceneTemplateApiTests : IClassFixture<TestHostFactory>
         using HttpResponseMessage deleted = await admin.DeleteAsync(path);
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
 
-        List<AuditEntryDto>? entries = await admin.GetFromJsonAsync<List<AuditEntryDto>>("/api/admin/audit");
+        AuditPageDto? page = await admin.GetFromJsonAsync<AuditPageDto>("/api/admin/audit");
+        List<AuditEntryDto>? entries = page?.Items.ToList();
         Assert.NotNull(entries);
         foreach (string action in new[] { "scene-template.create", "scene-template.update", "scene-template.delete" })
         {

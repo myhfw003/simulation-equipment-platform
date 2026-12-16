@@ -34,7 +34,8 @@ public sealed class LessonLifecycleTests
         Assert.All(attempts, claim => Assert.Equal(created.RunId, claim.RunId));
         Assert.Equal(2, manager.Count);
         Assert.Equal(2, ports.UsedCount);
-        AuditEntryDto[]? audit = await teacher.GetFromJsonAsync<AuditEntryDto[]>("/api/admin/audit");
+        AuditPageDto? page = await teacher.GetFromJsonAsync<AuditPageDto>("/api/admin/audit");
+        AuditEntryDto[]? audit = page?.Items.ToArray();
         Assert.Single(audit!, entry => entry.Action == "lesson.claim" && entry.TargetId == lesson.Id.ToString());
         Assert.Single(audit!, entry => entry.Action == "run.create" && entry.TargetId == created.RunId);
 

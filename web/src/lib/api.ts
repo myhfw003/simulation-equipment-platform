@@ -30,6 +30,17 @@ export type SceneTemplate = {
   bindings: TemplateBinding[];
   faults: TemplateFault[];
 };
+export type AdminUser = {
+  userName: string; displayName: string; role: 'Admin' | 'Teacher' | 'Student';
+  isActive: boolean; createdAt: string; source: string;
+};
+export type ImportResult = { created: number; skipped: number; failed: number };
+export type AuditEntry = {
+  occurredAt: string; userId: string; action: string;
+  targetType: string; targetId: string; detail: string; ipAddress: string;
+};
+export type AuditPage = { items: AuditEntry[]; total: number; limit: number; offset: number };
+
 export type ClassroomStudent = { userName: string; displayName: string };
 export type ClassroomAssignment = {
   studentUserName: string; claimed: boolean; runId: string | null;
@@ -132,13 +143,14 @@ export type Fault = {
   startSeconds: number; endSeconds: number; magnitude: number; injectedAtSeconds: number;
 };
 
-async function request(path: string, method = 'GET', body?: unknown): Promise<Response> {
+async function request(path: string, method = 'GET', body?: unknown, contentType = 'application/json'): Promise<Response> {
   try {
     return await fetch('/api' + path, {
       method, credentials: 'same-origin', mode: 'same-origin', cache: 'no-store',
       redirect: 'error', signal: AbortSignal.timeout(20000),
       ...(body === undefined ? {} : {
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        headers: { 'Content-Type': contentType },
+        body: typeof body === 'string' ? body : JSON.stringify(body),
       }),
     });
   } catch {
@@ -169,8 +181,8 @@ export async function login(userName: string, password: string) {
 }
 
 export function createApi(expire: () => void) {
-  async function send(path: string, method = 'GET', body?: unknown) {
-    const result = await request(path, method, body);
+  async function send(path: string, method = 'GET', body?: unknown, contentType = 'application/json') {
+    const result = await request(path, method, body, contentType);
     if (result.ok) return result;
     if (result.status === 401) {
       expire();
@@ -198,6 +210,24 @@ export function createApi(expire: () => void) {
     deleteTemplate: (id: number) => send('/scene-templates/' + id, 'DELETE'),
     // 课堂总览：学生名册与各课次的状态；批量收尾用 stopRuns。
     classroom: () => send('/classroom').then(json<Classroom>),
+    // 账号与审计（管理员）。
+    adminUsers: () => send('/admin/users').then(json<AdminUser[]>),
+    importUsers: (csv: string) =>
+      send('/admin/users/import', 'POST', csv, 'text/plain; charset=utf-8').then(json<ImportResult>),
+    setUserActive: (userName: string, active: boolean) =>
+      send('/admin/users/' + encodeURIComponent(userName) + (active ? '/enable' : '/disable'), 'POST'),
+    resetPassword: (userName: string, newPassword: string) =>
+      send('/admin/users/' + encodeURIComponent(userName) + '/reset-password', 'POST', { newPassword }),
+    audit: (filter: { action?: string; actor?: string; from?: string; to?: string; limit?: number; offset?: number }) => {
+      const query = new URLSearchParams();
+      if (filter.action) query.set('action', filter.action);
+      if (filter.actor) query.set('actor', filter.actor);
+      if (filter.from) query.set('from', filter.from);
+      if (filter.to) query.set('to', filter.to);
+      query.set('limit', String(filter.limit ?? 50));
+      query.set('offset', String(filter.offset ?? 0));
+      return send('/admin/audit?' + query.toString()).then(json<AuditPage>);
+    },
     stopRuns: (runIds: string[]) =>
       send('/classroom/stop', 'POST', { runIds }).then(json<ClassroomStopResult>),
     lessons: () => send('/lessons').then(json<Lesson[]>),

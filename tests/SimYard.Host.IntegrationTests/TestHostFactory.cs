@@ -71,6 +71,18 @@ public class TestHostFactory : WebApplicationFactory<Program>
         return client;
     }
 
+    /// <summary>尝试登录并返回响应。登录失败也是要断言的结果，所以这里不抛异常。</summary>
+    public async Task<HttpResponseMessage> TryLoginAsync(string userName, string password)
+    {
+        var client = CreateClient(new WebApplicationFactoryClientOptions
+        {
+            HandleCookies = false,
+            AllowAutoRedirect = false,
+        });
+
+        return await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(userName, password));
+    }
+
     /// <summary>登录并返回会话 Cookie。给 SignalR 客户端用：它不走 HttpClient 的 Cookie 容器。</summary>
     public async Task<string> LoginCookieAsync(string userName, string password)
     {

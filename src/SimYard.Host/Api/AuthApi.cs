@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
@@ -31,6 +32,13 @@ public static class AuthApi
             .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
         group.MapGet("/admin/users", ListUsers)
             .RequireAuthorization(new AuthorizeAttribute { Roles = UserRole.Admin.ToString() });
+        // 停用、启用与重置口令：管理员对账号的处置动作，都记审计。
+        group.MapPost("/admin/users/{userName}/disable", DisableUser)
+            .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
+        group.MapPost("/admin/users/{userName}/enable", EnableUser)
+            .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
+        group.MapPost("/admin/users/{userName}/reset-password", ResetUserPassword)
+            .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
         group.MapPost("/admin/users/import", ImportUsers)
             .RequireAuthorization(new AuthorizeAttribute
             {
@@ -171,11 +179,30 @@ public static class AuthApi
         return Results.Ok(new UserDto(user, displayName, role));
     }
 
-    /// <summary>审计记录。按时间倒序，管理员才能看。</summary>
-    private static async Task<IResult> ListAudit(AuditService audit, CancellationToken cancellationToken)
+    /// <summary>
+    /// 审计记录：可按动作、操作者与时间范围过滤，并分页。
+    /// </summary>
+    /// <remarks>
+    /// 动作按前缀匹配：<c>run</c> 命中 <c>run.pause</c> 这类同前缀动作。
+    /// 记录里不出现 MQTT 凭据与接线单口令。
+    /// </remarks>
+    private static async Task<IResult> ListAudit(
+        HttpContext context, AuditService audit, CancellationToken cancellationToken)
     {
-        var entries = await audit.ListAsync(200, cancellationToken);
-        var result = entries
+        string? action = context.Request.Query["action"].FirstOrDefault();
+        string? actor = context.Request.Query["actor"].FirstOrDefault();
+        if (!TryParseTime(context.Request.Query["from"].FirstOrDefault(), out DateTimeOffset? from)
+            || !TryParseTime(context.Request.Query["to"].FirstOrDefault(), out DateTimeOffset? to))
+        {
+            return Results.BadRequest("时间格式无效，请用 ISO 8601。");
+        }
+
+        int limit = ParseNumber(context.Request.Query["limit"].FirstOrDefault(), 50, 1, 500);
+        int offset = ParseNumber(context.Request.Query["offset"].FirstOrDefault(), 0, 0, int.MaxValue);
+
+        (IReadOnlyList<AuditEntry> entries, int total) = await audit.QueryAsync(
+            action, actor, from, to, limit, offset, cancellationToken);
+        var items = entries
             .Select(entry => new AuditEntryDto(
                 new DateTimeOffset(DateTime.SpecifyKind(entry.OccurredAt, DateTimeKind.Utc)),
                 entry.UserId,
@@ -186,17 +213,131 @@ public static class AuthApi
                 entry.IpAddress))
             .ToList();
 
-        return Results.Ok(result);
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(new AuditPageDto(items, total, limit, offset));
     }
 
-    private static async Task<IResult> ListUsers(AccountService accounts, CancellationToken cancellationToken)
+    /// <summary>账号清单：管理员看得到状态、创建时间与来源。</summary>
+    private static async Task<IResult> ListUsers(
+        HttpContext context, AccountService accounts, CancellationToken cancellationToken)
     {
         var users = await accounts.ListAsync(cancellationToken);
         var result = users
-            .Select(user => new UserDto(user.UserName, user.DisplayName, user.Role.ToString()))
+            .Select(user => new AdminUserDto(
+                user.UserName, user.DisplayName, user.Role.ToString(), user.IsActive,
+                user.CreatedAt.ToUniversalTime(), user.Source))
             .ToList();
 
+        context.Response.Headers.CacheControl = "private, no-store";
         return Results.Ok(result);
+    }
+
+    /// <summary>停用账号：不能登录，已登录会话在下一次请求时失效。</summary>
+    private static async Task<IResult> DisableUser(
+        string userName, HttpContext context, AccountService accounts, AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? admin = CurrentUserResolver.Resolve(context);
+        if (admin is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (userName.Equals(admin, StringComparison.Ordinal))
+        {
+            return Results.BadRequest("不能停用自己的账号。");
+        }
+
+        if (!await accounts.SetActiveAsync(userName, false, cancellationToken))
+        {
+            return Results.NotFound();
+        }
+
+        await audit.RecordAsync("account.disable", admin, "account", userName, null,
+            context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        return Results.NoContent();
+    }
+
+    /// <summary>启用账号。</summary>
+    private static async Task<IResult> EnableUser(
+        string userName, HttpContext context, AccountService accounts, AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? admin = CurrentUserResolver.Resolve(context);
+        if (admin is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (!await accounts.SetActiveAsync(userName, true, cancellationToken))
+        {
+            return Results.NotFound();
+        }
+
+        await audit.RecordAsync("account.enable", admin, "account", userName, null,
+            context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        return Results.NoContent();
+    }
+
+    /// <summary>管理员重置口令：旧会话随即失效。</summary>
+    private static async Task<IResult> ResetUserPassword(
+        string userName,
+        HttpContext context,
+        AccountService accounts,
+        AuditService audit,
+        ResetPasswordRequest? request,
+        CancellationToken cancellationToken)
+    {
+        string? admin = CurrentUserResolver.Resolve(context);
+        if (admin is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 12)
+        {
+            return Results.BadRequest("新口令至少 12 位。");
+        }
+
+        if (!await accounts.ResetPasswordAsync(userName, request.NewPassword, cancellationToken))
+        {
+            return Results.NotFound();
+        }
+
+        // 审计里不写口令本身。
+        await audit.RecordAsync("account.reset-password", admin, "account", userName, null,
+            context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        return Results.NoContent();
+    }
+
+    /// <summary>时间参数：空值表示不限，格式不对直接报错，不静默忽略。</summary>
+    private static bool TryParseTime(string? raw, out DateTimeOffset? value)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            value = null;
+            return true;
+        }
+
+        if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset parsed))
+        {
+            value = parsed;
+            return true;
+        }
+
+        value = null;
+        return false;
+    }
+
+    private static int ParseNumber(string? raw, int fallback, int min, int max)
+    {
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
+        {
+            return fallback;
+        }
+
+        return Math.Clamp(value, min, max);
     }
 
     /// <summary>

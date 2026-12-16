@@ -128,11 +128,11 @@ public sealed class ActivationTimeoutTests : IClassFixture<ActivationTimeoutTest
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(12));
         while (true)
         {
-            List<AuditEntryDto>? entries = await admin.GetFromJsonAsync<List<AuditEntryDto>>("/api/admin/audit", timeout.Token);
-            Assert.NotNull(entries);
-            if (entries.Any(entry => entry.Action == action && entry.TargetId == id))
+            AuditPageDto? page = await admin.GetFromJsonAsync<AuditPageDto>("/api/admin/audit", timeout.Token);
+            Assert.NotNull(page);
+            if (page.Items.Any(entry => entry.Action == action && entry.TargetId == id))
             {
-                Assert.Single(entries, entry => entry.Action == action && entry.TargetId == id);
+                Assert.Single(page.Items, entry => entry.Action == action && entry.TargetId == id);
                 return;
             }
 

@@ -345,3 +345,33 @@ public sealed record ClassroomStopRequest(IReadOnlyList<string> RunIds);
 /// <param name="AlreadyStopped">本来就已经停了。</param>
 /// <param name="NotFound">找不到的实例（可能已停止并被回收）。</param>
 public sealed record ClassroomStopResultDto(int Stopped, int AlreadyStopped, int NotFound);
+
+/// <summary>账号管理的账号条目。</summary>
+/// <param name="UserName">登录名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Role">角色：Admin / Teacher / Student。</param>
+/// <param name="IsActive">是否启用。停用后不能登录，已登录会话在下一次请求时失效。</param>
+/// <param name="CreatedAt">创建时间。</param>
+/// <param name="Source">来源，如「导入」或「初始化」。</param>
+public sealed record AdminUserDto(
+    string UserName,
+    string DisplayName,
+    string Role,
+    bool IsActive,
+    DateTimeOffset CreatedAt,
+    string Source);
+
+/// <summary>审计查询的结果。</summary>
+/// <param name="Items">本页记录。</param>
+/// <param name="Total">符合条件的总条数。</param>
+/// <param name="Limit">每页条数。</param>
+/// <param name="Offset">起始偏移。</param>
+public sealed record AuditPageDto(
+    IReadOnlyList<AuditEntryDto> Items,
+    int Total,
+    int Limit,
+    int Offset);
+
+/// <summary>管理员重置口令的请求。</summary>
+/// <param name="NewPassword">新口令，至少 12 位。</param>
+public sealed record ResetPasswordRequest(string NewPassword);

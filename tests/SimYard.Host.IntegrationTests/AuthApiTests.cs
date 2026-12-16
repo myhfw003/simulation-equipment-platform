@@ -165,7 +165,8 @@ public sealed class AuthApiTests : IClassFixture<TestHostFactory>
         using HttpClient renewed = await _factory.LoginAsync(name, newPassword);
         Assert.Equal(name, (await renewed.GetFromJsonAsync<UserDto>("/api/me"))?.UserName);
         using HttpClient admin = await _factory.LoginAsync("admin", AdminPassword);
-        List<AuditEntryDto>? audit = await admin.GetFromJsonAsync<List<AuditEntryDto>>("/api/admin/audit");
+        AuditPageDto? page = await admin.GetFromJsonAsync<AuditPageDto>("/api/admin/audit");
+        List<AuditEntryDto>? audit = page?.Items.ToList();
         Assert.NotNull(audit);
         Assert.Contains(audit, entry => entry.Action == "auth.password.changed" && entry.UserId == name
             && entry.TargetId == name && entry.Detail == string.Empty);

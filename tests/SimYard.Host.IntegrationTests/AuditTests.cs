@@ -54,8 +54,9 @@ public sealed class AuditTests : IClassFixture<TestHostFactory>
 
         using var admin = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
 
-        var entries = await admin.GetFromJsonAsync<List<AuditEntryDto>>("/api/admin/audit");
-        Assert.NotNull(entries);
+        var page = await admin.GetFromJsonAsync<AuditPageDto>("/api/admin/audit");
+        Assert.NotNull(page);
+        IReadOnlyList<AuditEntryDto> entries = page.Items;
 
         // 登录、创建、激活、停止都应该有痕迹。
         Assert.Contains(entries, entry => entry.Action == "auth.login" && entry.UserId == userName);
@@ -73,9 +74,9 @@ public sealed class AuditTests : IClassFixture<TestHostFactory>
 
         using var admin = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
 
-        var entries = await admin.GetFromJsonAsync<List<AuditEntryDto>>("/api/admin/audit");
-        Assert.NotNull(entries);
-        Assert.Contains(entries, entry => entry.Action == "auth.login.failed" && entry.TargetId == "查无此人");
+        var page = await admin.GetFromJsonAsync<AuditPageDto>("/api/admin/audit");
+        Assert.NotNull(page);
+        Assert.Contains(page.Items, entry => entry.Action == "auth.login.failed" && entry.TargetId == "查无此人");
     }
 
     [Fact]
@@ -95,9 +96,9 @@ public sealed class AuditTests : IClassFixture<TestHostFactory>
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
 
         using var admin = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
-        var entries = await admin.GetFromJsonAsync<List<AuditEntryDto>>("/api/admin/audit");
-        Assert.NotNull(entries);
-        Assert.Contains(entries, entry => entry.Action == "run.activate.denied" && entry.UserId == bobName);
+        var page = await admin.GetFromJsonAsync<AuditPageDto>("/api/admin/audit");
+        Assert.NotNull(page);
+        Assert.Contains(page.Items, entry => entry.Action == "run.activate.denied" && entry.UserId == bobName);
 
         await alice.PostAsync($"/api/runs/{detail.Id}/stop", null);
     }

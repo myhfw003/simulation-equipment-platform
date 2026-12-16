@@ -76,6 +76,56 @@ public sealed class AuditService(AppDbContext database)
         return value[..(char.IsHighSurrogate(value[maximum - 1]) ? maximum - 1 : maximum)];
     }
 
+    /// <summary>
+    /// 按条件查审计：动作（可按前缀）、操作者、时间范围，并分页。
+    /// </summary>
+    /// <remarks>
+    /// 动作按前缀匹配时补一个点：<c>run</c> 命中 <c>run.pause</c>，不命中 <c>runaway</c>。
+    /// </remarks>
+    public async Task<(IReadOnlyList<AuditEntry> Items, int Total)> QueryAsync(
+        string? action,
+        string? actor,
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        int limit,
+        int offset,
+        CancellationToken cancellationToken = default)
+    {
+        IQueryable<AuditEntry> query = database.AuditEntries.AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(action))
+        {
+            // 前缀按点分段：填 "run" 或 "run." 都命中 run.pause，但不命中 runaway。
+            string prefix = action.Trim().TrimEnd('.');
+            query = query.Where(entry => entry.Action == prefix || entry.Action.StartsWith(prefix + "."));
+        }
+
+        if (!string.IsNullOrWhiteSpace(actor))
+        {
+            string name = actor.Trim();
+            query = query.Where(entry => entry.UserId == name);
+        }
+
+        if (from is { } start)
+        {
+            query = query.Where(entry => entry.OccurredAt >= start.UtcDateTime);
+        }
+
+        if (to is { } end)
+        {
+            query = query.Where(entry => entry.OccurredAt <= end.UtcDateTime);
+        }
+
+        int total = await query.CountAsync(cancellationToken);
+        var items = await query
+            .OrderByDescending(entry => entry.OccurredAt)
+            .ThenByDescending(entry => entry.Id)
+            .Skip(offset)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+        return (items, total);
+    }
+
     /// <summary>按时间倒序查最近的记录。</summary>
     public async Task<IReadOnlyList<AuditEntry>> ListAsync(
         int take = 200,

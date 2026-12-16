@@ -182,7 +182,8 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 | 提交模板 | 教师或管理员 `POST /api/scene-templates`，请求体见[模板示例](docs/02-架构设计.md#场景模板-json-示例)。新模板公开可见，勿写入敏感信息 |
 | 选择模板 | `POST /api/runs` 可传数字 `sceneTemplateId`，省略则用内置温室。模板校验失败返回 400，配额或端口池耗尽返回 409 |
 | 查询与撤销 | `GET /api/runs` 列出本人实例；`POST /api/runs/{id}/deactivate` 撤销激活 |
-| 审计 | 管理员 `GET /api/admin/audit`。管理操作日志不等于协议逐条读写日志 |
+| 审计 | 管理员 `GET /api/admin/audit`，可按 `action`（前缀）、`actor`、`from`、`to` 过滤，用 `limit` 与 `offset` 分页；返回 `{ items, total, limit, offset }`。管理操作日志不等于协议逐条读写日志 |
+| 账号处置 | 管理员 `POST /api/admin/users/{userName}/disable` 与 `/enable` 停用与启用账号（不能停用自己），`POST /api/admin/users/{userName}/reset-password` 重置口令，请求体 `{"newPassword": "至少 12 位"}`。停用与改密都会让旧会话在下一次请求时失效 |
 
 ### 服务配置
 
