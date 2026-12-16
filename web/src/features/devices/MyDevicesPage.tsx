@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useAuth } from '../../app/auth';
 import { Loading, useAction, useLoad } from '../../components/common/feedback';
 import type { ConnectionGuide, MyDevice } from '../../lib/api';
+import { GuidePanel } from './GuidePanel';
 
 /** 点表的一行。地址列写学生看到的那套记法。 */
 function PointTable({ device }: { device: MyDevice }) {
@@ -40,35 +41,6 @@ function DeviceCard({ device }: { device: MyDevice }) {
     </p>}
     <PointTable device={device} />
   </article>;
-}
-
-/** 连接指南：地址、站号与可复制的客户端代码。 */
-function GuidePanel({ guide }: { guide: ConnectionGuide }) {
-  return <div className="panel">
-    <h2>连接指南</h2>
-    <div className="endpoint">
-      <span className="muted">Modbus TCP 服务器</span>
-      <code>{guide.host}:{guide.port}</code>
-    </div>
-    <table className="tags">
-      <thead><tr><th>站号</th><th>设备</th><th>读写</th></tr></thead>
-      <tbody>
-        {guide.groups.map(group => <tr key={group.unitId}>
-          <td className="mono">{group.unitId}</td>
-          <td>{group.devices.map(device => device.serialNumber).join('、') || '—'}</td>
-          <td>{group.writable ? '可写' : '只读'}</td>
-        </tr>)}
-      </tbody>
-    </table>
-    <details className="guide">
-      <summary>C# 客户端示例</summary>
-      <pre><code>{guide.cSharp}</code></pre>
-    </details>
-    <details className="guide">
-      <summary>Python 客户端示例</summary>
-      <pre><code>{guide.python}</code></pre>
-    </details>
-  </div>;
 }
 
 /**

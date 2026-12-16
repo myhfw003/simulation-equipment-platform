@@ -1,10 +1,11 @@
 import { useNavigate, useParams } from 'react-router';
 import { useAuth } from '../../app/auth';
 import { useCallback, useEffect, useState } from 'react';
-import type { Api, User, Connection, Run } from '../../lib/api';
+import type { Api, User, Connection, Run, GuideGroup } from '../../lib/api';
 import type { Selection } from '../lessons/LessonsPage';
 import { HeatGuide } from '../lessons/ExperimentPanel';
 import { PointSheet } from './PointSheetPanel';
+import { GuidePanel, GuideStations } from '../devices/GuidePanel';
 import { Loading, Version, useAction, useLoad } from '../../components/common/feedback';
 import { RunConsole } from './RunConsole';
 
@@ -66,7 +67,7 @@ function Credentials({ api, id }: { api: Api; id: string }) {
 }
 
 /** 连接端点、激活与凭据。课次接线单与自由练习点表共用这一块。 */
-function RunAccess({ api, runId, data, heat, pending, confirm, onToggle }: {
+function RunAccess({ api, runId, data, heat, pending, confirm, onToggle, stations }: {
   api: Api;
   runId: string;
   data: {
@@ -78,6 +79,8 @@ function RunAccess({ api, runId, data, heat, pending, confirm, onToggle }: {
   pending: boolean;
   confirm: boolean;
   onToggle: () => void;
+  /** 设备组分到的站号。一个实例可能同时有可写的个人站号和只读的共享站号。 */
+  stations?: GuideGroup[];
 }) {
   return <div className="protocols">
     <section className="panel">
@@ -87,7 +90,10 @@ function RunAccess({ api, runId, data, heat, pending, confirm, onToggle }: {
         </span>
       </div>
       <Endpoint host={data.host} port={data.port} />
-      <p>站号 {data.unitId} · {data.run.modbusActivated ? '绑定 IP ' + data.run.allowedIp : '激活后请从同一台电脑连接'}</p>
+      {stations?.length
+        ? <GuideStations groups={stations} />
+        : <p>站号 {data.unitId}</p>}
+      <p>{data.run.modbusActivated ? '绑定 IP ' + data.run.allowedIp : '激活后请从同一台电脑连接'}</p>
       <button className={data.run.modbusActivated ? '' : 'primary'} onClick={onToggle} disabled={pending || confirm}>
         {pending ? '处理中…' : data.run.modbusActivated ? '撤销激活' : heat ? '激活实验' : '激活 Modbus'}
       </button>
@@ -121,6 +127,8 @@ export function WiringDesk({ api, user, selection, back }: Props) {
   const [confirm, setConfirm] = useState(false);
   const data = desk.data;
   const heat = lesson.experimentKind === 'heat';
+  // 连接指南单独取：它只对归属者开放，取不到也不该把整张接线单拖垮。
+  const guide = useLoad(() => api.guide(runId));
 
   function toggle() {
     if (!data) return;
@@ -159,8 +167,10 @@ export function WiringDesk({ api, user, selection, back }: Props) {
     {!data ? <Loading {...desk} /> : <>
       {heat && <HeatGuide api={api} lesson={lesson} user={user} runId={runId} />}
       <RunAccess api={api} runId={runId} data={data} heat={heat}
-        pending={action.pending} confirm={confirm} onToggle={toggle} />
+        pending={action.pending} confirm={confirm} onToggle={toggle}
+        stations={guide.data?.groups} />
       <PointSheet api={api} sheet={data.sheet} heat={heat} />
+      {guide.data && <GuidePanel guide={guide.data} />}
     </>}
   </>;
 }
@@ -179,6 +189,8 @@ export function PracticeDesk({ api, runId, back }: { api: Api; runId: string; ba
   });
   const [confirm, setConfirm] = useState(false);
   const data = desk.data;
+  // 连接指南单独取：取不到也不该把整张点表拖垮。
+  const guide = useLoad(() => api.guide(runId));
 
   function toggle() {
     if (!data) return;
@@ -218,8 +230,10 @@ export function PracticeDesk({ api, runId, back }: { api: Api; runId: string; ba
     {action.error && <p role="alert">{action.error}</p>}
     {!data ? <Loading {...desk} /> : <>
       <RunAccess api={api} runId={runId} data={data} heat={false}
-        pending={action.pending} confirm={confirm} onToggle={toggle} />
+        pending={action.pending} confirm={confirm} onToggle={toggle}
+        stations={guide.data?.groups} />
       <PointSheet api={api} sheet={data.sheet} heat={false} />
+      {guide.data && <GuidePanel guide={guide.data} />}
     </>}
   </>;
 }
