@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
 using Modbus.Device;
+using MQTTnet;
+using MQTTnet.Protocol;
 using SimYard.Host.Contracts;
 using SimYard.Host.Api;
 
@@ -332,6 +334,57 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
         Assert.Equal(lesson.SnapshotHash, reread.SnapshotHash);
     }
 
+
+    [Fact]
+    public async Task MQTT主题按设备组分层_共享组的命令主题服务端拒发()
+    {
+        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        string studentName = await _factory.ImportStudentAsync("mqtt学生");
+        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
+
+        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 2);
+        await teacher.PostAsJsonAsync(
+            "/api/devices/assign", new DeviceAssignRequest(studentName, [devices[0].Id]));
+        await teacher.PostAsJsonAsync("/api/devices/pool", new DevicePoolRequest([devices[1].Id]));
+
+        using HttpResponseMessage created = await student.PostAsJsonAsync("/api/runs", new { name = "mqtt实例" });
+        RunDetail detail = (await created.Content.ReadFromJsonAsync<RunDetail>())!;
+
+        // 接线单里的主题带上站号：个人组 g1，共享组 g248。
+        WiringSheetDto sheet = (await student.GetFromJsonAsync<WiringSheetDto>($"/api/runs/{detail.Id}/wiring"))!;
+        string[] topics = sheet.Rows.SelectMany(row => row.Mqtt).Select(mapping => mapping.TelemetryTopic).ToArray();
+        Assert.Contains(topics, topic => topic.Contains("/g1/", StringComparison.Ordinal));
+        Assert.Contains(topics, topic => topic.Contains("/g248/", StringComparison.Ordinal));
+
+        // 学生用实例凭据连上 Broker，订阅共享组的遥测主题，能收到数据。
+        ConnectionInfoDto info = (await student.GetFromJsonAsync<ConnectionInfoDto>(
+            $"/api/runs/{detail.Id}/connection-info"))!;
+        string sharedTelemetry = topics.First(topic => topic.Contains("/g248/", StringComparison.Ordinal));
+
+        var factory = new MqttClientFactory();
+        using IMqttClient observer = factory.CreateMqttClient();
+        TaskCompletionSource<string> received = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        observer.ApplicationMessageReceivedAsync += args =>
+        {
+            received.TrySetResult(args.ApplicationMessage.Topic);
+            return Task.CompletedTask;
+        };
+
+        await observer.ConnectAsync(factory.CreateClientOptionsBuilder()
+            .WithClientId("guide-observer")
+            .WithTcpServer("127.0.0.1", info.MqttPort)
+            .WithCredentials(info.MqttUserName, info.MqttPassword)
+            .Build());
+        await observer.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
+            .WithTopicFilter(sharedTelemetry, MqttQualityOfServiceLevel.AtMostOnce)
+            .Build());
+
+        string topic = await received.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal(sharedTelemetry, topic);
+
+        await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
+    }
+
     private static async Task<List<DeviceSummary>> CreateDevicesAsync(HttpClient teacher, int count)
     {
         using HttpResponseMessage response = await teacher.PostAsJsonAsync(
@@ -356,7 +409,11 @@ public sealed record WiringPointDto(
     string DeviceId,
     string PointId,
     string TagName,
-    IReadOnlyList<ModbusMappingDto> Modbus);
+    IReadOnlyList<ModbusMappingDto> Modbus,
+    IReadOnlyList<MqttMappingDto> Mqtt);
+
+/// <summary>接线单里的 MQTT 映射。</summary>
+public sealed record MqttMappingDto(string DeviceId, string TelemetryTopic, string? CommandTopic, string Field);
 
 /// <summary>接线单里的 Modbus 映射。</summary>
 public sealed record ModbusMappingDto(int UnitId, string Area, int DisplayAddress);

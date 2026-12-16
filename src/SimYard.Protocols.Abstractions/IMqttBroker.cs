@@ -15,8 +15,14 @@ public interface IMqttBroker
     /// <summary>实际监听的端口。配置为 0 时由系统分配。</summary>
     int BoundPort { get; }
 
-    /// <summary>为运行实例发放一组凭据。</summary>
-    MqttCredentials IssueCredentials(string runId);
+    /// <summary>
+    /// 为运行实例发放一组凭据。
+    /// </summary>
+    /// <param name="runId">运行实例 Id。</param>
+    /// <param name="readOnlyPrefixes">
+    /// 只读主题前缀。落在这些前缀下的主题，发布一律拒绝。
+    /// </param>
+    MqttCredentials IssueCredentials(string runId, IReadOnlyList<string>? readOnlyPrefixes = null);
 
     /// <summary>回收运行实例的凭据。</summary>
     void RevokeCredentials(string runId);

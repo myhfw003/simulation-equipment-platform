@@ -175,7 +175,12 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
     }
 
     /// <inheritdoc />
-    public MqttCredentials IssueCredentials(string runId)
+    /// <param name="runId">运行实例 Id。</param>
+    /// <param name="readOnlyPrefixes">
+    /// 只读主题前缀。落在这些前缀下的主题，发布一律拒绝：
+    /// 共享设备只读，这条限制必须在服务端，不能只靠设备不订阅。
+    /// </param>
+    public MqttCredentials IssueCredentials(string runId, IReadOnlyList<string>? readOnlyPrefixes = null)
     {
         var userName = $"sim-{runId}";
         var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
@@ -183,7 +188,7 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
 
         lock (_gate)
         {
-            _credentialsByUser[userName] = new CredentialEntry(runId, password, prefix);
+            _credentialsByUser[userName] = new CredentialEntry(runId, password, prefix, readOnlyPrefixes ?? []);
             _runIdByUser[userName] = runId;
         }
 
@@ -291,9 +296,36 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
         {
             // 静默丢弃：不告诉越权方「这个主题存在」，也不把消息发出去。
             args.ProcessPublish = false;
+            return Task.CompletedTask;
+        }
+
+        // 只读前缀：共享设备的命令主题。服务端直接拒发，不依赖设备端不订阅。
+        // 只读项就是命令主题本身，所以要「等于或落在其下」才算命中。
+        foreach (string readOnly in GetReadOnlyPrefixes(args.UserName))
+        {
+            if (string.Equals(topic, readOnly, StringComparison.Ordinal)
+                || IsUnderPrefix(topic, readOnly))
+            {
+                args.ProcessPublish = false;
+                return Task.CompletedTask;
+            }
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>取某个用户名下的只读主题前缀。</summary>
+    private IReadOnlyList<string> GetReadOnlyPrefixes(string? userName)
+    {
+        if (string.IsNullOrEmpty(userName))
+        {
+            return [];
+        }
+
+        lock (_gate)
+        {
+            return _credentialsByUser.TryGetValue(userName, out var entry) ? entry.ReadOnlyPrefixes : [];
+        }
     }
 
     private Task OnInterceptingSubscriptionAsync(InterceptingSubscriptionEventArgs args)
@@ -354,5 +386,9 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
     private static bool IsUnderPrefix(string topic, string prefix) =>
         topic.StartsWith(prefix + "/", StringComparison.Ordinal);
 
-    private sealed record CredentialEntry(string RunId, string Password, string TopicPrefix);
+    private sealed record CredentialEntry(
+        string RunId,
+        string Password,
+        string TopicPrefix,
+        IReadOnlyList<string> ReadOnlyPrefixes);
 }

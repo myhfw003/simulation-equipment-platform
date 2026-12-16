@@ -11,7 +11,7 @@ internal sealed class MqttServerFixture : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
 
     public MqttServerFixture(string runId = "run-1", IReadOnlyList<MqttBinding>? bindings = null,
-        MqttAdapterOptions? options = null)
+        MqttAdapterOptions? options = null, IReadOnlyList<string>? readOnlyPrefixes = null)
     {
         Broker = new MqttBroker(new MqttBrokerOptions { Port = 0, BoundAddress = System.Net.IPAddress.Loopback });
         Broker.StartAsync().GetAwaiter().GetResult();
@@ -20,7 +20,7 @@ internal sealed class MqttServerFixture : IAsyncDisposable
         var scene = GreenhouseTemplate.CreateBuilder().Build(template);
 
         Engine = scene.Engine;
-        Credentials = Broker.IssueCredentials(runId);
+        Credentials = Broker.IssueCredentials(runId, readOnlyPrefixes);
 
         Run = new RunContext
         {

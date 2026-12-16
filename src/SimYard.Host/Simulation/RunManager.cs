@@ -186,7 +186,25 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
 
         try
         {
-            MqttCredentials credentials = _broker.IssueCredentials(runId);
+            // 设备组里的设备主题带站号；共享组只读，其主题前缀在 Broker 侧拒发。
+            string[] groupComponents = deviceGroups
+                .SelectMany(group => group.Devices)
+                .Select(device => device.ComponentId)
+                .ToArray();
+            IReadOnlyList<MqttBinding> mqttBindings = [
+                .. MqttDeviceBindings.For(scene.Engine, groupComponents),
+                .. MqttDeviceBindings.ForGroups(deviceGroups),
+            ];
+            // 只读的是「命令主题」，不是整个组：共享设备的遥测与状态照常发布。
+            List<string> readOnlyPrefixes = [];
+            foreach (RunDeviceGroup group in deviceGroups.Where(group => !group.Writable))
+            {
+                foreach (RunDevice device in group.Devices)
+                {
+                    readOnlyPrefixes.Add($"sim/{runId}/g{group.UnitId}/{device.ComponentId}/command");
+                }
+            }
+            MqttCredentials credentials = _broker.IssueCredentials(runId, readOnlyPrefixes);
             string brokerHost = _broker.Endpoint.Host;
             RunContext context = new()
             {
@@ -203,7 +221,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                 },
                 RegisterBindings = scene.RegisterBindings,
                 ModbusPartitions = partitions,
-                MqttBindings = MqttDeviceBindings.For(scene.Engine),
+                MqttBindings = mqttBindings,
             };
 
             RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release,
