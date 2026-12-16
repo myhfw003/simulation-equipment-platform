@@ -79,6 +79,56 @@ public static partial class GreenhouseTemplate
                 ],
             });
 
+        builder.Register("LightSensor", (template, component) => new LightSensor(
+                sampleSeconds: SamplePeriod(template, component),
+                responseSeconds: Parameter(component, "responseSeconds", 0.5),
+                noiseSigma: Parameter(component, "lightNoise", 200),
+                fullScale: Parameter(component, "fullScale", 100000),
+                seed: (ulong)Parameter(component, "seed", 20260101))
+            {
+                Id = component.Id,
+                ExposeQualityPoint = Parameter(component, "exposeQualityPoint", 0) != 0,
+            }, new DeviceTypeSpec
+            {
+                DisplayName = "光照传感器",
+                Category = "传感器",
+                Parameters =
+                [
+                    DeviceParameter.Number("sampleSeconds", "采样周期", 1, "s", 0.1),
+                    DeviceParameter.Number("responseSeconds", "响应时间", 0.5, "s", 0.1),
+                    DeviceParameter.Number("lightNoise", "噪声标准差", 200, "lx", 0),
+                    DeviceParameter.Number("fullScale", "量程上限", 100000, "lx", 1),
+                    DeviceParameter.Number("seed", "随机种子", 20260101, "", 1),
+                    DeviceParameter.Choice("exposeQualityPoint", "质量寄存器", ["0", "1"], 0,
+                        "是否把质量做成独立数值点，好让寄存器客户端识别停测"),
+                ],
+            });
+
+        builder.Register("Co2Sensor", (template, component) => new Co2Sensor(
+                sampleSeconds: SamplePeriod(template, component),
+                responseSeconds: Parameter(component, "responseSeconds", 5),
+                noiseSigma: Parameter(component, "co2Noise", 5),
+                fullScale: Parameter(component, "fullScale", 5000),
+                seed: (ulong)Parameter(component, "seed", 20260101))
+            {
+                Id = component.Id,
+                ExposeQualityPoint = Parameter(component, "exposeQualityPoint", 0) != 0,
+            }, new DeviceTypeSpec
+            {
+                DisplayName = "二氧化碳传感器",
+                Category = "传感器",
+                Parameters =
+                [
+                    DeviceParameter.Number("sampleSeconds", "采样周期", 2, "s", 0.1),
+                    DeviceParameter.Number("responseSeconds", "响应时间", 5, "s", 0.1),
+                    DeviceParameter.Number("co2Noise", "噪声标准差", 5, "ppm", 0),
+                    DeviceParameter.Number("fullScale", "量程上限", 5000, "ppm", 1),
+                    DeviceParameter.Number("seed", "随机种子", 20260101, "", 1),
+                    DeviceParameter.Choice("exposeQualityPoint", "质量寄存器", ["0", "1"], 0,
+                        "是否把质量做成独立数值点，好让寄存器客户端识别停测"),
+                ],
+            });
+
         builder.Register("Fan", (_, component) => new Fan(rampSeconds: Parameter(component, "rampSeconds", 5.0))
         {
             Id = component.Id,
@@ -196,6 +246,7 @@ public static partial class GreenhouseTemplate
             "rampSeconds" or "travelSeconds" or "thermalCapacity" or "referenceLight" or "responseSeconds"
                 or "photosynthesisCutoff" => value > 0,
             "ratedPower" or "heaterRatedPower" or "growLightPower" => value is > 0 and <= ushort.MaxValue,
+            "fullScale" => value is > 0,
             "shadeBlockingRatio" or "solarToSensibleRatio" => value is >= 0 and <= 1,
             "seed" => value is >= 0 and <= 9007199254740991 && value == Math.Truncate(value),
             _ => value >= 0,
