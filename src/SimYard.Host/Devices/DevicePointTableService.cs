@@ -26,7 +26,7 @@ public sealed class DevicePointTableService(DeviceGroupService groups)
         CancellationToken cancellationToken = default)
     {
         IReadOnlyList<AssembledDeviceGroupInput> assembled = await groups.BuildAsync(
-            ownerId, sharedLimit, cancellationToken);
+            ownerId, sharedLimit, null, cancellationToken);
 
         if (assembled.Count == 0)
         {

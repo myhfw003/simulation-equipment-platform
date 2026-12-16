@@ -33,6 +33,11 @@ public static class DevicesApi
         group.MapDelete("/assign", UnassignAsync);
         group.MapGet("/assignments", ListAssignmentsAsync);
 
+        // 共享池：教师点名哪些设备对所有学生开放（只读）。
+        group.MapPost("/pool", AddToPoolAsync);
+        group.MapDelete("/pool", RemoveFromPoolAsync);
+        group.MapGet("/pool", ListPoolAsync);
+
         // 学生视角：我的设备与点表。
         app.MapGet("/api/my/devices", ListMyDevicesAsync).RequireAuthorization();
 
@@ -238,6 +243,81 @@ public static class DevicesApi
         await audit.RecordAsync("device.unassign", owner, "device", null,
             $"取消指派 {count} 台设备", SourceIp(context), cancellationToken);
         return Results.Ok(new { unassigned = count });
+    }
+
+    /// <summary>把设备放进共享池。所有学生都能连，只读。</summary>
+    private static async Task<IResult> AddToPoolAsync(
+        HttpContext context,
+        DeviceRepository repository,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (!IsTeacher(context))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        DevicePoolRequest? request = await context.Request.ReadFromJsonAsync<DevicePoolRequest>(cancellationToken);
+        if (request is null || request.InstanceIds.Count == 0)
+        {
+            return Results.BadRequest("请提供至少一台设备。");
+        }
+
+        int count = await repository.SetPoolStateAsync(request.InstanceIds, true, cancellationToken);
+        await audit.RecordAsync("device.pool.add", owner, "device", null,
+            $"{count} 台设备进入共享池", SourceIp(context), cancellationToken);
+        return Results.Ok(new { inPool = count });
+    }
+
+    /// <summary>把设备从共享池取回库存。</summary>
+    private static async Task<IResult> RemoveFromPoolAsync(
+        HttpContext context,
+        DeviceRepository repository,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (!IsTeacher(context))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        DevicePoolRequest? request = await context.Request.ReadFromJsonAsync<DevicePoolRequest>(cancellationToken);
+        if (request is null || request.InstanceIds.Count == 0)
+        {
+            return Results.BadRequest("请提供至少一台设备。");
+        }
+
+        int count = await repository.SetPoolStateAsync(request.InstanceIds, false, cancellationToken);
+        await audit.RecordAsync("device.pool.remove", owner, "device", null,
+            $"{count} 台设备离开共享池", SourceIp(context), cancellationToken);
+        return Results.Ok(new { removed = count });
+    }
+
+    /// <summary>列出共享池里的设备。</summary>
+    private static async Task<IResult> ListPoolAsync(
+        HttpContext context,
+        DeviceRepository repository,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserResolver.Resolve(context) is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        IReadOnlyList<DeviceInstanceRow> devices = await repository.ListPoolAsync(200, cancellationToken);
+        return Results.Ok(devices.Select(ToSummary).ToList());
     }
 
     /// <summary>列出全部指派关系。</summary>

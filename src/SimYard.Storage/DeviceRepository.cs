@@ -8,6 +8,15 @@ public static class DeviceInstanceState
     /// <summary>可派发。设备躺在库存里，还没分给任何人。</summary>
     public const string Available = "Available";
 
+    /// <summary>
+    /// 在共享池里。所有学生都能连，只读。
+    /// </summary>
+    /// <remarks>
+    /// 共享池是教师显式维护的清单：只有点名放进来的设备才会出现在学生的实例里。
+    /// 没放进来的设备留在库存里，谁都连不到。
+    /// </remarks>
+    public const string Shared = "Shared";
+
     /// <summary>已派发。已随某个运行实例发放，副本随实例存续。</summary>
     public const string Assigned = "Assigned";
 
@@ -175,6 +184,42 @@ public sealed class DeviceRepository(AppDbContext database)
             .AsNoTracking()
             .Where(item => item.State == DeviceInstanceState.Available)
             .Where(item => type == null || item.Type == type)
+            .OrderBy(item => item.Id)
+            .Take(Math.Clamp(take, 1, 500))
+            .ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// 把设备放进共享池，或从共享池取出来。
+    /// </summary>
+    /// <param name="instanceIds">设备 Id。</param>
+    /// <param name="inPool">true 放进共享池，false 取回库存。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>改动了几台。</returns>
+    public async Task<int> SetPoolStateAsync(
+        IReadOnlyCollection<int> instanceIds,
+        bool inPool,
+        CancellationToken cancellationToken = default)
+    {
+        if (instanceIds.Count == 0)
+        {
+            return 0;
+        }
+
+        string target = inPool ? DeviceInstanceState.Shared : DeviceInstanceState.Available;
+        return await database.Devices
+            .Where(item => instanceIds.Contains(item.Id) && item.State != DeviceInstanceState.Retired)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, target), cancellationToken);
+    }
+
+    /// <summary>列出共享池里的设备。</summary>
+    /// <param name="take">最多取几台。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    public async Task<IReadOnlyList<DeviceInstanceRow>> ListPoolAsync(
+        int take = 200,
+        CancellationToken cancellationToken = default) =>
+        await database.Devices
+            .AsNoTracking()
+            .Where(item => item.State == DeviceInstanceState.Shared)
             .OrderBy(item => item.Id)
             .Take(Math.Clamp(take, 1, 500))
             .ToListAsync(cancellationToken);
@@ -351,11 +396,18 @@ public sealed class DeviceAssignmentRepository(AppDbContext database)
             row.AssigneeUserName = assigneeUserName;
         }
 
+        // 指派与共享池互斥：被指派的设备从池里取出来，不再对所有人开放。
+        await database.Devices
+            .Where(item => instanceIds.Contains(item.Id) && item.State == DeviceInstanceState.Shared)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(item => item.State, DeviceInstanceState.Available),
+                cancellationToken);
+
         await database.SaveChangesAsync(cancellationToken);
         return instanceIds.Count;
     }
 
-    /// <summary>取消指派。设备回到共享池。</summary>
+    /// <summary>取消指派。设备回到库存，要共享得由教师重新放进共享池。</summary>
     /// <param name="instanceIds">设备 Id。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>取消掉的台数。</returns>
@@ -397,14 +449,21 @@ public sealed class DeviceAssignmentRepository(AppDbContext database)
             .ThenBy(item => item.InstanceId)
             .ToListAsync(cancellationToken);
 
-    /// <summary>列出共享池里的设备：没有指派给任何人、也没有退役的。</summary>
+    /// <summary>
+    /// 列出共享池里的设备。
+    /// </summary>
+    /// <remarks>
+    /// 共享池是教师显式维护的清单：只有放进来的设备才会出现在学生的实例里。
+    /// 没放进来的设备留在库存里，谁都连不到。
+    /// </remarks>
+    /// <param name="take">最多取几台。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
     public async Task<IReadOnlyList<DeviceInstanceRow>> ListSharedAsync(
         int take = 50,
         CancellationToken cancellationToken = default) =>
         await database.Devices
             .AsNoTracking()
-            .Where(device => device.State == DeviceInstanceState.Available)
-            .Where(device => !database.DeviceAssignments.Any(assignment => assignment.InstanceId == device.Id))
+            .Where(device => device.State == DeviceInstanceState.Shared)
             .OrderBy(device => device.Id)
             .Take(Math.Clamp(take, 0, 200))
             .ToListAsync(cancellationToken);

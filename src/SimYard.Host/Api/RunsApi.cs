@@ -366,7 +366,7 @@ public static class RunsApi
             if (deviceGroups is not null)
             {
                 IReadOnlyList<AssembledDeviceGroupInput> groups = await deviceGroups.BuildAsync(
-                    owner, SharedDeviceLimit, cancellationToken);
+                    owner, SharedDeviceLimit, request?.SharedInstanceIds, cancellationToken);
                 if (groups.Count > 0)
                 {
                     AssembledScene assembled = DeviceSceneAssembler.Append(

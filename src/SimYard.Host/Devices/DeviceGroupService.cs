@@ -30,10 +30,15 @@ public sealed class DeviceGroupService(DeviceAssignmentRepository assignments)
     /// </summary>
     /// <param name="ownerId">学生登录名。</param>
     /// <param name="sharedLimit">共享设备最多纳入几台。</param>
+    /// <param name="sharedInstanceIds">
+    /// 学生点名要挂载的共享设备。留空表示挂共享池里的全部（仍受 sharedLimit 限制）；
+    /// 非空时只挂这几台。
+    /// </param>
     /// <param name="cancellationToken">取消令牌。</param>
     public async Task<IReadOnlyList<AssembledDeviceGroupInput>> BuildAsync(
         string ownerId,
         int sharedLimit,
+        IReadOnlyCollection<int>? sharedInstanceIds = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
@@ -42,6 +47,13 @@ public sealed class DeviceGroupService(DeviceAssignmentRepository assignments)
         IReadOnlyList<DeviceInstanceRow> shared = sharedLimit > 0
             ? await assignments.ListSharedAsync(sharedLimit, cancellationToken)
             : [];
+
+        if (sharedInstanceIds is { Count: > 0 })
+        {
+            // 学生点名了：只挂这几台，其余的共享设备不进这个实例。
+            HashSet<int> picked = sharedInstanceIds.ToHashSet();
+            shared = shared.Where(device => picked.Contains(device.Id)).ToList();
+        }
 
         List<AssembledDeviceGroupInput> groups = [];
 

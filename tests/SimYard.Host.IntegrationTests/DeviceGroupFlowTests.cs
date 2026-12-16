@@ -30,6 +30,12 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
             "/api/devices/assign", new DeviceAssignRequest(studentName, assigned));
         Assert.Equal(HttpStatusCode.OK, assign.StatusCode);
 
+        // 没指派的两台要由教师点名放进共享池，学生才连得到。
+        List<int> toPool = devices.Skip(2).Select(device => device.Id).ToList();
+        using HttpResponseMessage pooled = await teacher.PostAsJsonAsync(
+            "/api/devices/pool", new DevicePoolRequest(toPool));
+        Assert.Equal(HttpStatusCode.OK, pooled.StatusCode);
+
         List<MyDeviceDto>? mine = await student.GetFromJsonAsync<List<MyDeviceDto>>("/api/my/devices");
         Assert.NotNull(mine);
 
@@ -75,6 +81,11 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
             "/api/devices/assign",
             new DeviceAssignRequest(studentName, [devices[0].Id]));
 
+        // 剩下两台放进共享池。
+        await teacher.PostAsJsonAsync(
+            "/api/devices/pool",
+            new DevicePoolRequest(devices.Skip(1).Select(device => device.Id).ToList()));
+
         using HttpResponseMessage created = await student.PostAsJsonAsync("/api/runs", new { name = "带设备的实例" });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         RunDetail detail = (await created.Content.ReadFromJsonAsync<RunDetail>())!;
@@ -116,6 +127,8 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
         using HttpClient student = await _factory.LoginAsync(studentName, "student123");
 
         List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 2);
+        await teacher.PostAsJsonAsync(
+            "/api/devices/pool", new DevicePoolRequest(devices.Select(device => device.Id).ToList()));
 
         using HttpResponseMessage created = await student.PostAsJsonAsync("/api/runs", new { name = "共享设备实例" });
         RunDetail detail = (await created.Content.ReadFromJsonAsync<RunDetail>())!;
@@ -157,6 +170,87 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
 
         await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
         await student.PostAsync($"/api/runs/{assignedDetail.Id}/stop", null);
+    }
+
+
+    [Fact]
+    public async Task 没放进共享池的设备谁都连不到()
+    {
+        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        string studentName = await _factory.ImportStudentAsync("没池的学生");
+        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
+
+        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 2);
+
+        // 设备造出来了但没进共享池：库存里的设备对学生不出现。
+        List<MyDeviceDto>? mine = await student.GetFromJsonAsync<List<MyDeviceDto>>("/api/my/devices");
+        Assert.NotNull(mine);
+        Assert.DoesNotContain(mine, device => devices.Any(item => item.SerialNumber == device.SerialNumber));
+
+        // 教师点名放进共享池之后才出现。
+        await teacher.PostAsJsonAsync(
+            "/api/devices/pool", new DevicePoolRequest(devices.Select(device => device.Id).ToList()));
+
+        List<MyDeviceDto>? after = await student.GetFromJsonAsync<List<MyDeviceDto>>("/api/my/devices");
+        Assert.NotNull(after);
+        Assert.Equal(2, after.Count(device => device.Shared));
+    }
+
+    [Fact]
+    public async Task 学生点名只挂共享池里的某几台()
+    {
+        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        string studentName = await _factory.ImportStudentAsync("点名的学生");
+        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
+
+        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 3);
+        await teacher.PostAsJsonAsync(
+            "/api/devices/pool", new DevicePoolRequest(devices.Select(device => device.Id).ToList()));
+
+        // 设备目录里能看到共享池里的全部（池是教师维护的清单）。
+        List<MyDeviceDto>? mine = await student.GetFromJsonAsync<List<MyDeviceDto>>("/api/my/devices");
+        Assert.NotNull(mine);
+        Assert.Equal(3, mine.Count(device => devices.Any(item => item.SerialNumber == device.SerialNumber)));
+
+        // 但实例里只挂点名的那一台：默认温室场景 9 个组件，加 1 台。
+        using HttpResponseMessage created = await student.PostAsJsonAsync(
+            "/api/runs", new { name = "点名挂载", sharedInstanceIds = new[] { devices[0].Id } });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        RunDetail detail = (await created.Content.ReadFromJsonAsync<RunDetail>())!;
+        Assert.Equal(10, detail.ComponentCount);
+
+        await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
+    }
+
+    [Fact]
+    public async Task 指派会把设备从共享池里取出来_两者互斥()
+    {
+        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        string studentName = await _factory.ImportStudentAsync("互斥的学生");
+        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
+
+        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 1);
+        int id = devices[0].Id;
+
+        await teacher.PostAsJsonAsync("/api/devices/pool", new DevicePoolRequest([id]));
+        List<DeviceSummary>? pooled = await teacher.GetFromJsonAsync<List<DeviceSummary>>("/api/devices/pool");
+        Assert.NotNull(pooled);
+        Assert.Contains(pooled, device => device.Id == id);
+
+        // 指派给某个学生之后，它就不再是共享设备。
+        await teacher.PostAsJsonAsync("/api/devices/assign", new DeviceAssignRequest(studentName, [id]));
+
+        List<DeviceSummary>? afterPool = await teacher.GetFromJsonAsync<List<DeviceSummary>>("/api/devices/pool");
+        Assert.NotNull(afterPool);
+        Assert.DoesNotContain(afterPool, device => device.Id == id);
+
+        // 指派的那台变成个人设备（站号 1、可写），不再出现在共享组里。
+        List<MyDeviceDto>? mine = await student.GetFromJsonAsync<List<MyDeviceDto>>("/api/my/devices");
+        Assert.NotNull(mine);
+        MyDeviceDto personal = Assert.Single(mine.Where(device => !device.Shared));
+        Assert.Equal(devices[0].SerialNumber, personal.SerialNumber);
+        Assert.Equal(1, personal.UnitId);
+        Assert.DoesNotContain(mine, device => device.SerialNumber == devices[0].SerialNumber && device.Shared);
     }
 
     private static async Task<List<DeviceSummary>> CreateDevicesAsync(HttpClient teacher, int count)
