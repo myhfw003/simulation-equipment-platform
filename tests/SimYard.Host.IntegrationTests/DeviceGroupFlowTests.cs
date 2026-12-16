@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using Modbus.Device;
 using SimYard.Host.Contracts;
+using SimYard.Host.Api;
 
 namespace SimYard.Host.IntegrationTests;
 
@@ -296,6 +297,39 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
         Assert.Contains("read_holding_registers(0, count=1, slave=1)", guide.Python, StringComparison.Ordinal);
 
         await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
+    }
+
+
+    [Fact]
+    public async Task 课次领取时自动接上分给该学生的设备()
+    {
+        string teacherName = await _factory.ImportUserAsync("设备课教师", "teacher123", "teacher");
+        using HttpClient teacher = await _factory.LoginAsync(teacherName, "teacher123");
+        string studentName = await _factory.ImportStudentAsync("设备课学生");
+        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
+
+        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 2);
+        await teacher.PostAsJsonAsync(
+            "/api/devices/assign", new DeviceAssignRequest(studentName, [devices[0].Id]));
+
+        LessonDto lesson = await LessonApiTests.PublishAsync(
+            teacher, new PublishLessonRequest("设备实验课", [studentName], "读自己的温感器。"));
+
+        LessonClaimDto claim = await LessonApiTests.ClaimAsync(student, lesson.Id);
+        Assert.False(claim.Reused);
+
+        // 领取到的实例带上了分给这个学生的设备。
+        ConnectionGuide guide = (await student.GetFromJsonAsync<ConnectionGuide>($"/api/runs/{claim.RunId}/guide"))!;
+        Assert.NotNull(guide);
+        GuideDeviceGroup personal = Assert.Single(guide.Groups, group => group.UnitId == 1);
+        Assert.Single(personal.Devices);
+        Assert.Equal(devices[0].SerialNumber, personal.Devices[0].SerialNumber);
+        Assert.Equal(40001, personal.Points[0].DisplayAddress);
+
+        // 课次发布的场景本身没有被改动：快照里不含学生自己的设备。
+        LessonDto? reread = await teacher.GetFromJsonAsync<LessonDto>($"/api/lessons/{lesson.Id}");
+        Assert.NotNull(reread);
+        Assert.Equal(lesson.SnapshotHash, reread.SnapshotHash);
     }
 
     private static async Task<List<DeviceSummary>> CreateDevicesAsync(HttpClient teacher, int count)

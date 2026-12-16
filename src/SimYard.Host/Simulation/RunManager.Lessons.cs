@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore.Storage;
+using SimYard.Host.Devices;
+using SimYard.Protocols.Abstractions;
 using SimYard.Scenes;
 using SimYard.Storage;
 
@@ -9,6 +11,9 @@ internal sealed class RunConflictException(string message) : InvalidOperationExc
 
 public sealed partial class RunManager
 {
+    /// <summary>每个学生纳入几台共享设备。</summary>
+    private const int SharedDeviceLimit = 20;
+
     // 只保存正在领取的键；启动失败、请求取消和领取成功都要唤醒等待者。
     private readonly Dictionary<(int LessonId, string Student), TaskCompletionSource> _claiming = [];
 
@@ -23,6 +28,7 @@ public sealed partial class RunManager
         string student,
         AuditService audit,
         ExperimentLedger ledger,
+        DeviceGroupService? deviceGroups,
         string? sourceIp,
         CancellationToken cancellationToken)
     {
@@ -66,7 +72,19 @@ public sealed partial class RunManager
                 lesson.SnapshotJson, SceneTemplateSerializer.Options)
                 ?? throw new SceneValidationException("课程快照为空。");
 
-            RunInstance run = await StartNewAsync(student, lesson.Title, template, lesson, [], [], cancellationToken);
+            // 课次发布的是场景；学生领取时把分给自己的设备接上去。
+            // 设备不进课次快照：快照是教师冻结的场景，设备是每个学生自己的那几台。
+            IReadOnlyList<ModbusPartition> partitions = [];
+            IReadOnlyList<RunDeviceGroup> deviceGroupMetadata = [];
+            if (deviceGroups is not null)
+            {
+                IReadOnlyList<AssembledDeviceGroupInput> groups = await deviceGroups.BuildAsync(
+                    student, SharedDeviceLimit, null, cancellationToken);
+                (template, partitions, deviceGroupMetadata) = DeviceSceneComposer.Compose(template, groups);
+            }
+
+            RunInstance run = await StartNewAsync(
+                student, lesson.Title, template, lesson, partitions, deviceGroupMetadata, cancellationToken);
             try
             {
                 // 一次领取的审计与尝试共用事务。重试复用上面的活动实例，不追加尝试；

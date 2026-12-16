@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using SimYard.Host.Contracts;
 using SimYard.Host.Simulation;
 using SimYard.Scenes;
+using SimYard.Host.Devices;
 using SimYard.Storage;
 
 namespace SimYard.Host.Api;
@@ -145,7 +146,8 @@ public static class LessonsApi
 
     private static async Task<IResult> ClaimAsync(
         int id, HttpContext context, LessonPublicationService lessons, RunManager manager,
-        AuditService audit, ExperimentLedger ledger, CancellationToken cancellationToken)
+        AuditService audit, ExperimentLedger ledger, DeviceGroupService deviceGroups,
+        CancellationToken cancellationToken)
     {
         if (!HasRole(context, LessonAccess.CanClaim))
         {
@@ -162,7 +164,8 @@ public static class LessonsApi
         try
         {
             (RunInstance run, bool reused) = await manager.ClaimAsync(
-                lesson, student, audit, ledger, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+                lesson, student, audit, ledger, deviceGroups,
+                context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
             return Results.Ok(new LessonClaimDto(id, run.Id, lesson.SnapshotHash, reused));
         }
         catch (RunConflictException exception)

@@ -43,40 +43,6 @@ public static class RunsApi
     /// <summary>每个学生纳入几台共享设备。</summary>
     private const int SharedDeviceLimit = 20;
 
-    /// <summary>把装配结果转成运行实例里的设备组元数据，供连接指南使用。</summary>
-    private static List<RunDeviceGroup> BuildDeviceGroups(
-        IReadOnlyList<AssembledDeviceGroupInput> groups,
-        AssembledScene assembled)
-    {
-        List<RunDeviceGroup> result = [];
-        foreach (AssembledDeviceGroupInput group in groups)
-        {
-            AssembledDeviceGroup? bound = assembled.Groups.FirstOrDefault(item => item.UnitId == group.Input.UnitId);
-            if (bound is null)
-            {
-                continue;
-            }
-
-            List<RunDevice> devices = [];
-            foreach (DeviceAssemblyItem item in group.Input.Devices)
-            {
-                DeviceInstanceRow? copy = group.Copies
-                    .FirstOrDefault(row => row.SerialNumber == item.SerialNumber);
-                devices.Add(new RunDevice(
-                    item.ComponentId,
-                    item.SerialNumber,
-                    copy?.DisplayName ?? item.ComponentId,
-                    item.Type,
-                    copy?.Manufacturer ?? string.Empty,
-                    copy?.Model ?? string.Empty));
-            }
-
-            result.Add(new RunDeviceGroup(group.Input.UnitId, group.Input.Writable, devices));
-        }
-
-        return result;
-    }
-
     /// <summary>
     /// 连接指南：地址、站号、点表与可复制的客户端代码。
     /// </summary>
@@ -432,28 +398,12 @@ public static class RunsApi
             // 学生被指派的设备随实例带上：教师设计的场景不动，多出他自己那几台。
             // 每组设备占一个站号，组内多台设备按寄存器地址区分。
             IReadOnlyList<ModbusPartition> partitions = [];
-            List<RunDeviceGroup> runDeviceGroups = [];
+            IReadOnlyList<RunDeviceGroup> runDeviceGroups = [];
             if (deviceGroups is not null)
             {
                 IReadOnlyList<AssembledDeviceGroupInput> groups = await deviceGroups.BuildAsync(
                     owner, SharedDeviceLimit, request?.SharedInstanceIds, cancellationToken);
-                if (groups.Count > 0)
-                {
-                    AssembledScene assembled = DeviceSceneAssembler.Append(
-                        template,
-                        groups.Select(group => group.Input).ToList(),
-                        DeviceLibraryService.Types);
-                    template = assembled.Template;
-                    partitions = assembled.Groups
-                        .Select(group => new ModbusPartition
-                        {
-                            UnitId = group.UnitId,
-                            Bindings = group.Bindings,
-                            Writable = group.Writable,
-                        })
-                        .ToList();
-                    runDeviceGroups = BuildDeviceGroups(groups, assembled);
-                }
+                (template, partitions, runDeviceGroups) = DeviceSceneComposer.Compose(template, groups);
             }
 
             var run = await manager.CreateAsync(owner, request?.Name ?? template.Name, template, partitions, runDeviceGroups, cancellationToken);
