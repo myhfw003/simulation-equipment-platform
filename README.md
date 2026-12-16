@@ -45,7 +45,7 @@
 以下命令从仓库根目录执行。默认使用 Bash；登录示例使用 PowerShell。
 
 - 后端：.NET 10 SDK（`global.json` 从 10.0.100 起允许同一 10.0 系列的更新特性带）。
-- 前端：Node.js 22 和 npm。开发服务器在 5173，代理 `/healthz`、`/api`、`/hubs` 到本机 8080，不会自动启动服务端。
+- 前端：Node.js 22 和 npm。开发服务器在 5173，**监听所有网卡**（局域网内的浏览器可直接访问），代理 `/healthz`、`/api`、`/hubs` 到本机 8080，不会自动启动服务端。
 - 互操作：Python 3.12；pymodbus 与 mbpoll 按需安装。仅使用隔离的本机开发环境，先确认没有指向真实设备或共享数据库的配置。
 
 ```bash
@@ -203,6 +203,7 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 | `Modbus:ActivationTimeoutMinutes` | 120。未接入时从激活开始，接入过则从最后一个已准入连接断开开始 |
 | `Runs:MaxPerUser`、`Runs:MaxDurationMinutes` | 每人 2 个，创建起 240 分钟到期停止；与端口空闲无关 |
 | `Classroom:NeverActivatedMinutes` | 10。领取后多久仍未激活就在课堂总览上提示；只影响提示，不影响运行 |
+| `Web:TrustedProxyAddresses` | 空。登记可信反向代理的 IP（逗号分隔），服务端据此还原真实来源 IP；默认只信回环 |
 | `Modbus:ActivationCheckSeconds` | 30。空闲撤销和实例到期共用检查周期，不保证精确到秒 |
 
 ## 部署
@@ -236,32 +237,33 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 
 ### 局域网内让学生机连上来
 
-要让同一局域网的浏览器和学生程序连上开发版，有两条路，**只有一条能完整跑通**：
+开发服务器（`npm run dev`）默认监听所有网卡，局域网内的浏览器直接打开它给出的地址即可。
+两条路都走得通：
 
-| 方式 | 浏览器访问 | 学生程序接 Modbus | 说明 |
-| --- | --- | --- | --- |
-| **发布版**（`dotnet publish` + `cp -R web/dist/. "$out/wwwroot/"`） | 可用 | 可用 | 浏览器直接连 Host，激活时记录到的源 IP 就是学生机的地址 |
-| 开发服务器（`npm run dev`） | 可用 | **不可用** | 见下 |
+| 方式 | 浏览器访问 | 学生程序接 Modbus |
+| --- | --- | --- |
+| 开发服务器（`npm run dev`） | 可用 | 可用 |
+| 发布版（`dotnet publish` + `cp -R web/dist/. "$out/wwwroot/"`） | 可用 | 可用 |
 
-开发服务器不能用于跨机采集：Vite 把 `/api` 代理到 `127.0.0.1:8080`，Host 看到的源 IP 是回环地址，
-于是**激活时被绑定的 `AllowedIp` 变成 `127.0.0.1`**（Modbus 从站只放行激活时记录的源 IP）。
-学生机自己的程序连过来会被拒——TCP 连得上，一个字节也不回。这不是配置没调对，是代理改写了来源。
-
-要在开发版上跨机联调，用发布版方式启动：
+开发服务器这条路要额外做两件事，否则学生机只能看网页、连不上采集：
 
 ```bash
-export ASPNETCORE_URLS="http://0.0.0.0:8080"
 export Modbus__BindAddress=0.0.0.0 Mqtt__BindAddress=0.0.0.0
 export SimYard__PublicHost=172.16.90.247   # 学生机可达的地址
-dotnet run --project src/SimYard.Host --no-launch-profile
 ```
 
-三点注意：
-
-- `SimYard:PublicHost` 是**返回给学生**的地址，不是监听地址。学生机拿到的是它能连上的那个 IP。
 - `Modbus:BindAddress` / `Mqtt:BindAddress` 默认 `127.0.0.1`，不改就只有本机能连。
-- Modbus 从站按**激活时的源 IP** 放行。同一个学生机激活并采集才能过；换一台机器换 IP 就被拒。
-  MQTT 不按 IP 限制，只认凭据。
+- `SimYard:PublicHost` 是**返回给学生**的地址，不是监听地址。学生机拿到的是它能连上的那个 IP。
+
+发布版方式则还要放开 Web 监听：`export ASPNETCORE_URLS="http://0.0.0.0:8080"`。
+
+**为什么开发服务器需要特别处理**：Vite 把 `/api` 代理到 `127.0.0.1:8080`，服务端看到的来源地址是回环，
+激活时绑定的准入 IP 也就成了回环——而 Modbus 从站只放行激活时记录的源 IP，
+学生机自己的程序连过来会被拒（TCP 连得上，一个字节也不回）。
+Vite 代理已配置 `xfwd` 带上真实客户端 IP，服务端也只对**可信代理**（默认回环）还原来源 IP，
+两边配合，准入 IP 才绑得住学生机。直连服务时不认转发头，客户端自己塞的 `X-Forwarded-For` 不算数。
+
+反向代理部署时，把代理地址登记进 `Web:TrustedProxyAddresses`（逗号分隔的 IP），否则真实来源 IP 认不出来。
 
 ## 参与开发
 

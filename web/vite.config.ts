@@ -5,10 +5,16 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    // 允许局域网内的浏览器访问开发服务器：学生机连同网段即可打开。
+    // 需要 --host 或 host: true，这里直接默认开，免得每次手工加参数。
+    host: true,
     proxy: {
-      '/healthz': { target: 'http://127.0.0.1:8080' },
-      '/api': { target: 'http://127.0.0.1:8080', changeOrigin: true },
-      '/hubs': { target: 'http://127.0.0.1:8080', ws: true },
+      // xfwd 让代理把客户端真实 IP 放进 X-Forwarded-For。
+      // 不带它，服务端看到的是回环地址：Modbus 按激活时的来源 IP 准入，
+      // 学生机自己的程序就接不上自己领的实例。
+      '/healthz': { target: 'http://127.0.0.1:8080', xfwd: true },
+      '/api': { target: 'http://127.0.0.1:8080', changeOrigin: true, xfwd: true },
+      '/hubs': { target: 'http://127.0.0.1:8080', ws: true, xfwd: true },
     },
   },
   build: { outDir: 'dist' },

@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using SimYard.Host.Api;
 using SimYard.Host.Hubs;
@@ -102,6 +103,37 @@ builder.Services.AddSingleton<RunBroadcaster>();
 // 设备类型元数据：前端画布与参数表单据此渲染，不在前端硬编码设备清单。
 builder.Services.AddSingleton(_ => GreenhouseTemplate.CreateBuilder().DescribeTypes());
 
+// 还原代理转来的真实来源 IP：Modbus 按激活时的来源 IP 准入，
+// 本机开发服务器代理之后 Host 看到的是回环地址，学生机自己的程序就接不上。
+//
+// 只信可信代理来源的转发头，默认只有回环。学生机直连服务时来源 IP 本身就是
+// 真实地址，转发头被忽略；能从回环发请求的只有本机进程，风险面没有扩大。
+// ForwardLimit 取 1：代理把真实 IP 追加在最后，取最右一条，
+// 客户端自己塞的前缀伪造值排在左边，不算数。
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+    options.KnownProxies.Clear();
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Add(IPAddress.Loopback);
+    options.KnownProxies.Add(IPAddress.IPv6Loopback);
+
+    // 部署在反向代理后面时，代理的地址要显式登记，否则真实来源 IP 认不出来。
+    foreach (string proxy in (builder.Configuration["Web:TrustedProxyAddresses"] ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    {
+        if (IPAddress.TryParse(proxy, out IPAddress? address))
+        {
+            options.KnownProxies.Add(address);
+        }
+        else
+        {
+            throw new InvalidOperationException(
+                $"Web:TrustedProxyAddresses 里的 {proxy} 不是合法 IP 地址。");
+        }
+    }
+});
+
 var app = builder.Build();
 bool hasFrontend = app.Environment.WebRootFileProvider.GetFileInfo("index.html").Exists;
 if (hasFrontend)
@@ -109,6 +141,8 @@ if (hasFrontend)
     app.UseDefaultFiles();
     app.UseStaticFiles();
 }
+
+app.UseForwardedHeaders();
 
 app.UseAuthentication();
 app.UseAuthorization();
