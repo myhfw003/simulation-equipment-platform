@@ -137,8 +137,9 @@ public sealed class ConnectionGuideService
         }
 
         builder.AppendLine($"# 读{sample.DisplayName}：站号 {sample.UnitId}，寄存器 {sample.DisplayAddress}");
+        builder.AppendLine("# pymodbus 3.10 起站号参数叫 device_id；3.9 及更早的版本写 slave= 即可。");
         builder.AppendLine(
-            $"rr = client.read_holding_registers({sample.StartAddress}, count={sample.WordCount}, slave={sample.UnitId})");
+            $"rr = client.read_holding_registers({sample.StartAddress}, count={sample.WordCount}, device_id={sample.UnitId})");
         builder.AppendLine($"value = rr.registers[0] / {Format(sample.Scale)}");
         builder.AppendLine($"print(f\"{sample.DisplayName}：{{value:.1f}} {sample.Unit}\")");
         return builder.ToString();

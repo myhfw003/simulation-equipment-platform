@@ -295,8 +295,8 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
         // 示例代码里填的是真实的地址与站号，不是占位符。
         Assert.Contains("classroom.example.test", guide.CSharp, StringComparison.Ordinal);
         Assert.Contains("ReadHoldingRegisters(1, 0, 1)", guide.CSharp, StringComparison.Ordinal);
-        Assert.Contains("slave=1", guide.Python, StringComparison.Ordinal);
-        Assert.Contains("read_holding_registers(0, count=1, slave=1)", guide.Python, StringComparison.Ordinal);
+        Assert.Contains("device_id=1", guide.Python, StringComparison.Ordinal);
+        Assert.Contains("read_holding_registers(0, count=1, device_id=1)", guide.Python, StringComparison.Ordinal);
 
         await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
     }
