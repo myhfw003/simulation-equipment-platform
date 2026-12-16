@@ -30,7 +30,11 @@ public sealed class SceneValidationTests
             Components = GreenhouseTemplate.CreateDefault().Components,
             Connections = GreenhouseTemplate.CreateDefault().Connections,
         };
-        template.Components.Single(c => c.Id == "th").Parameters["sampleSeconds"] = period;
+        // 场景里的每支传感器都要按新的步长重设采样周期，否则步长与周期不再整除。
+        foreach (string id in new[] { "th", "lux", "co2" })
+        {
+            template.Components.Single(c => c.Id == id).Parameters["sampleSeconds"] = period;
+        }
         BuiltScene scene = GreenhouseTemplate.CreateBuilder().Build(template);
         scene.Engine.Advance(3);
         Assert.Equal(scene.StartTime.Add(TimeSpan.FromSeconds(period)), scene.Engine.SimTime);

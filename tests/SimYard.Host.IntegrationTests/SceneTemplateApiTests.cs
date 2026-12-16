@@ -71,7 +71,7 @@ public sealed class SceneTemplateApiTests : IClassFixture<TestHostFactory>
 
         var detail = await run.Content.ReadFromJsonAsync<RunDetail>();
         Assert.NotNull(detail);
-        Assert.Equal(7, detail.ComponentCount);
+        Assert.Equal(9, detail.ComponentCount);
 
         await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
     }

@@ -30,7 +30,7 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         Assert.NotNull(detail);
         Assert.Equal("温室一班", detail.Name);
         Assert.Equal("Running", detail.State);
-        Assert.Equal(7, detail.ComponentCount);
+        Assert.Equal(9, detail.ComponentCount);
 
         await client.PostAsync($"/api/runs/{detail.Id}/stop", null);
     }
@@ -137,7 +137,7 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         Assert.Equal("broker.example.test", info.MqttHost);
         RunInstance instance = _factory.Services.GetRequiredService<RunManager>().Find(detail.Id)!;
         Assert.Equal("127.0.0.1", instance.Context.ConnectionInfo.MqttHost);
-        Assert.Equal(6, instance.Mqtt.DeviceCount);
+        Assert.Equal(8, instance.Mqtt.DeviceCount);
         Assert.False(string.IsNullOrEmpty(info.MqttUserName));
         Assert.StartsWith("sim/", info.MqttTopicPrefix);
 

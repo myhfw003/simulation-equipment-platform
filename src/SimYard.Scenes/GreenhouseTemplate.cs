@@ -214,6 +214,8 @@ public static partial class GreenhouseTemplate
             new ComponentTemplate { Id = "shade", Type = "Shade", Parameters = { ["travelSeconds"] = 30.0 } },
             new ComponentTemplate { Id = "valve", Type = "IrrigationValve" },
             new ComponentTemplate { Id = "lamp", Type = "GrowLight" },
+            new ComponentTemplate { Id = "lux", Type = "LightSensor" },
+            new ComponentTemplate { Id = "co2", Type = "Co2Sensor" },
         ],
         Connections =
         [
@@ -224,6 +226,8 @@ public static partial class GreenhouseTemplate
             new ConnectionTemplate { From = "shade.position", To = "env.shade" },
             new ConnectionTemplate { From = "valve.flow", To = "env.irrigation" },
             new ConnectionTemplate { From = "lamp.power", To = "env.growLight" },
+            new ConnectionTemplate { From = "env.light", To = "lux.light" },
+            new ConnectionTemplate { From = "env.co2", To = "co2.co2" },
         ],
         Bindings =
         [
@@ -232,6 +236,9 @@ public static partial class GreenhouseTemplate
             new BindingTemplate { Component = "fan", Tag = "speedSetpoint", Area = "holding", Address = 2 },
             new BindingTemplate { Component = "fan", Tag = "speedActual", Area = "holding", Address = 3 },
             new BindingTemplate { Component = "fan", Tag = "run", Area = "coil", Address = 0 },
+            // 光照是 uint32，占两个字：40005 与 40006；二氧化碳是 uint16，接 40007。
+            new BindingTemplate { Component = "lux", Tag = "light", Area = "holding", Address = 4 },
+            new BindingTemplate { Component = "co2", Tag = "co2", Area = "holding", Address = 6 },
         ],
     };
 

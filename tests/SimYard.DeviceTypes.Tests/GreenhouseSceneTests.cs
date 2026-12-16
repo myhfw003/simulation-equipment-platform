@@ -26,6 +26,8 @@ public sealed class GreenhouseSceneTests
                 "HoldingRegister:40002",
                 "HoldingRegister:40003",
                 "HoldingRegister:40004",
+                "HoldingRegister:40005",
+                "HoldingRegister:40007",
             ],
             addresses);
     }

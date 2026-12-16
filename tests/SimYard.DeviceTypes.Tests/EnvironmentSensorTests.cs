@@ -298,6 +298,29 @@ public sealed class EnvironmentSensorTests
     }
 
     [Fact]
+    public void 默认场景包含光照与二氧化碳传感器()
+    {
+        SceneTemplate template = GreenhouseTemplate.CreateDefault();
+
+        Assert.Contains(template.Components, item => item.Id == "lux" && item.Type == "LightSensor");
+        Assert.Contains(template.Components, item => item.Id == "co2" && item.Type == "Co2Sensor");
+        Assert.Contains(template.Connections, item => item.From == "env.light" && item.To == "lux.light");
+        Assert.Contains(template.Connections, item => item.From == "env.co2" && item.To == "co2.co2");
+
+        BuiltScene scene = GreenhouseTemplate.CreateBuilder().Build(template);
+
+        // 点表接在既有地址之后：光照占 40005、40006 两个字，二氧化碳接 40007。
+        RegisterBinding lux = Assert.Single(
+            scene.RegisterBindings, binding => binding.ComponentId == "lux");
+        Assert.Equal(40005, lux.DisplayAddress);
+        Assert.Equal(2, RegisterBinding.WordCount(DataType.UInt32));
+
+        RegisterBinding co2 = Assert.Single(
+            scene.RegisterBindings, binding => binding.ComponentId == "co2");
+        Assert.Equal(40007, co2.DisplayAddress);
+    }
+
+    [Fact]
     public void 模板里可以声明新传感器并构建成功()
     {
         var template = new SceneTemplate
