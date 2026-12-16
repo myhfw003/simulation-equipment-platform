@@ -13,6 +13,24 @@ public sealed record DatabaseOptions
     /// <summary>连接字符串。</summary>
     public string ConnectionString { get; init; } = "Data Source=simyard.db";
 
+    /// <summary>
+    /// 给 SQLite 连接串补上忙等待：并发写入时先等锁，而不是立刻抛 SQLITE_BUSY。
+    /// </summary>
+    /// <remarks>
+    /// 分隔符必须是分号。用空格的话，连接串解析会把「Default Timeout=30」
+    /// 一起算进 Data Source，数据库文件会顶着这个名字建出来，忙等待也没生效。
+    /// </remarks>
+    public static string WithBusyTimeout(string connection)
+    {
+        string trimmed = connection.TrimEnd();
+        if (trimmed.Contains("Default Timeout", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        return trimmed + (trimmed.EndsWith(';') ? "" : ";") + "Default Timeout=30";
+    }
+
     /// <summary>是否使用 PostgreSQL。</summary>
     public bool UsePostgreSql =>
         Provider.Equals("PostgreSql", StringComparison.OrdinalIgnoreCase)
@@ -65,14 +83,6 @@ public static class StorageServiceCollectionExtensions
     /// SQLite 的连接串补上忙等待：并发写入时先等锁，而不是立刻抛 SQLITE_BUSY。
     /// WAL 模式在启动时用 PRAGMA 打开（见 <c>Program</c> 的数据库初始化）。
     /// </summary>
-    private static string SqliteConnectionString(IServiceProvider provider)
-    {
-        string connection = ConnectionString(provider);
-        if (connection.Contains("Default Timeout", StringComparison.OrdinalIgnoreCase))
-        {
-            return connection;
-        }
-
-        return connection + (connection.Contains(';') ? ";" : " ") + "Default Timeout=30";
-    }
+    private static string SqliteConnectionString(IServiceProvider provider) =>
+        DatabaseOptions.WithBusyTimeout(ConnectionString(provider));
 }
