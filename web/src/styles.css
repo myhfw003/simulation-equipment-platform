@@ -241,3 +241,30 @@ label.inline select { width: auto; }
 .roster { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 14px 0; }
 .roster label { font-weight: 400; }
 .classroomBoard td code { font-size: 12px; color: var(--muted); }
+
+/* 画布：设备面板 + 画布 + 属性面板三栏，节点是组件，连线是端口连接。 */
+.canvasLayout { display: grid; grid-template-columns: 190px minmax(0, 1fr) 270px; gap: 16px; align-items: start; }
+.canvasPalette, .canvasInspector { background: white; border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.canvasPalette h3 { margin-bottom: 4px; }
+.canvasPalette h4 { margin: 16px 0 4px; font-size: 13px; color: var(--muted); }
+.canvasPalette button { display: block; width: 100%; text-align: left; padding: 6px 8px; }
+.canvasInspector h3 { margin-bottom: 10px; }
+.canvasInspector label { margin-bottom: 12px; }
+.canvasInspector .paramGrid { grid-template-columns: 1fr; }
+.canvasStage { background: white; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.canvasToolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.canvasNotice { padding: 8px 14px; background: #eef6f2; color: var(--accent); font-size: 13px; }
+.canvasSurface { height: 560px; }
+.canvasStage .react-flow { background: #f7faf8; }
+.canvasNode { position: relative; width: 210px; min-height: 96px; padding: 12px 14px; background: white; border: 1px solid #bccdc5; border-radius: 10px; box-shadow: 0 1px 3px #163f3514; }
+.canvasNode.sel { border-color: var(--accent); box-shadow: 0 0 0 2px #11634e33; }
+.canvasNodeTitle { font-weight: 700; font-size: 14px; }
+.canvasNodeSub { margin-top: 2px; font-size: 12px; color: var(--muted); }
+.react-flow__handle { width: 10px; height: 10px; background: var(--accent); border: 2px solid white; }
+.react-flow__handle-top { top: -6px; }
+.react-flow__handle-bottom { bottom: -6px; }
+.react-flow__edge-text { font-size: 11px; fill: var(--muted); }
+.react-flow__controls button { background: white; border-bottom: 1px solid var(--line); }
+@media (max-width: 1100px) {
+  .canvasLayout { grid-template-columns: 1fr; }
+}

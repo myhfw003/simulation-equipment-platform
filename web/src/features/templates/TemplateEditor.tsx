@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type {
   Api, DeviceType, SceneTemplate, TemplateBinding, TemplateComponent,
   TemplateConnection, TemplateFault,
 } from '../../lib/api';
 import { useAction, useLoad } from '../../components/common/feedback';
+
+// 画布连着 React Flow，包体不小；按需加载，学生打开控制台时不用下载它。
+const TemplateCanvas = lazy(() => import('./TemplateCanvas')
+  .then(module => ({ default: module.TemplateCanvas })));
 
 const AREAS = [
   { value: 'holding', text: '保持寄存器 40001' },
@@ -39,7 +43,7 @@ function blankTemplate(): SceneTemplate {
  * 某类型组件的默认参数值。
  * 数值参数取默认值；枚举参数的取值就是选项里的数字（模板里参数按数值存）。
  */
-function defaultParameters(type: DeviceType): Record<string, number> {
+export function defaultParameters(type: DeviceType): Record<string, number> {
   const result: Record<string, number> = {};
   for (const parameter of type.parameters) {
     if (parameter.kind === 'enum') {
@@ -82,7 +86,7 @@ function validate(form: SceneTemplate): string | null {
 }
 
 /** 参数输入区：按设备类型登记的参数生成表单，不在前端硬编码设备清单。 */
-function ParameterFields({ component, type, onChange }: {
+export function ParameterFields({ component, type, onChange }: {
   component: TemplateComponent;
   type: DeviceType | undefined;
   onChange: (name: string, value: number) => void;
@@ -139,6 +143,8 @@ export function TemplateEditor({ api, templateId, onDone }: Props) {
   const types = useLoad(api.deviceTypes);
   const [form, setForm] = useState<SceneTemplate>(blankTemplate);
   const [loaded, setLoaded] = useState(!templateId);
+  // 组件与连线有两种编辑方式：画布（可视化）与表格（精确改地址类字段）。
+  const [view, setView] = useState<'canvas' | 'table'>('canvas');
 
   const existing = useLoad(() => templateId ? api.template(templateId) : Promise.resolve(blankTemplate()));
 
@@ -275,6 +281,26 @@ export function TemplateEditor({ api, templateId, onDone }: Props) {
       </div>
 
       <div className="panel">
+        <div className="sectionTitle"><h2>组件与连线</h2>
+          <div className="buttons" role="group" aria-label="编辑方式">
+            <button className={view === 'canvas' ? 'primary' : ''}
+              aria-pressed={view === 'canvas'} onClick={() => setView('canvas')}>画布</button>
+            <button className={view === 'table' ? 'primary' : ''}
+              aria-pressed={view === 'table'} onClick={() => setView('table')}>表格</button>
+          </div>
+        </div>
+        <p className="muted">
+          画布里节点是组件、连线是端口之间的连接；表格里按行填写。两种方式改的是同一份模板 JSON。
+        </p>
+      </div>
+
+      {view === 'canvas'
+        ? <Suspense fallback={<p className="muted">正在加载画布…</p>}>
+          <TemplateCanvas form={form} types={types.data ?? []}
+            onChange={update => setForm(previous => update(previous))} />
+        </Suspense>
+        : <>
+      <div className="panel">
         <div className="sectionTitle"><h2>组件</h2>
           <button onClick={addComponent} disabled={!types.data?.length}>添加组件</button>
         </div>
@@ -344,6 +370,8 @@ export function TemplateEditor({ api, templateId, onDone }: Props) {
           </button>
         </div>)}
       </div>
+
+        </>}
 
       <div className="panel">
         <div className="sectionTitle"><h2>寄存器绑定</h2>

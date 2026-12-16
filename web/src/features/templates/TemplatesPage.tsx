@@ -61,6 +61,8 @@ export function TemplateEditorRoute() {
   const { templateId } = useParams();
 
   return <TemplateEditor
+    // 按模板号重挂：切换模板时表单要重新载入，画布上的手动位置也不能带过去。
+    key={templateId ?? 'new'}
     api={api}
     templateId={templateId && templateId !== 'new' ? Number(templateId) : undefined}
     onDone={() => navigate('/templates')} />;

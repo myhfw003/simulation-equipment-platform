@@ -16,6 +16,7 @@ node_modules/
 dist/
 .vite/
 *.local
+*.tsbuildinfo
 
 # Python
 __pycache__/
