@@ -75,7 +75,7 @@ public sealed class DeviceGroupService(DeviceAssignmentRepository assignments)
     }
 
     /// <summary>把设备母本转成装配输入。组件 Id 在全场景唯一，因此带上组前缀。</summary>
-    private static IReadOnlyList<DeviceAssemblyItem> ToItems(
+    public static IReadOnlyList<DeviceAssemblyItem> ToItems(
         IReadOnlyList<DeviceInstanceRow> devices,
         string groupPrefix)
     {

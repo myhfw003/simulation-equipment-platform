@@ -66,6 +66,12 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
     /// <summary>设备指派。母本分给某个学生。</summary>
     public DbSet<DeviceAssignmentRow> DeviceAssignments => Set<DeviceAssignmentRow>();
 
+    /// <summary>场景。过程底座加设备清单。</summary>
+    public DbSet<SceneRow> Scenes => Set<SceneRow>();
+
+    /// <summary>场景实例。一次展开的记录。</summary>
+    public DbSet<SceneInstanceRow> SceneInstances => Set<SceneInstanceRow>();
+
     // 发布版本只通过 LessonPublicationService 追加和按归属读取，不向宿主暴露可修改的实体。
     internal DbSet<LessonPublicationRow> LessonPublications => Set<LessonPublicationRow>();
 
@@ -181,5 +187,27 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         recipe.Property(item => item.ItemsJson).HasColumnType("TEXT");
         recipe.Property(item => item.OwnerId).HasMaxLength(64);
         recipe.HasIndex(item => item.Name);
+
+        var scene = modelBuilder.Entity<SceneRow>();
+        scene.ToTable("Scenes");
+        scene.HasKey(item => item.Id);
+        scene.Property(item => item.Name).HasMaxLength(128);
+        scene.Property(item => item.Description).HasMaxLength(512);
+        scene.Property(item => item.OwnerId).HasMaxLength(64);
+        scene.Property(item => item.ProcessType).HasMaxLength(64);
+        scene.Property(item => item.ProcessJson).HasColumnType("TEXT");
+        scene.Property(item => item.DevicesJson).HasColumnType("TEXT");
+        scene.Property(item => item.StartTime).HasMaxLength(16);
+        scene.HasIndex(item => item.OwnerId);
+
+        var sceneInstance = modelBuilder.Entity<SceneInstanceRow>();
+        sceneInstance.ToTable("SceneInstances");
+        sceneInstance.HasKey(item => item.Id);
+        sceneInstance.Property(item => item.Name).HasMaxLength(128);
+        sceneInstance.Property(item => item.OwnerId).HasMaxLength(64);
+        sceneInstance.Property(item => item.Mode).HasMaxLength(16);
+        sceneInstance.Property(item => item.RunId).HasMaxLength(64);
+        sceneInstance.Property(item => item.DevicesJson).HasColumnType("TEXT");
+        sceneInstance.HasIndex(item => item.OwnerId);
     }
 }

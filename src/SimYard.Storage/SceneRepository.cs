@@ -1,0 +1,166 @@
+using Microsoft.EntityFrameworkCore;
+
+namespace SimYard.Storage;
+
+/// <summary>
+/// 场景。一个可运行的虚拟环境：过程底座 + 若干种设备，各有不同数量。
+/// </summary>
+/// <remarks>
+/// 场景本身不含设备实例：设备在展开成实例时按清单生成，每台有自己的序列号与校准偏差。
+/// </remarks>
+public sealed class SceneRow
+{
+    /// <summary>主键。</summary>
+    public int Id { get; set; }
+
+    /// <summary>场景名称。</summary>
+    public required string Name { get; set; }
+
+    /// <summary>用途说明。</summary>
+    public string Description { get; set; } = string.Empty;
+
+    /// <summary>创建者账号 Id。</summary>
+    public required string OwnerId { get; set; }
+
+    /// <summary>过程底座类型，如 <c>GreenhouseProcess</c>。</summary>
+    public required string ProcessType { get; set; }
+
+    /// <summary>过程参数 JSON，键为参数名。</summary>
+    public string ProcessJson { get; set; } = "{}";
+
+    /// <summary>设备清单 JSON：类型 × 数量 × 参数覆盖。</summary>
+    public string DevicesJson { get; set; } = "[]";
+
+    /// <summary>仿真起始时刻，格式 <c>HH:mm:ss</c>。</summary>
+    public string StartTime { get; set; } = "08:00:00";
+
+    /// <summary>仿真步长（秒）。</summary>
+    public double StepSeconds { get; set; } = 0.1;
+
+    /// <summary>创建时间。</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>最后修改时间。</summary>
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>场景实例。一次展开的记录：哪个场景、给谁用、展开了哪些设备。</summary>
+public sealed class SceneInstanceRow
+{
+    /// <summary>主键。</summary>
+    public int Id { get; set; }
+
+    /// <summary>来源场景 Id。</summary>
+    public int SceneId { get; set; }
+
+    /// <summary>实例名称。</summary>
+    public required string Name { get; set; }
+
+    /// <summary>拥有者账号 Id。</summary>
+    public required string OwnerId { get; set; }
+
+    /// <summary>使用方式：<c>Independent</c> 每人一份独立副本，<c>Shared</c> 一份共享。</summary>
+    public required string Mode { get; set; }
+
+    /// <summary>运行实例 Id。运行状态在内存里，这里只留索引。</summary>
+    public string RunId { get; set; } = string.Empty;
+
+    /// <summary>设备清单 JSON：序列号、类型、显示名。</summary>
+    public string DevicesJson { get; set; } = "[]";
+
+    /// <summary>创建时间。</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>场景的用法：独立副本还是共享一份。</summary>
+public static class SceneInstanceMode
+{
+    /// <summary>独立副本。每个使用者各开一套，设备与站号互不干扰。</summary>
+    public const string Independent = "Independent";
+
+    /// <summary>共享一份。多人连同一个实例，看到的是同一套设备。</summary>
+    public const string Shared = "Shared";
+}
+
+/// <summary>场景与场景实例的持久化。只做存取，不含设备类型的知识。</summary>
+public sealed class SceneRepository(AppDbContext database)
+{
+    /// <summary>列出某人的场景。</summary>
+    public async Task<IReadOnlyList<SceneRow>> ListAsync(string ownerId, CancellationToken cancellationToken = default) =>
+        await database.Scenes
+            .AsNoTracking()
+            .Where(scene => scene.OwnerId == ownerId)
+            .OrderBy(scene => scene.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>按 Id 查找场景。</summary>
+    public Task<SceneRow?> FindAsync(int id, CancellationToken cancellationToken = default) =>
+        database.Scenes.FirstOrDefaultAsync(scene => scene.Id == id, cancellationToken);
+
+    /// <summary>新增场景。</summary>
+    public async Task<SceneRow> CreateAsync(SceneRow scene, CancellationToken cancellationToken = default)
+    {
+        database.Scenes.Add(scene);
+        await database.SaveChangesAsync(cancellationToken);
+        return scene;
+    }
+
+    /// <summary>更新场景。返回 false 表示场景不存在。</summary>
+    public async Task<bool> UpdateAsync(SceneRow scene, CancellationToken cancellationToken = default)
+    {
+        SceneRow? existing = await database.Scenes.FirstOrDefaultAsync(item => item.Id == scene.Id, cancellationToken);
+        if (existing is null)
+        {
+            return false;
+        }
+
+        existing.Name = scene.Name;
+        existing.Description = scene.Description;
+        existing.ProcessType = scene.ProcessType;
+        existing.ProcessJson = scene.ProcessJson;
+        existing.DevicesJson = scene.DevicesJson;
+        existing.StartTime = scene.StartTime;
+        existing.StepSeconds = scene.StepSeconds;
+        existing.UpdatedAt = scene.UpdatedAt;
+        await database.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    /// <summary>删除场景。已有实例的场景也能删：实例已经展开完毕，不再依赖场景。</summary>
+    public async Task<bool> DeleteAsync(int id, CancellationToken cancellationToken = default)
+    {
+        SceneRow? scene = await database.Scenes.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (scene is null)
+        {
+            return false;
+        }
+
+        database.Scenes.Remove(scene);
+        await database.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    /// <summary>新增场景实例。</summary>
+    public async Task<SceneInstanceRow> AddInstanceAsync(
+        SceneInstanceRow instance,
+        CancellationToken cancellationToken = default)
+    {
+        database.SceneInstances.Add(instance);
+        await database.SaveChangesAsync(cancellationToken);
+        return instance;
+    }
+
+    /// <summary>列出某人的场景实例。</summary>
+    public async Task<IReadOnlyList<SceneInstanceRow>> ListInstancesAsync(
+        string ownerId,
+        CancellationToken cancellationToken = default) =>
+        await database.SceneInstances
+            .AsNoTracking()
+            .Where(instance => instance.OwnerId == ownerId)
+            .OrderBy(instance => instance.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>按 Id 查找场景实例。</summary>
+    public Task<SceneInstanceRow?> FindInstanceAsync(int id, CancellationToken cancellationToken = default) =>
+        database.SceneInstances.FirstOrDefaultAsync(instance => instance.Id == id, cancellationToken);
+}

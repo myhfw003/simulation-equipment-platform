@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using SimYard.Host.Api;
 using SimYard.Host.Devices;
+using SimYard.Host.Scenes;
 using SimYard.Host.Hubs;
 using SimYard.Host.Simulation;
 using SimYard.Protocols.Mqtt;
@@ -108,6 +109,9 @@ builder.Services.AddScoped<DeviceGroupService>();
 builder.Services.AddScoped<DevicePointTableService>();
 builder.Services.AddScoped<ConnectionGuideService>();
 
+// 场景：过程底座加若干种设备，展开成可连接的运行实例。
+builder.Services.AddScoped<SceneService>();
+
 // 设备类型元数据：前端画布与参数表单据此渲染，不在前端硬编码设备清单。
 builder.Services.AddSingleton(_ => GreenhouseTemplate.CreateBuilder().DescribeTypes());
 
@@ -193,6 +197,7 @@ app.MapLessonEndpoints();
 app.MapExperimentEndpoints();
 app.MapRunEndpoints();
 app.MapDeviceEndpoints();
+app.MapSceneEndpoints();
 
 app.MapHub<RunHub>("/hubs/run");
 

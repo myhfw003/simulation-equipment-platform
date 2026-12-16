@@ -9,6 +9,7 @@ const MENU: MenuItem[] = [
   { to: '/lessons', label: '实验', roles: ['Student', 'Teacher', 'Admin'] },
   { to: '/runs', label: '实例', roles: ['Student', 'Teacher', 'Admin'] },
   { to: '/templates', label: '模板', roles: ['Student', 'Teacher', 'Admin'] },
+  { to: '/scenes', label: '场景', roles: ['Student', 'Teacher', 'Admin'] },
   { to: '/my-devices', label: '我的设备', roles: ['Student', 'Teacher', 'Admin'] },
   { to: '/device-library', label: '设备库', roles: ['Teacher', 'Admin'] },
   { to: '/devices', label: '设备目录', roles: ['Student', 'Teacher', 'Admin'] },

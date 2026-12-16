@@ -12,6 +12,7 @@ import { Placeholder } from '../components/common/Placeholder';
 import { DevicesPage } from '../features/devices/DevicesPage';
 import { DeviceLibraryPage } from '../features/devices/DeviceLibraryPage';
 import { MyDevicesPage } from '../features/devices/MyDevicesPage';
+import { ScenesPage } from '../features/scenes/ScenesPage';
 import { ClassroomPage } from '../features/classroom/ClassroomPage';
 import { UsersPage } from '../features/admin/UsersPage';
 import { AuditPage } from '../features/admin/AuditPage';
@@ -42,6 +43,7 @@ export const router = createBrowserRouter([
       { path: '/templates/:templateId', element: <TemplateEditorRoute /> },
       { path: '/devices', element: <DevicesPage /> },
       { path: '/device-library', element: <DeviceLibraryPage /> },
+      { path: '/scenes', element: <ScenesPage /> },
       { path: '/my-devices', element: <MyDevicesPage /> },
       { path: '/class', element: <ClassroomPage /> },
       { path: '/users', element: <UsersPage /> },

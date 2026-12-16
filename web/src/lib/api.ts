@@ -166,6 +166,22 @@ export type DevicePage = { items: DeviceInstance[]; total: number };
 /** 批量创建里的一项：类型 × 数量。 */
 export type DeviceBatchItem = { type: string; count: number; parameters?: Record<string, number> };
 /** 一条设备指派。 */
+/** 场景里的一种设备。 */
+export type SceneDeviceItem = { type: string; count: number; parameters?: Record<string, number> };
+/** 场景：过程底座加若干种设备，各有不同数量。 */
+export type Scene = {
+  id: number; name: string; description: string; ownerId: string;
+  processType: string; processParameters: Record<string, number>;
+  devices: SceneDeviceItem[]; startTime: string; stepSeconds: number;
+  createdAt: string; updatedAt: string;
+};
+/** 场景实例里的一台设备。 */
+export type SceneInstanceDevice = { serialNumber: string; type: string; displayName: string };
+/** 一次展开的场景实例。 */
+export type SceneInstance = {
+  id: number; sceneId: number; name: string; ownerId: string; mode: string;
+  runId: string; devices: SceneInstanceDevice[]; running: boolean; createdAt: string;
+};
 /** 批量铺开的结果：一个学生分到了什么。 */
 export type DeviceDistributeItem = {
   assignee: string; count: number; serialNumbers: string[];
@@ -345,6 +361,23 @@ export function createApi(expire: () => void) {
     unassignDevices: (instanceIds: number[]) =>
       send('/devices/assign', 'DELETE', { assigneeUserName: '', instanceIds }).then(json<{ unassigned: number }>),
     deviceAssignments: () => send('/devices/assignments').then(json<DeviceAssignment[]>),
+    // 场景：过程底座加若干种设备。展开成实例后就能连接。
+    scenes: () => send('/scenes').then(json<Scene[]>),
+    scene: (id: number) => send('/scenes/' + id).then(json<Scene>),
+    saveScene: (scene: Partial<Scene>, id?: number) =>
+      send('/scenes' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', {
+        name: scene.name,
+        description: scene.description,
+        processType: scene.processType,
+        processParameters: scene.processParameters,
+        devices: scene.devices,
+        startTime: scene.startTime,
+        stepSeconds: scene.stepSeconds,
+      }).then(json<Scene>),
+    deleteScene: (id: number) => send('/scenes/' + id, 'DELETE'),
+    instantiateScene: (id: number, name?: string, mode?: string) =>
+      send('/scenes/' + id + '/instances', 'POST', { name, mode }).then(json<SceneInstance>),
+    sceneInstances: () => send('/scene-instances').then(json<SceneInstance[]>),
     // 按学生名单批量铺开：设备按顺序连续切分，每人一份。
     distributeDevices: (instanceIds: number[], assignees: string[]) =>
       send('/devices/distribute', 'POST', { instanceIds, assignees })
