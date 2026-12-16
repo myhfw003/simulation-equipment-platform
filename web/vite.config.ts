@@ -1,6 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+// 后端地址。默认是本机 8080；要同时跑多个实例时用环境变量指到别的端口。
+const apiTarget = process.env.SIMYARD_API_TARGET ?? 'http://127.0.0.1:8080';
+
 export default defineConfig({
   plugins: [react()],
   server: {
@@ -15,9 +18,9 @@ export default defineConfig({
       // xfwd 让代理把客户端真实 IP 放进 X-Forwarded-For。
       // 不带它，服务端看到的是回环地址：Modbus 按激活时的来源 IP 准入，
       // 学生机自己的程序就接不上自己领的实例。
-      '/healthz': { target: 'http://127.0.0.1:8080', xfwd: true },
-      '/api': { target: 'http://127.0.0.1:8080', changeOrigin: true, xfwd: true },
-      '/hubs': { target: 'http://127.0.0.1:8080', ws: true, xfwd: true },
+      '/healthz': { target: apiTarget, xfwd: true },
+      '/api': { target: apiTarget, changeOrigin: true, xfwd: true },
+      '/hubs': { target: apiTarget, ws: true, xfwd: true },
     },
   },
   build: { outDir: 'dist' },

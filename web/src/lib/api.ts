@@ -142,7 +142,61 @@ export type DeviceParameter = {
 };
 export type DeviceType = {
   type: string; displayName: string; category: string;
+  // 设备档案：厂商与型号。空表示通用型设备。
+  manufacturer: string; model: string;
   ports: DevicePort[]; tags: DeviceTag[]; parameters: DeviceParameter[];
+  // 校准入口：逐点位给出，设备库据此派生每台设备的个体偏差。
+  calibrations: {
+    pointName: string; parameterName: string; unit: string;
+    stdDev: number; limit: number;
+  }[];
+  // 接线端子：接到哪种组件的哪个端口。
+  wires: { peerType: string; peerPort: string; devicePort: string }[];
+};
+
+
+/** 库存里的一台设备。 */
+export type DeviceInstance = {
+  id: number; type: string; displayName: string; serialNumber: string;
+  manufacturer: string; model: string; state: string; ownerId: string;
+  seed: number; calibration: Record<string, number>; createdAt: string;
+};
+/** 设备库分页结果。 */
+export type DevicePage = { items: DeviceInstance[]; total: number };
+/** 批量创建里的一项：类型 × 数量。 */
+export type DeviceBatchItem = { type: string; count: number; parameters?: Record<string, number> };
+/** 一条设备指派。 */
+export type DeviceAssignment = {
+  instanceId: number; serialNumber: string; displayName: string;
+  type: string; assigneeUserName: string;
+};
+/** 点表里的一行。 */
+export type DevicePoint = {
+  componentId: string; tagName: string; displayName: string; unit: string;
+  dataType: string; access: string; area: string; displayAddress: number;
+  wordCount: number; scale: number; offset: number;
+};
+/** 学生看到的一台设备。 */
+export type MyDevice = {
+  instanceId: number; serialNumber: string; displayName: string; type: string;
+  manufacturer: string; model: string; shared: boolean; unitId: number;
+  points: DevicePoint[];
+};
+/** 指南里的一个设备组：一个站号。 */
+export type GuideGroup = {
+  unitId: number; writable: boolean;
+  devices: {
+    serialNumber: string; displayName: string; type: string;
+    manufacturer: string; model: string;
+  }[];
+  points: (DevicePoint & { unitId: number })[];
+};
+/** 连接指南：地址、站号、点表与可复制的客户端代码。 */
+export type ConnectionGuide = {
+  runId: string; protocol: string; host: string; port: number;
+  groups: GuideGroup[];
+  mqttHost: string; mqttPort: number; mqttUserName: string | null; mqttTopicPrefix: string;
+  cSharp: string; python: string;
 };
 
 export type FaultKind = 'offline' | 'stuck' | 'drift' | 'noise';
@@ -266,6 +320,32 @@ export function createApi(expire: () => void) {
       send(run(id) + '/tags/' + encodeURIComponent(componentId) + '/' + encodeURIComponent(tagName) + '/write', 'POST', { value })
         .then(json<SnapshotTag>),
     deviceTypes: () => send('/component-types').then(json<DeviceType[]>),
+    // 设备库：库存里的设备实例。
+    deviceInstances: (query: { type?: string; state?: string; skip?: number; take?: number } = {}) => {
+      const search = new URLSearchParams();
+      if (query.type) search.set('type', query.type);
+      if (query.state) search.set('state', query.state);
+      search.set('skip', String(query.skip ?? 0));
+      search.set('take', String(query.take ?? 100));
+      return send('/devices?' + search.toString()).then(json<DevicePage>);
+    },
+    // 按「类型 × 数量」批量创建设备。
+    createDevices: (name: string, items: DeviceBatchItem[]) =>
+      send('/devices/batch', 'POST', { name, items }).then(json<DeviceInstance[]>),
+    assignDevices: (assigneeUserName: string, instanceIds: number[]) =>
+      send('/devices/assign', 'POST', { assigneeUserName, instanceIds }).then(json<{ assigned: number }>),
+    unassignDevices: (instanceIds: number[]) =>
+      send('/devices/assign', 'DELETE', { assigneeUserName: '', instanceIds }).then(json<{ unassigned: number }>),
+    deviceAssignments: () => send('/devices/assignments').then(json<DeviceAssignment[]>),
+    // 共享池：教师点名对外开放（只读）的设备。
+    poolDevices: () => send('/devices/pool').then(json<DeviceInstance[]>),
+    addToPool: (instanceIds: number[]) =>
+      send('/devices/pool', 'POST', { instanceIds }).then(json<{ inPool: number }>),
+    removeFromPool: (instanceIds: number[]) =>
+      send('/devices/pool', 'DELETE', { instanceIds }).then(json<{ removed: number }>),
+    // 我自己的设备与点表。
+    myDevices: () => send('/my/devices').then(json<MyDevice[]>),
+    guide: (id: string) => send(run(id) + '/guide').then(json<ConnectionGuide>),
     injectFault: (
       id: string, componentId: string, tagName: string, kind: FaultKind,
       magnitude: number, durationSeconds?: number) =>

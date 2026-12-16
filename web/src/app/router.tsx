@@ -10,6 +10,8 @@ import { RunsListPage } from '../features/runs/RunsListPage';
 import { TemplateEditorRoute, TemplatesPage } from '../features/templates/TemplatesPage';
 import { Placeholder } from '../components/common/Placeholder';
 import { DevicesPage } from '../features/devices/DevicesPage';
+import { DeviceLibraryPage } from '../features/devices/DeviceLibraryPage';
+import { MyDevicesPage } from '../features/devices/MyDevicesPage';
 import { ClassroomPage } from '../features/classroom/ClassroomPage';
 import { UsersPage } from '../features/admin/UsersPage';
 import { AuditPage } from '../features/admin/AuditPage';
@@ -39,6 +41,8 @@ export const router = createBrowserRouter([
       { path: '/templates/new', element: <TemplateEditorRoute /> },
       { path: '/templates/:templateId', element: <TemplateEditorRoute /> },
       { path: '/devices', element: <DevicesPage /> },
+      { path: '/device-library', element: <DeviceLibraryPage /> },
+      { path: '/my-devices', element: <MyDevicesPage /> },
       { path: '/class', element: <ClassroomPage /> },
       { path: '/users', element: <UsersPage /> },
       { path: '/audit', element: <AuditPage /> },

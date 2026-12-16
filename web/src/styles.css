@@ -26,8 +26,10 @@ button.plain { background: transparent; border-color: transparent; color: var(--
 button.plain:hover { text-decoration: underline; }
 button.danger, .invalid, [role="alert"] { color: var(--danger); }
 button.danger:hover { border-color: var(--danger); background: #fff4f0; }
-input:not([type="radio"]), textarea, select { display: block; padding: 9px 11px; width: 100%; font-weight: 400; }
-input[type="radio"] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0 6px 0 0; }
+input:not([type="radio"]):not([type="checkbox"]), textarea, select { display: block; padding: 9px 11px; width: 100%; font-weight: 400; }
+/* 勾选框与单选框按小控件排：套用上面的整行输入样式会撑满单元格，
+   还会盖到隔壁列的文字上，点都点不中。 */
+input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0 6px 0 0; }
 textarea { resize: vertical; }
 fieldset { border: 0; padding: 0; }
 label { display: grid; gap: 6px; font-weight: 600; }
@@ -202,7 +204,8 @@ table.tags { width: 100%; border-collapse: collapse; }
 table.tags th, table.tags td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 table.tags th { font-size: 13px; color: var(--muted); font-weight: 600; }
 table.tags td.mono { font-variant-numeric: tabular-nums; font-family: 'Cascadia Mono', Consolas, monospace; }
-table.tags input { width: 120px; }
+/* 点表里的输入框是窄控件；勾选框与单选框不在此列，保持小尺寸。 */
+table.tags input:not([type="radio"]):not([type="checkbox"]) { width: 120px; }
 table.tags .row { flex-wrap: nowrap; }
 .quality { font-size: 12px; font-weight: 600; }
 .quality.bad { color: var(--danger); }
