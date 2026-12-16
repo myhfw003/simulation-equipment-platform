@@ -82,6 +82,7 @@ public sealed class SceneBuilder
                 spec?.Model ?? string.Empty)
             {
                 Calibrations = spec?.Calibrations ?? [],
+                Wires = spec?.Wires ?? [],
             });
         }
 

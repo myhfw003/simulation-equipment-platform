@@ -31,7 +31,22 @@ public sealed class DeviceTypeSpec
 
     /// <summary>校准入口。顺序即界面上的顺序。</summary>
     public IReadOnlyList<DeviceCalibrationDescriptor> Calibrations { get; init; } = [];
+
+    /// <summary>接线端子。顺序即界面上的顺序。</summary>
+    public IReadOnlyList<DeviceWireDescriptor> Wires { get; init; } = [];
 }
+
+/// <summary>
+/// 设备类型的一个接线端子：接到哪种组件的哪个端口。
+/// </summary>
+/// <remarks>
+/// 接线方向由端口自身声明的方向决定，不需要在这里重复写：
+/// 设备的端口是输入，则从对端流向设备；设备的端口是输出，则从设备流向对端。
+/// </remarks>
+/// <param name="PeerType">对端组件的类型。过程对象与执行器都按类型区分。</param>
+/// <param name="PeerPort">对端端口名。</param>
+/// <param name="DevicePort">设备自己的端口名。</param>
+public sealed record DeviceWireDescriptor(string PeerType, string PeerPort, string DevicePort);
 
 /// <summary>
 /// 设备类型的一个校准入口：一个可校准点位，以及承载校准偏差的组件参数。

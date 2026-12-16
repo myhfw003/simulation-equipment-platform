@@ -48,6 +48,15 @@ public static partial class GreenhouseTemplate
         {
             DisplayName = "温度探头",
             Category = "传感器",
+            // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
+            Wires =
+            [
+                new DeviceWireDescriptor("GreenhouseProcess", "temperature", "temperature"),
+                new DeviceWireDescriptor("GreenhouseProcess", "outdoorTemperature", "outside"),
+                new DeviceWireDescriptor("GreenhouseProcess", "light", "light"),
+                new DeviceWireDescriptor("GreenhouseProcess", "heatActive", "heatActive"),
+                new DeviceWireDescriptor("Fan", "speed", "fanSpeed"),
+            ],
             Manufacturer = "SimYard 虚拟仪表",
             Model = "TS-101",
             Parameters =
@@ -81,6 +90,12 @@ public static partial class GreenhouseTemplate
             {
                 DisplayName = "温湿度变送器",
                 Category = "传感器",
+                // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
+                Wires =
+                [
+                    new DeviceWireDescriptor("GreenhouseProcess", "temperature", "temperature"),
+                    new DeviceWireDescriptor("GreenhouseProcess", "humidity", "humidity"),
+                ],
                 Manufacturer = "SimYard 虚拟仪表",
                 Model = "TH-202",
                 Parameters =
@@ -112,6 +127,11 @@ public static partial class GreenhouseTemplate
             {
                 DisplayName = "光照传感器",
                 Category = "传感器",
+                // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
+                Wires =
+                [
+                    new DeviceWireDescriptor("GreenhouseProcess", "light", "light"),
+                ],
                 Manufacturer = "SimYard 虚拟仪表",
                 Model = "LS-301",
                 Parameters =
@@ -139,6 +159,11 @@ public static partial class GreenhouseTemplate
             {
                 DisplayName = "二氧化碳传感器",
                 Category = "传感器",
+                // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
+                Wires =
+                [
+                    new DeviceWireDescriptor("GreenhouseProcess", "co2", "co2"),
+                ],
                 Manufacturer = "SimYard 虚拟仪表",
                 Model = "CO2-410",
                 Parameters =
@@ -160,6 +185,11 @@ public static partial class GreenhouseTemplate
         {
             DisplayName = "风机",
             Category = "执行器",
+            // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
+            Wires =
+            [
+                new DeviceWireDescriptor("GreenhouseProcess", "fanSpeed", "speed"),
+            ],
             Manufacturer = "SimYard 虚拟仪表",
             Model = "FN-501",
             Parameters =
@@ -177,6 +207,11 @@ public static partial class GreenhouseTemplate
         {
             DisplayName = "加热器",
             Category = "执行器",
+            // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
+            Wires =
+            [
+                new DeviceWireDescriptor("GreenhouseProcess", "heaterPower", "power"),
+            ],
             Manufacturer = "SimYard 虚拟仪表",
             Model = "HT-502",
             Parameters =
@@ -193,6 +228,11 @@ public static partial class GreenhouseTemplate
         {
             DisplayName = "遮阳帘",
             Category = "执行器",
+            // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
+            Wires =
+            [
+                new DeviceWireDescriptor("GreenhouseProcess", "shade", "position"),
+            ],
             Manufacturer = "SimYard 虚拟仪表",
             Model = "SH-503",
             Parameters =
@@ -206,6 +246,11 @@ public static partial class GreenhouseTemplate
             {
                 DisplayName = "喷淋阀",
                 Category = "执行器",
+                // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
+                Wires =
+                [
+                    new DeviceWireDescriptor("GreenhouseProcess", "irrigation", "flow"),
+                ],
                 Manufacturer = "SimYard 虚拟仪表",
                 Model = "SV-504",
             });
@@ -218,6 +263,11 @@ public static partial class GreenhouseTemplate
         {
             DisplayName = "补光灯",
             Category = "执行器",
+            // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
+            Wires =
+            [
+                new DeviceWireDescriptor("GreenhouseProcess", "growLight", "power"),
+            ],
             Manufacturer = "SimYard 虚拟仪表",
             Model = "GL-505",
             Parameters =
