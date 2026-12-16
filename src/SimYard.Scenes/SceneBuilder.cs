@@ -129,22 +129,22 @@ public sealed class SceneBuilder
                 Components = [new ComponentTemplate { Id = "probe", Type = type }],
             };
             BuiltScene scene = Build(template);
+            // 按声明顺序排：点表的地址顺序跟仪表的量程顺序一致，
+            // 温度在湿度前面，而不是按名字的字母顺序。
             return
             [
-                .. scene.Engine.TagDefinitions
-                    .Where(pair => pair.Key.StartsWith("probe.", StringComparison.Ordinal))
-                    .OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                    .Select(pair => new DeviceTagDescriptor(
-                        pair.Value.Name,
-                        pair.Value.DisplayName,
-                        pair.Value.EffectiveSemantic.ToString(),
-                        pair.Value.Access.ToString(),
-                        pair.Value.DataType.ToString(),
-                        pair.Value.Unit,
-                        pair.Value.Min,
-                        pair.Value.Max,
-                        pair.Value.Scale,
-                        pair.Value.Offset)),
+                .. scene.Engine.GetTagsInDeclarationOrder("probe")
+                    .Select(tag => new DeviceTagDescriptor(
+                        tag.Name,
+                        tag.DisplayName,
+                        tag.EffectiveSemantic.ToString(),
+                        tag.Access.ToString(),
+                        tag.DataType.ToString(),
+                        tag.Unit,
+                        tag.Min,
+                        tag.Max,
+                        tag.Scale,
+                        tag.Offset)),
             ];
         }
         catch (Exception)

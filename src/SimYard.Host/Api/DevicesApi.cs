@@ -28,6 +28,14 @@ public static class DevicesApi
         group.MapPost("/{id:int}/clone", CloneAsync);
         group.MapDelete("/{id:int}", RetireAsync);
 
+        // 指派与取消指派。指派决定了谁能在自己的运行实例里拿到这几台设备。
+        group.MapPost("/assign", AssignAsync);
+        group.MapDelete("/assign", UnassignAsync);
+        group.MapGet("/assignments", ListAssignmentsAsync);
+
+        // 学生视角：我的设备与点表。
+        app.MapGet("/api/my/devices", ListMyDevicesAsync).RequireAuthorization();
+
         var recipes = app.MapGroup("/api/device-recipes");
         recipes.MapGet("/", ListRecipesAsync);
         recipes.MapPost("/", SaveRecipeAsync);
@@ -170,6 +178,95 @@ public static class DevicesApi
         await audit.RecordAsync("device.retire", owner, "device", id.ToString(), null,
             SourceIp(context), cancellationToken);
         return Results.NoContent();
+    }
+
+    /// <summary>把设备指派给某个学生。</summary>
+    private static async Task<IResult> AssignAsync(
+        HttpContext context,
+        DeviceAssignmentRepository assignments,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (!IsTeacher(context))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        DeviceAssignRequest? request = await context.Request.ReadFromJsonAsync<DeviceAssignRequest>(cancellationToken);
+        if (request is null || string.IsNullOrWhiteSpace(request.AssigneeUserName) || request.InstanceIds.Count == 0)
+        {
+            return Results.BadRequest("请提供学生登录名与至少一台设备。");
+        }
+
+        int count = await assignments.AssignAsync(request.InstanceIds, request.AssigneeUserName, cancellationToken);
+        await audit.RecordAsync("device.assign", owner, "device", null,
+            $"指派 {count} 台设备给 {request.AssigneeUserName}", SourceIp(context), cancellationToken);
+        return Results.Ok(new { assigned = count });
+    }
+
+    /// <summary>取消指派。设备回到共享池。</summary>
+    private static async Task<IResult> UnassignAsync(
+        HttpContext context,
+        DeviceAssignmentRepository assignments,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (!IsTeacher(context))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        DeviceAssignRequest? request = await context.Request.ReadFromJsonAsync<DeviceAssignRequest>(cancellationToken);
+        if (request is null || request.InstanceIds.Count == 0)
+        {
+            return Results.BadRequest("请提供至少一台设备。");
+        }
+
+        int count = await assignments.UnassignAsync(request.InstanceIds, cancellationToken);
+        await audit.RecordAsync("device.unassign", owner, "device", null,
+            $"取消指派 {count} 台设备", SourceIp(context), cancellationToken);
+        return Results.Ok(new { unassigned = count });
+    }
+
+    /// <summary>列出全部指派关系。</summary>
+    private static async Task<IResult> ListAssignmentsAsync(
+        HttpContext context,
+        DeviceAssignmentRepository assignments,
+        DeviceRepository repository,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserResolver.Resolve(context) is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        IReadOnlyList<DeviceAssignmentRow> rows = await assignments.ListAllAsync(cancellationToken);
+        List<DeviceAssignmentDto> result = [];
+        foreach (DeviceAssignmentRow row in rows)
+        {
+            DeviceInstanceRow? device = await repository.FindAsync(row.InstanceId, cancellationToken);
+            if (device is null)
+            {
+                continue;
+            }
+
+            result.Add(new DeviceAssignmentDto(
+                device.Id, device.SerialNumber, device.DisplayName, device.Type, row.AssigneeUserName));
+        }
+
+        return Results.Ok(result);
     }
 
     /// <summary>列出配方。</summary>
@@ -330,6 +427,25 @@ public static class DevicesApi
         error = null;
         return true;
     }
+
+    /// <summary>列出我自己的设备：被指派的可写，共享的只读。</summary>
+    private static async Task<IResult> ListMyDevicesAsync(
+        HttpContext context,
+        DevicePointTableService pointTables,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        IReadOnlyList<MyDeviceDto> devices = await pointTables.BuildAsync(owner, SharedDeviceLimit, cancellationToken);
+        return Results.Ok(devices);
+    }
+
+    /// <summary>每个学生纳入几台共享设备。</summary>
+    private const int SharedDeviceLimit = 20;
 
     private static DeviceSummary ToSummary(DeviceInstanceRow row) => new(
         row.Id,

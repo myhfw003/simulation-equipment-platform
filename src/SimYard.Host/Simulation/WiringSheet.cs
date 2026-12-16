@@ -12,10 +12,24 @@ public sealed record WiringSheet(
     public static WiringSheet From(RunContext context, int? lessonId = null, string? snapshotHash = null)
     {
         ArgumentNullException.ThrowIfNull(context);
-        ILookup<(string ComponentId, string TagName), RegisterBinding> registers = context.RegisterBindings
-            .OrderBy(binding => binding.Area)
-            .ThenBy(binding => binding.StartAddress)
-            .ToLookup(binding => (binding.ComponentId, binding.TagName));
+        // 有分区时，绑定挂在各自的站号下；没有分区就是单一站号的全部绑定。
+        List<(int UnitId, RegisterBinding Binding)> mappings = [];
+        if (context.ModbusPartitions.Count > 0)
+        {
+            foreach (ModbusPartition partition in context.ModbusPartitions)
+            {
+                mappings.AddRange(partition.Bindings.Select(binding => (partition.UnitId, binding)));
+            }
+        }
+        else
+        {
+            mappings.AddRange(context.RegisterBindings.Select(binding => (context.ConnectionInfo.UnitId, binding)));
+        }
+
+        ILookup<(string ComponentId, string TagName), (int UnitId, RegisterBinding Binding)> registers = mappings
+            .OrderBy(mapping => mapping.Binding.Area)
+            .ThenBy(mapping => mapping.Binding.StartAddress)
+            .ToLookup(mapping => (mapping.Binding.ComponentId, mapping.Binding.TagName));
         ILookup<string, MqttBinding> devices = context.MqttBindings
             .OrderBy(binding => binding.DeviceId, StringComparer.Ordinal)
             .ThenBy(binding => binding.TelemetryTopicTemplate, StringComparer.Ordinal)
@@ -29,17 +43,17 @@ public sealed record WiringSheet(
             string componentId = pointId[..^(tag.Name.Length + 1)];
             bool acceptsCommand = tag.Access != TagAccess.Read;
             ModbusMapping[] modbus = registers[(componentId, tag.Name)]
-                .Select(binding => new ModbusMapping(
-                    context.ConnectionInfo.UnitId,
-                    binding.Area.ToString(),
-                    binding.DisplayAddress,
-                    binding.AddressBase,
-                    binding.StartAddress,
+                .Select(mapping => new ModbusMapping(
+                    mapping.UnitId,
+                    mapping.Binding.Area.ToString(),
+                    mapping.Binding.DisplayAddress,
+                    mapping.Binding.AddressBase,
+                    mapping.Binding.StartAddress,
                     RegisterBinding.WordCount(tag.DataType),
-                    binding.ByteOrder.ToString(),
+                    mapping.Binding.ByteOrder.ToString(),
                     tag.Scale,
                     tag.Offset,
-                    acceptsCommand && binding.Area is RegisterArea.Coil or RegisterArea.HoldingRegister))
+                    acceptsCommand && mapping.Binding.Area is RegisterArea.Coil or RegisterArea.HoldingRegister))
                 .ToArray();
             MqttMapping[] mqtt = devices[componentId]
                 .Select(binding => new MqttMapping(

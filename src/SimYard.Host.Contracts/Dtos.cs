@@ -449,3 +449,67 @@ public sealed record DeviceRecipeSummary(
 /// <param name="Name">配方名称。</param>
 /// <param name="Items">配方项。</param>
 public sealed record DeviceRecipeRequest(string Name, IReadOnlyList<DeviceBatchItemDto> Items);
+
+/// <summary>设备指派请求。</summary>
+/// <param name="AssigneeUserName">被指派的学生登录名。</param>
+/// <param name="InstanceIds">设备 Id。</param>
+public sealed record DeviceAssignRequest(string AssigneeUserName, IReadOnlyList<int> InstanceIds);
+
+/// <summary>一条设备指派。</summary>
+/// <param name="InstanceId">设备 Id。</param>
+/// <param name="SerialNumber">序列号。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Type">设备类型名。</param>
+/// <param name="AssigneeUserName">被指派的学生登录名。</param>
+public sealed record DeviceAssignmentDto(
+    int InstanceId,
+    string SerialNumber,
+    string DisplayName,
+    string Type,
+    string AssigneeUserName);
+
+/// <summary>学生看到的一台设备。</summary>
+/// <param name="InstanceId">设备 Id。</param>
+/// <param name="SerialNumber">序列号。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Type">设备类型名。</param>
+/// <param name="Manufacturer">厂商。</param>
+/// <param name="Model">型号。</param>
+/// <param name="Shared">是否为共享设备。共享设备只读。</param>
+/// <param name="UnitId">站号。</param>
+/// <param name="Points">点表。</param>
+public sealed record MyDeviceDto(
+    int InstanceId,
+    string SerialNumber,
+    string DisplayName,
+    string Type,
+    string Manufacturer,
+    string Model,
+    bool Shared,
+    int UnitId,
+    IReadOnlyList<DevicePointDto> Points);
+
+/// <summary>点表里的一行。</summary>
+/// <param name="ComponentId">场景内的组件 Id。</param>
+/// <param name="TagName">点位名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Unit">工程单位。</param>
+/// <param name="DataType">协议上的数据类型。</param>
+/// <param name="Access">读写方向。</param>
+/// <param name="Area">寄存器区。</param>
+/// <param name="DisplayAddress">学生看到的地址，如 40001。</param>
+/// <param name="WordCount">占几个寄存器。</param>
+/// <param name="Scale">换算系数。</param>
+/// <param name="Offset">换算偏置。</param>
+public sealed record DevicePointDto(
+    string ComponentId,
+    string TagName,
+    string DisplayName,
+    string Unit,
+    string DataType,
+    string Access,
+    string Area,
+    int DisplayAddress,
+    int WordCount,
+    double Scale,
+    double Offset);

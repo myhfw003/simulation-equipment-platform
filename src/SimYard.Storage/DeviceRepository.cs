@@ -286,3 +286,126 @@ public sealed class DeviceRepository(AppDbContext database)
         return true;
     }
 }
+
+/// <summary>设备指派。母本分给某个学生，学生创建运行实例时自动带上这批设备。</summary>
+public sealed class DeviceAssignmentRow
+{
+    /// <summary>主键。</summary>
+    public int Id { get; set; }
+
+    /// <summary>被指派的设备实例 Id。</summary>
+    public int InstanceId { get; set; }
+
+    /// <summary>被指派的学生登录名。</summary>
+    public required string AssigneeUserName { get; set; }
+
+    /// <summary>指派时间。</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>设备实例。</summary>
+    public DeviceInstanceRow? Instance { get; set; }
+}
+
+/// <summary>设备指派的存取。</summary>
+public sealed class DeviceAssignmentRepository(AppDbContext database)
+{
+    /// <summary>把设备指派给某个学生。已被指派给别人的设备会被改派。</summary>
+    /// <param name="instanceIds">设备 Id。</param>
+    /// <param name="assigneeUserName">被指派的学生登录名。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>实际指派成功的台数。</returns>
+    public async Task<int> AssignAsync(
+        IReadOnlyCollection<int> instanceIds,
+        string assigneeUserName,
+        CancellationToken cancellationToken = default)
+    {
+        if (instanceIds.Count == 0)
+        {
+            return 0;
+        }
+
+        List<DeviceAssignmentRow> existing = await database.DeviceAssignments
+            .Where(item => instanceIds.Contains(item.InstanceId))
+            .ToListAsync(cancellationToken);
+
+        HashSet<int> known = existing.Select(item => item.InstanceId).ToHashSet();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        foreach (int id in instanceIds)
+        {
+            if (known.Contains(id))
+            {
+                continue;
+            }
+
+            database.DeviceAssignments.Add(new DeviceAssignmentRow
+            {
+                InstanceId = id,
+                AssigneeUserName = assigneeUserName,
+                CreatedAt = now,
+            });
+        }
+
+        foreach (DeviceAssignmentRow row in existing)
+        {
+            row.AssigneeUserName = assigneeUserName;
+        }
+
+        await database.SaveChangesAsync(cancellationToken);
+        return instanceIds.Count;
+    }
+
+    /// <summary>取消指派。设备回到共享池。</summary>
+    /// <param name="instanceIds">设备 Id。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>取消掉的台数。</returns>
+    public async Task<int> UnassignAsync(
+        IReadOnlyCollection<int> instanceIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (instanceIds.Count == 0)
+        {
+            return 0;
+        }
+
+        List<DeviceAssignmentRow> rows = await database.DeviceAssignments
+            .Where(item => instanceIds.Contains(item.InstanceId))
+            .ToListAsync(cancellationToken);
+
+        database.DeviceAssignments.RemoveRange(rows);
+        await database.SaveChangesAsync(cancellationToken);
+        return rows.Count;
+    }
+
+    /// <summary>列出某个学生被指派的设备。</summary>
+    public async Task<IReadOnlyList<DeviceInstanceRow>> ListAssignedAsync(
+        string assigneeUserName,
+        CancellationToken cancellationToken = default) =>
+        await database.DeviceAssignments
+            .AsNoTracking()
+            .Where(item => item.AssigneeUserName == assigneeUserName)
+            .Join(database.Devices.AsNoTracking(), item => item.InstanceId, device => device.Id,
+                (assignment, device) => device)
+            .OrderBy(device => device.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>列出所有指派关系。</summary>
+    public async Task<IReadOnlyList<DeviceAssignmentRow>> ListAllAsync(CancellationToken cancellationToken = default) =>
+        await database.DeviceAssignments
+            .AsNoTracking()
+            .OrderBy(item => item.AssigneeUserName, StringComparer.Ordinal)
+            .ThenBy(item => item.InstanceId)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>列出共享池里的设备：没有指派给任何人、也没有退役的。</summary>
+    public async Task<IReadOnlyList<DeviceInstanceRow>> ListSharedAsync(
+        int take = 50,
+        CancellationToken cancellationToken = default) =>
+        await database.Devices
+            .AsNoTracking()
+            .Where(device => device.State == DeviceInstanceState.Available)
+            .Where(device => !database.DeviceAssignments.Any(assignment => assignment.InstanceId == device.Id))
+            .OrderBy(device => device.Id)
+            .Take(Math.Clamp(take, 0, 200))
+            .ToListAsync(cancellationToken);
+}

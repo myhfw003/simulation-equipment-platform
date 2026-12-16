@@ -22,6 +22,7 @@ public sealed class SimulationEngine
     private readonly HashSet<(string ComponentId, string Port)> _connectedInputs = [];
 
     private readonly Dictionary<string, Tag> _tagDefinitions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> _tagOrderByComponent = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TagQuality> _tagQualities = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _tagTimestamps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, double>> _tagValuesByComponent = new(StringComparer.Ordinal);
@@ -518,6 +519,29 @@ public sealed class SimulationEngine
     internal IReadOnlyDictionary<string, double> GetParameters(string componentId) =>
         _parameters.TryGetValue(componentId, out var parameters) ? parameters : EmptyNumbers;
 
+    /// <summary>组件的点位，按声明顺序。字典不保证枚举顺序，点表要靠这一份。</summary>
+    public IReadOnlyList<Tag> GetTagsInDeclarationOrder(string componentId)
+    {
+        lock (_gate)
+        {
+            if (!_tagOrderByComponent.TryGetValue(componentId, out List<string>? order))
+            {
+                return [];
+            }
+
+            List<Tag> result = [];
+            foreach (string tagName in order)
+            {
+                if (_tagDefinitions.TryGetValue(Key(componentId, tagName), out Tag? tag))
+                {
+                    result.Add(tag);
+                }
+            }
+
+            return result;
+        }
+    }
+
     internal IReadOnlyDictionary<string, Tag> GetTagDefinitions(string componentId)
     {
         var prefix = componentId + ".";
@@ -539,6 +563,19 @@ public sealed class SimulationEngine
     internal void DeclareTag(string componentId, Tag tag, double initialValue = 0)
     {
         _tagDefinitions[Key(componentId, tag.Name)] = tag;
+
+        // 声明顺序单独记一份：字典本身不保证枚举顺序，点表要按声明顺序排。
+        if (!_tagOrderByComponent.TryGetValue(componentId, out List<string>? order))
+        {
+            order = [];
+            _tagOrderByComponent[componentId] = order;
+        }
+
+        if (!order.Contains(tag.Name, StringComparer.Ordinal))
+        {
+            order.Add(tag.Name);
+        }
+
         if (tag.IsQualityMirror && !string.IsNullOrEmpty(tag.QualityMirrorOf))
         {
             // 镜像点跟随目标点位的质量。目标点位由同一组件声明，声明顺序不影响结果。

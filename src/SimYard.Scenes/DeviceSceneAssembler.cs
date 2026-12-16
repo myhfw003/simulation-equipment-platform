@@ -15,6 +15,9 @@ public sealed record DeviceAssemblyItem
     /// <summary>排序键。决定同一组内的地址先后，必须用设备自身的身份。</summary>
     public required string SortKey { get; init; }
 
+    /// <summary>序列号。设备的身份，写进点表与接线单。</summary>
+    public string SerialNumber { get; init; } = string.Empty;
+
     /// <summary>组件参数。已含类型默认值与该设备的个体校准、噪声种子。</summary>
     public required IReadOnlyDictionary<string, double> Parameters { get; init; }
 
@@ -101,23 +104,18 @@ public static class DeviceSceneAssembler
     private const string ProcessPeerType = "GreenhouseProcess";
 
     /// <summary>
-    /// 装配场景。
+    /// 装配场景：一个过程对象、若干执行器，加上各组的设备。
     /// </summary>
     /// <param name="spec">场景骨架。</param>
     /// <param name="groups">设备组。</param>
     /// <param name="types">设备类型目录。</param>
-    /// <exception cref="SceneValidationException">类型未知、站号重复或接线不成立时。</exception>
     public static AssembledScene Assemble(
         DeviceSceneSpec spec,
         IReadOnlyList<DeviceGroupInput> groups,
         IReadOnlyList<DeviceTypeDescriptor> types)
     {
         ArgumentNullException.ThrowIfNull(spec);
-        ArgumentNullException.ThrowIfNull(groups);
-        ArgumentNullException.ThrowIfNull(types);
-
-        Dictionary<string, DeviceTypeDescriptor> catalog =
-            types.ToDictionary(item => item.Type, StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, DeviceTypeDescriptor> catalog = Catalog(types);
 
         SceneTemplate template = new()
         {
@@ -127,16 +125,19 @@ public static class DeviceSceneAssembler
             Outdoor = spec.Outdoor,
         };
 
-        // 过程对象：场景的被控对象本体。
+        DeviceTypeDescriptor? processType = catalog.GetValueOrDefault(spec.ProcessType);
+        if (processType is null)
+        {
+            throw new SceneValidationException($"未知的过程对象类型：{spec.ProcessType}。");
+        }
+
         template.Components.Add(new ComponentTemplate
         {
             Id = ProcessComponentId,
             Type = spec.ProcessType,
-            Parameters = spec.ProcessParameters.ToDictionary(pair => pair.Key, pair => pair.Value),
+            Parameters = Merge(processType, spec.ProcessParameters),
         });
 
-        // 执行器：先建，设备接线时优先找它们做对端。
-        List<string> actuatorIds = [];
         int actuatorIndex = 0;
         foreach (DeviceSceneActuator actuator in spec.Actuators)
         {
@@ -148,48 +149,85 @@ public static class DeviceSceneAssembler
 
             for (int i = 0; i < actuator.Count; i++)
             {
-                string id = $"act{actuatorIndex++}";
-                actuatorIds.Add(id);
                 template.Components.Add(new ComponentTemplate
                 {
-                    Id = id,
+                    Id = $"act{actuatorIndex++}",
                     Type = actuator.Type,
                     Parameters = Merge(type, actuator.Parameters),
                 });
             }
         }
 
-        // 组内设备先入场景：接线要遍历到它们，顺序不能反。
-        foreach (DeviceGroupInput group in groups)
+        // 执行器接到过程对象上。执行器是这次新建的，连接由这里补上；
+        // 追加设备时只给设备连线，模板原有的连接不动。
+        Dictionary<string, List<string>> actuatorByType = new(StringComparer.OrdinalIgnoreCase);
+        foreach (ComponentTemplate component in template.Components)
         {
-            foreach (DeviceAssemblyItem device in group.Devices)
+            if (component.Id == ProcessComponentId)
             {
-                template.Components.Add(new ComponentTemplate
-                {
-                    Id = device.ComponentId,
-                    Type = device.Type,
-                    Parameters = device.Parameters.ToDictionary(pair => pair.Key, pair => pair.Value),
-                });
-            }
-        }
-
-        // 按类型归拢：接线时同类型的第一个实例作为对端，执行器优先。
-        Dictionary<string, List<string>> byType = new(StringComparer.OrdinalIgnoreCase);
-        foreach (string id in actuatorIds)
-        {
-            ComponentTemplate component = template.Components.First(item => item.Id == id);
-            if (!byType.TryGetValue(component.Type, out List<string>? actuatorIdsOfType))
-            {
-                actuatorIdsOfType = [];
-                byType[component.Type] = actuatorIdsOfType;
+                continue;
             }
 
-            actuatorIdsOfType.Insert(0, id);
+            if (!actuatorByType.TryGetValue(component.Type, out List<string>? ids))
+            {
+                ids = [];
+                actuatorByType[component.Type] = ids;
+            }
+
+            ids.Add(component.Id);
         }
 
         foreach (ComponentTemplate component in template.Components)
         {
-            if (component.Type == spec.ProcessType && component.Id == ProcessComponentId)
+            if (component.Id == ProcessComponentId)
+            {
+                continue;
+            }
+
+            DeviceTypeDescriptor? type = catalog.GetValueOrDefault(component.Type);
+            if (type is null)
+            {
+                continue;
+            }
+
+            Wire(template, type, component.Id, processType.Type, actuatorByType);
+        }
+
+        return Append(template, groups, types);
+    }
+
+    /// <summary>
+    /// 在既有场景模板上追加设备组。
+    /// </summary>
+    /// <remarks>
+    /// 设备接到模板里的过程对象上，与模板自身的组件并存：教师设计的场景不被替换，
+    /// 学生拿到的仍是那套场景，只是多出自己的那几台设备。
+    /// </remarks>
+    /// <param name="template">既有场景模板。</param>
+    /// <param name="groups">设备组。</param>
+    /// <param name="types">设备类型目录。</param>
+    public static AssembledScene Append(
+        SceneTemplate template,
+        IReadOnlyList<DeviceGroupInput> groups,
+        IReadOnlyList<DeviceTypeDescriptor> types)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        ArgumentNullException.ThrowIfNull(groups);
+        Dictionary<string, DeviceTypeDescriptor> catalog = Catalog(types);
+
+        // 过程对象：模板里类型为过程的那一个。
+        ComponentTemplate? process = template.Components
+            .FirstOrDefault(component => component.Type == ProcessPeerType);
+        if (process is null)
+        {
+            throw new SceneValidationException($"场景里没有过程对象（{ProcessPeerType}），设备无处可接。");
+        }
+
+        // 按类型归拢模板里已有的组件：接线时同类型的第一个实例作为对端。
+        Dictionary<string, List<string>> byType = new(StringComparer.OrdinalIgnoreCase);
+        foreach (ComponentTemplate component in template.Components)
+        {
+            if (component.Id == process.Id)
             {
                 continue;
             }
@@ -203,40 +241,50 @@ public static class DeviceSceneAssembler
             ids.Add(component.Id);
         }
 
-        // 接线。
-        foreach (ComponentTemplate component in template.Components)
+        // 设备组件入场景。
+        foreach (DeviceGroupInput group in groups)
         {
-            if (component.Type == spec.ProcessType && component.Id == ProcessComponentId)
+            foreach (DeviceAssemblyItem device in group.Devices)
             {
-                continue;
-            }
-
-            DeviceTypeDescriptor? type = catalog.GetValueOrDefault(component.Type);
-            if (type is null)
-            {
-                continue;
-            }
-
-            foreach (DeviceWireDescriptor wire in type.Wires)
-            {
-                string? peerId = ResolvePeer(wire.PeerType, spec.ProcessType, byType);
-                if (peerId is null)
+                if (template.Components.Any(component => component.Id == device.ComponentId))
                 {
-                    // 对端不存在：这条线接不上，跳过。场景里没有风扇时探头就不接转速。
+                    throw new SceneValidationException($"组件 Id 重复：{device.ComponentId}。");
+                }
+
+                template.Components.Add(new ComponentTemplate
+                {
+                    Id = device.ComponentId,
+                    Type = device.Type,
+                    Parameters = device.Parameters.ToDictionary(pair => pair.Key, pair => pair.Value),
+                });
+
+                if (!byType.TryGetValue(device.Type, out List<string>? deviceIds))
+                {
+                    deviceIds = [];
+                    byType[device.Type] = deviceIds;
+                }
+
+                deviceIds.Add(device.ComponentId);
+            }
+        }
+
+        // 接线：只给新加的设备连线，模板原有的连线不动。
+        HashSet<string> deviceComponentIds = groups
+            .SelectMany(group => group.Devices)
+            .Select(device => device.ComponentId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (DeviceGroupInput group in groups)
+        {
+            foreach (DeviceAssemblyItem device in group.Devices)
+            {
+                DeviceTypeDescriptor? type = catalog.GetValueOrDefault(device.Type);
+                if (type is null)
+                {
                     continue;
                 }
 
-                DevicePortDescriptor? port = type.Ports.FirstOrDefault(item => item.Name == wire.DevicePort);
-                if (port is null)
-                {
-                    throw new SceneValidationException(
-                        $"{component.Type} 声明的接线端子 {wire.DevicePort} 不是它的端口。");
-                }
-
-                // 设备的端口是输入则由对端流入，是输出则流向对端。
-                template.Connections.Add(port.Direction == nameof(PortDirection.In)
-                    ? new ConnectionTemplate { From = $"{peerId}.{wire.PeerPort}", To = $"{component.Id}.{wire.DevicePort}" }
-                    : new ConnectionTemplate { From = $"{component.Id}.{wire.DevicePort}", To = $"{peerId}.{wire.PeerPort}" });
+                Wire(template, type, device.ComponentId, process.Type, byType);
             }
         }
 
@@ -270,6 +318,44 @@ public static class DeviceSceneAssembler
         }
 
         return new AssembledScene(template, assembled);
+    }
+
+    private static Dictionary<string, DeviceTypeDescriptor> Catalog(IReadOnlyList<DeviceTypeDescriptor> types) =>
+        types.ToDictionary(item => item.Type, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 按类型声明的端子表给一个组件连线。
+    /// </summary>
+    /// <remarks>
+    /// 方向由端口自身声明决定：设备的端口是输入则由对端流入，是输出则流向对端。
+    /// 对端不存在时跳过这条线，不算失败 —— 场景里没有风扇时探头就不接转速。
+    /// </remarks>
+    private static void Wire(
+        SceneTemplate template,
+        DeviceTypeDescriptor type,
+        string componentId,
+        string processType,
+        IReadOnlyDictionary<string, List<string>> byType)
+    {
+        foreach (DeviceWireDescriptor wire in type.Wires)
+        {
+            string? peerId = ResolvePeer(wire.PeerType, processType, byType);
+            if (peerId is null)
+            {
+                continue;
+            }
+
+            DevicePortDescriptor? port = type.Ports.FirstOrDefault(item => item.Name == wire.DevicePort);
+            if (port is null)
+            {
+                throw new SceneValidationException(
+                    $"{type.Type} 声明的接线端子 {wire.DevicePort} 不是它的端口。");
+            }
+
+            template.Connections.Add(port.Direction == nameof(PortDirection.In)
+                ? new ConnectionTemplate { From = $"{peerId}.{wire.PeerPort}", To = $"{componentId}.{wire.DevicePort}" }
+                : new ConnectionTemplate { From = $"{componentId}.{wire.DevicePort}", To = $"{peerId}.{wire.PeerPort}" });
+        }
     }
 
     /// <summary>找接线对端：过程对象按类型别名找，其余按类型找第一个实例。</summary>

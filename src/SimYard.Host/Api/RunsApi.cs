@@ -3,6 +3,7 @@ using SimYard.Core;
 using SimYard.Core.Engine;
 using SimYard.Host.Contracts;
 using SimYard.Host.Simulation;
+using SimYard.Host.Devices;
 using SimYard.Protocols.Abstractions;
 using SimYard.Storage;
 using SimYard.Scenes;
@@ -37,6 +38,9 @@ public static class RunsApi
         group.MapPost("/{runId}/faults", InjectFault);
         group.MapDelete("/{runId}/faults/{componentId}/{tagName}", ClearFault);
     }
+
+    /// <summary>每个学生纳入几台共享设备。</summary>
+    private const int SharedDeviceLimit = 20;
 
     /// <summary>取本人实例；不可见时给出 401 / 404 / 403。</summary>
     private static (RunInstance? Run, IResult? Failure) OwnedRun(
@@ -339,6 +343,7 @@ public static class RunsApi
         HttpContext context,
         RunManager manager,
         SceneTemplateService templates,
+        DeviceGroupService? deviceGroups,
         AuditService audit,
         CancellationToken cancellationToken)
     {
@@ -355,7 +360,32 @@ public static class RunsApi
         {
             var template = await ResolveTemplateAsync(request?.SceneTemplateId, templates, owner, cancellationToken);
 
-            var run = await manager.CreateAsync(owner, request?.Name ?? template.Name, template, cancellationToken);
+            // 学生被指派的设备随实例带上：教师设计的场景不动，多出他自己那几台。
+            // 每组设备占一个站号，组内多台设备按寄存器地址区分。
+            IReadOnlyList<ModbusPartition> partitions = [];
+            if (deviceGroups is not null)
+            {
+                IReadOnlyList<AssembledDeviceGroupInput> groups = await deviceGroups.BuildAsync(
+                    owner, SharedDeviceLimit, cancellationToken);
+                if (groups.Count > 0)
+                {
+                    AssembledScene assembled = DeviceSceneAssembler.Append(
+                        template,
+                        groups.Select(group => group.Input).ToList(),
+                        DeviceLibraryService.Types);
+                    template = assembled.Template;
+                    partitions = assembled.Groups
+                        .Select(group => new ModbusPartition
+                        {
+                            UnitId = group.UnitId,
+                            Bindings = group.Bindings,
+                            Writable = group.Writable,
+                        })
+                        .ToList();
+                }
+            }
+
+            var run = await manager.CreateAsync(owner, request?.Name ?? template.Name, template, partitions, cancellationToken);
             try
             {
                 await audit.RecordAsync(

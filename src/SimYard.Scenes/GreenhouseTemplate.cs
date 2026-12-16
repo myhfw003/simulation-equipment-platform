@@ -348,7 +348,8 @@ public static partial class GreenhouseTemplate
         bool valid = name switch
         {
             "initialTemperature" or "overheatCelsius" => value is >= -40 and <= 80,
-            "calibration" => value is >= -120 and <= 120,
+            "calibration" or "temperatureCalibration" => value is >= -120 and <= 120,
+            "humidityCalibration" => value is >= -100 and <= 100,
             "outdoorFraction" or "fanFraction" => value is >= 0 and <= 1,
             "rampSeconds" or "travelSeconds" or "thermalCapacity" or "referenceLight" or "responseSeconds"
                 or "photosynthesisCutoff" => value > 0,

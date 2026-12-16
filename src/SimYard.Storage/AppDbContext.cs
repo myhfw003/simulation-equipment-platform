@@ -63,6 +63,9 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
     /// <summary>设备配方。「类型 × 数量」的批量定义。</summary>
     public DbSet<DeviceRecipeRow> DeviceRecipes => Set<DeviceRecipeRow>();
 
+    /// <summary>设备指派。母本分给某个学生。</summary>
+    public DbSet<DeviceAssignmentRow> DeviceAssignments => Set<DeviceAssignmentRow>();
+
     // 发布版本只通过 LessonPublicationService 追加和按归属读取，不向宿主暴露可修改的实体。
     internal DbSet<LessonPublicationRow> LessonPublications => Set<LessonPublicationRow>();
 
@@ -160,6 +163,16 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         device.HasIndex(item => new { item.Type, item.State });
         device.HasOne<DeviceRecipeRow>().WithMany()
             .HasForeignKey(item => item.RecipeId).OnDelete(DeleteBehavior.SetNull);
+
+        var assignment = modelBuilder.Entity<DeviceAssignmentRow>();
+        assignment.ToTable("DeviceAssignments");
+        assignment.HasKey(item => item.Id);
+        assignment.Property(item => item.AssigneeUserName).HasMaxLength(64);
+        // 一台设备同时只能指派给一个人：唯一索引兜住重复指派。
+        assignment.HasIndex(item => item.InstanceId).IsUnique();
+        assignment.HasIndex(item => item.AssigneeUserName);
+        assignment.HasOne(item => item.Instance).WithMany()
+            .HasForeignKey(item => item.InstanceId).OnDelete(DeleteBehavior.Cascade);
 
         var recipe = modelBuilder.Entity<DeviceRecipeRow>();
         recipe.ToTable("DeviceRecipes");

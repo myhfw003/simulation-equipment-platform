@@ -89,13 +89,32 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         string name,
         SceneTemplate template,
         CancellationToken cancellationToken = default) =>
-        StartNewAsync(ownerId, name, template, null, cancellationToken);
+        StartNewAsync(ownerId, name, template, null, [], cancellationToken);
+
+    /// <summary>
+    /// 创建带设备组的运行实例。
+    /// </summary>
+    /// <param name="ownerId">归属用户。</param>
+    /// <param name="name">实例名称。</param>
+    /// <param name="template">场景模板。</param>
+    /// <param name="partitions">
+    /// Modbus 接入分区：一个设备组一个站号。为空时退回单一站号的老行为。
+    /// </param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    public Task<RunInstance> CreateAsync(
+        string ownerId,
+        string name,
+        SceneTemplate template,
+        IReadOnlyList<ModbusPartition> partitions,
+        CancellationToken cancellationToken = default) =>
+        StartNewAsync(ownerId, name, template, null, partitions, cancellationToken);
 
     private async Task<RunInstance> StartNewAsync(
         string ownerId,
         string name,
         SceneTemplate template,
         LessonPublication? lesson,
+        IReadOnlyList<ModbusPartition> partitions,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
@@ -116,7 +135,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, lesson);
+            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, lesson, partitions);
             startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         }
 
@@ -137,7 +156,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     }
 
     // 在 _gate 内预留；Created 占配额，但不会通过查询接口提前公布。
-    private RunInstance Reserve(string ownerId, string name, BuiltScene scene, LessonPublication? lesson)
+    private RunInstance Reserve(string ownerId, string name, BuiltScene scene, LessonPublication? lesson,
+        IReadOnlyList<ModbusPartition> partitions)
     {
         ExperimentProfile? profile = ExperimentProfile.Find(lesson?.ExperimentKind);
         if (lesson?.ExperimentKind is not null && profile is null)
@@ -177,6 +197,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                     MqttTopicPrefix = credentials.TopicPrefix,
                 },
                 RegisterBindings = scene.RegisterBindings,
+                ModbusPartitions = partitions,
                 MqttBindings = MqttDeviceBindings.For(scene.Engine),
             };
 
