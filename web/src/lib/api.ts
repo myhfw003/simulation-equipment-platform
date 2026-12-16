@@ -45,12 +45,20 @@ export type ClassroomStudent = { userName: string; displayName: string };
 export type ClassroomAssignment = {
   studentUserName: string; claimed: boolean; runId: string | null;
   runState: string | null; endedAt: string | null; interrupted: boolean;
+  warningCodes: string[];
+};
+/** 课堂上的异常提示。 */
+export type ClassroomWarning = {
+  code: string; lessonTitle: string | null; studentUserName: string;
+  runId: string | null; text: string;
 };
 export type ClassroomLesson = {
   id: number; title: string; snapshotHash: string; publishedAt: string;
   experimentKind: 'heat' | null; assignments: ClassroomAssignment[];
 };
-export type Classroom = { students: ClassroomStudent[]; lessons: ClassroomLesson[] };
+export type Classroom = {
+  students: ClassroomStudent[]; lessons: ClassroomLesson[]; warnings: ClassroomWarning[];
+};
 export type ClassroomStopResult = { stopped: number; alreadyStopped: number; notFound: number };
 
 export type Lesson = {

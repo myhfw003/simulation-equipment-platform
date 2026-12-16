@@ -268,3 +268,10 @@ label.inline select { width: auto; }
 @media (max-width: 1100px) {
   .canvasLayout { grid-template-columns: 1fr; }
 }
+
+/* 课堂异常提示：表格里的短标签与上方的说明列表。 */
+.warningBadge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 4px; background: #fff3df; color: #83500d; font-size: 12px; font-weight: 600; }
+.plainList li .warningBadge { margin-left: 0; margin-right: 8px; }
+/* 说明文字单独占一行：它是完整句子，不是标签。 */
+.warningList li { align-items: flex-start; }
+.warningList li small { flex-basis: 100%; line-height: 1.6; }

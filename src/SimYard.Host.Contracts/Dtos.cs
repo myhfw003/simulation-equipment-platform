@@ -299,6 +299,19 @@ public sealed record RunEventDto(
 /// <param name="DisplayName">显示名。</param>
 public sealed record ClassroomStudentDto(string UserName, string DisplayName);
 
+/// <summary>课堂总览里的一条异常提示。</summary>
+/// <param name="Code">异常代码：never-activated / idle-timeout / interrupted / quota-full。</param>
+/// <param name="LessonTitle">所属课次标题。与课次无关的提示（如配额已满）为空。</param>
+/// <param name="StudentUserName">学生登录名。</param>
+/// <param name="RunId">相关实例 Id，没有时为空。</param>
+/// <param name="Text">给教师看的一句话说明。</param>
+public sealed record ClassroomWarningDto(
+    string Code,
+    string? LessonTitle,
+    string StudentUserName,
+    string? RunId,
+    string Text);
+
 /// <summary>课堂总览里某个课次下某个学生的状态。</summary>
 /// <param name="StudentUserName">学生登录名。</param>
 /// <param name="Claimed">是否领取过。</param>
@@ -306,13 +319,15 @@ public sealed record ClassroomStudentDto(string UserName, string DisplayName);
 /// <param name="RunState">实例状态：Running / Paused / 已结束 / 未领取。</param>
 /// <param name="EndedAt">结束时刻。</param>
 /// <param name="Interrupted">是否被中断。</param>
+/// <param name="WarningCodes">该学生在此课次下的异常代码。</param>
 public sealed record ClassroomAssignmentDto(
     string StudentUserName,
     bool Claimed,
     string? RunId,
     string? RunState,
     DateTimeOffset? EndedAt,
-    bool Interrupted);
+    bool Interrupted,
+    IReadOnlyList<string> WarningCodes);
 
 /// <summary>课堂总览里的一个课次。</summary>
 /// <param name="Id">课次 Id。</param>
@@ -332,9 +347,11 @@ public sealed record ClassroomLessonDto(
 /// <summary>课堂总览：学生名册与各课次的状态。</summary>
 /// <param name="Students">可选的学生名册（已启用）。</param>
 /// <param name="Lessons">发布者自己的课次。</param>
+/// <param name="Warnings">课堂上的异常提示，按课次与学生展开。</param>
 public sealed record ClassroomDto(
     IReadOnlyList<ClassroomStudentDto> Students,
-    IReadOnlyList<ClassroomLessonDto> Lessons);
+    IReadOnlyList<ClassroomLessonDto> Lessons,
+    IReadOnlyList<ClassroomWarningDto> Warnings);
 
 /// <summary>批量停止的请求。</summary>
 /// <param name="RunIds">要停止的实例 Id。</param>

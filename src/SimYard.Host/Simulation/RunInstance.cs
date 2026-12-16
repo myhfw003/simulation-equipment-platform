@@ -117,6 +117,15 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>激活或最后一个已准入客户端断开的时间。未激活时为 null。</summary>
     public DateTimeOffset? LastConnectionAt { get; private set; }
 
+    /// <summary>
+    /// 最近一次撤销激活的时刻。未激活过为 <c>null</c>。
+    /// </summary>
+    /// <remarks>
+    /// 撤销后 <see cref="LastConnectionAt"/> 会被清空，课堂总览要分清
+    /// 「从未激活」与「连过后又被撤销」，靠的就是这个时刻。
+    /// </remarks>
+    public DateTimeOffset? LastDeactivatedAt { get; private set; }
+
     /// <summary>当前通过准入校验的 Modbus 会话数。</summary>
     public int ConnectedClients
     {
@@ -423,6 +432,7 @@ public sealed class RunInstance : IAsyncDisposable
 
             AllowedIp = null;
             LastConnectionAt = null;
+            LastDeactivatedAt = _clock.GetUtcNow();
             Modbus = null;
         }
 

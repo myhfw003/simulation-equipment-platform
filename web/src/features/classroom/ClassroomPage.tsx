@@ -17,6 +17,14 @@ function stateText(state: string | null) {
   return STATE_LABEL[state] ?? state;
 }
 
+/** 异常代码的短标签。表格里用短标签，展开说明在上面的异常提示里。 */
+const WARNING_LABEL: Record<string, string> = {
+  'never-activated': '未激活',
+  'idle-timeout': '连接超时',
+  'interrupted': '领取中断',
+  'quota-full': '配额已满',
+};
+
 /**
  * 课堂总览：教师一屏看到各组状态，批量发课与批量收尾。
  */
@@ -35,6 +43,7 @@ export function ClassroomPage() {
 
   const students = classroom.data?.students ?? [];
   const lessons = classroom.data?.lessons ?? [];
+  const warnings = classroom.data?.warnings ?? [];
 
   function toggle(name: string) {
     setPicked(previous => previous.includes(name)
@@ -81,6 +90,20 @@ export function ClassroomPage() {
       {stopped.notFound > 0 && `，${stopped.notFound} 个已不在`}
     </p>}
     {action.error && <p role="alert">{action.error}</p>}
+
+    {warnings.length > 0 && <div className="panel">
+      <div className="sectionTitle"><h2>异常提示</h2>
+        <span className="muted">{warnings.length} 条</span>
+      </div>
+      <ul className="plainList warningList">
+        {warnings.map((warning, index) => <li key={index}>
+          <span className="warningBadge">{WARNING_LABEL[warning.code] ?? warning.code}</span>
+          <strong>{warning.studentUserName}</strong>
+          <span>{warning.lessonTitle ?? '与课次无关'}</span>
+          <small className="muted">{warning.text}</small>
+        </li>)}
+      </ul>
+    </div>}
 
     <div className="panel">
       <div className="sectionTitle"><h2>批量发课</h2>
@@ -165,6 +188,9 @@ function LessonBoard({ lesson, onStop }: {
               {stateText(item.runState)}
             </span>
             {item.interrupted && <small className="muted"> 中断</small>}
+            {item.warningCodes.map(code => <small key={code} className="warningBadge">
+              {WARNING_LABEL[code] ?? code}
+            </small>)}
           </td>
           <td><code className="mono">{item.runId ?? '—'}</code></td>
           <td>
