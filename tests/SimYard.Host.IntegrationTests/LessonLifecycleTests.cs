@@ -95,31 +95,42 @@ public sealed class LessonLifecycleTests
     public async Task 宿主重启保留课次但不恢复运行凭据()
     {
         string database = Path.Combine(Path.GetTempPath(), $"simyard-reopen-{Guid.NewGuid():N}.db");
-        string studentName;
-        LessonDto lesson;
-        LessonClaimDto old;
-        await using (RestartHost host = new(database))
+        try
         {
-            using HttpClient teacher = await host.LoginAsync("admin", TestHostFactory.AdminPassword);
-            studentName = await host.ImportStudentAsync();
-            using HttpClient student = await host.LoginAsync(studentName, "student123");
-            lesson = await PublishAsync(teacher, new("重启验证", [studentName]));
-            old = await ClaimAsync(student, lesson.Id);
-        }
+            string studentName;
+            LessonDto lesson;
+            LessonClaimDto old;
+            await using (RestartHost host = new(database))
+            {
+                using HttpClient teacher = await host.LoginAsync("admin", TestHostFactory.AdminPassword);
+                studentName = await host.ImportStudentAsync();
+                using HttpClient student = await host.LoginAsync(studentName, "student123");
+                lesson = await PublishAsync(teacher, new("重启验证", [studentName]));
+                old = await ClaimAsync(student, lesson.Id);
+            }
 
-        await using RestartHost next = new(database);
-        using HttpClient returning = await next.LoginAsync(studentName, "student123");
-        LessonDto? retained = await returning.GetFromJsonAsync<LessonDto>($"/api/lessons/{lesson.Id}");
-        Assert.Equal(lesson, retained);
-        Assert.Equal(0, next.Services.GetRequiredService<PortPool>().UsedCount);
-        LessonClaimDto fresh = await ClaimAsync(returning, lesson.Id);
-        Assert.NotEqual(old.RunId, fresh.RunId);
-        Assert.Equal(old.SnapshotHash, fresh.SnapshotHash);
-        await StopAsync(returning, fresh.RunId);
+            await using RestartHost next = new(database);
+            using HttpClient returning = await next.LoginAsync(studentName, "student123");
+            LessonDto? retained = await returning.GetFromJsonAsync<LessonDto>($"/api/lessons/{lesson.Id}");
+            Assert.Equal(lesson, retained);
+            Assert.Equal(0, next.Services.GetRequiredService<PortPool>().UsedCount);
+            LessonClaimDto fresh = await ClaimAsync(returning, lesson.Id);
+            Assert.NotEqual(old.RunId, fresh.RunId);
+            Assert.Equal(old.SnapshotHash, fresh.SnapshotHash);
+            await StopAsync(returning, fresh.RunId);
+        }
+        finally
+        {
+            // 两个宿主共用这个库文件，谁都删不掉，得由测试自己收尾。
+            TempDatabase.Remove(database);
+        }
     }
 
     private sealed class RestartHost(string database) : TestHostFactory
     {
+        // 这里不覆盖 DatabasePath：两个宿主共用同一个库文件，
+        // 谁在 Dispose 时删都会把另一个要用的数据删掉。收尾交给测试自己。
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);

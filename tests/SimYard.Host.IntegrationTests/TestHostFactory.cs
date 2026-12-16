@@ -29,6 +29,23 @@ public class TestHostFactory : WebApplicationFactory<Program>
     /// <summary>激活后多久没连接就自动撤销。默认两小时。</summary>
     protected virtual int ActivationTimeoutMinutes => 120;
 
+    /// <summary>本次宿主使用的数据库文件路径。释放时删掉它。</summary>
+    protected virtual string DatabasePath => _databasePath;
+
+    /// <summary>释放宿主并删掉临时库文件。</summary>
+    /// <remarks>
+    /// 每次宿主建一个独立库文件，跑完不删的话，一次完整测试套件会在临时目录里
+    /// 堆出上千个库文件——既占地方，也没人知道那些是干什么的。
+    /// </remarks>
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            TempDatabase.Remove(DatabasePath);
+        }
+    }
+
     /// <inheritdoc />
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
