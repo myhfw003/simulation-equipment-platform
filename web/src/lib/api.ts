@@ -135,8 +135,6 @@ export type DeviceParameter = {
 export type DeviceType = {
   type: string; displayName: string; category: string;
   ports: DevicePort[]; tags: DeviceTag[]; parameters: DeviceParameter[];
-  // 兼容旧模板保留的类型名：新模板不要再用。
-  isLegacy?: boolean;
 };
 
 export type FaultKind = 'offline' | 'stuck' | 'drift' | 'noise';

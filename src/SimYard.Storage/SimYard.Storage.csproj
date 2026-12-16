@@ -3,6 +3,10 @@
     <RootNamespace>SimYard.Storage</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <!-- 集成测试要直接核对存量数据（课次快照行是内部类型）。 -->
+    <InternalsVisibleTo Include="SimYard.Host.IntegrationTests" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />

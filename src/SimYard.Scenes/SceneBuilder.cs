@@ -77,8 +77,7 @@ public sealed class SceneBuilder
                 spec?.Category ?? "其他",
                 ProbePorts(type),
                 ProbeTags(type),
-                spec?.Parameters ?? [],
-                spec?.IsLegacy ?? false));
+                spec?.Parameters ?? []));
         }
 
         return result;

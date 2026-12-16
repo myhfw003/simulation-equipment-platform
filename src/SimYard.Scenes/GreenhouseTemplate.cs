@@ -171,12 +171,8 @@ public static partial class GreenhouseTemplate
             ],
         });
 
-        // 喷淋阀：当前类型名。旧名 IrrigationValve 保留为兼容别名——
-        // 已保存的模板与已发布的课次快照里存的是旧名字，不认会让它们立刻构建失败。
         builder.Register("SprayValve", (_, component) => new SprayValve { Id = component.Id },
             new DeviceTypeSpec { DisplayName = "喷淋阀", Category = "执行器" });
-        builder.Register("IrrigationValve", (_, component) => new SprayValve { Id = component.Id },
-            new DeviceTypeSpec { DisplayName = "喷淋阀（旧类型名）", Category = "执行器", IsLegacy = true });
 
         builder.Register("GrowLight", (template, component) => new GrowLight
         {
@@ -194,6 +190,18 @@ public static partial class GreenhouseTemplate
 
         return builder;
     }
+
+    /// <summary>
+    /// 类型名改名对照。旧名不再注册，存量模板与课次快照里的旧名字由启动时的订正改过来。
+    /// </summary>
+    /// <remarks>
+    /// 组件类型名是模板 JSON 的一部分：改了名，库里存着旧名字的模板与课次快照就构建不了。
+    /// 与其留着旧名当别名（名字统一了却挂着旧尾巴），不如把存量数据一并改过来。
+    /// </remarks>
+    public static IReadOnlyList<(string OldType, string NewType)> TypeRenames { get; } =
+    [
+        ("IrrigationValve", "SprayValve"),
+    ];
 
     /// <summary>默认温室场景模板。</summary>
     public static SceneTemplate CreateDefault(string? name = null) => new()

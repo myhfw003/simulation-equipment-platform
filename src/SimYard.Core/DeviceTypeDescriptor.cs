@@ -19,8 +19,7 @@ public sealed record DeviceTypeDescriptor(
     string Category,
     IReadOnlyList<DevicePortDescriptor> Ports,
     IReadOnlyList<DeviceTagDescriptor> Tags,
-    IReadOnlyList<DeviceParameterDescriptor> Parameters,
-    bool IsLegacy = false);
+    IReadOnlyList<DeviceParameterDescriptor> Parameters);
 
 /// <summary>设备的一个端口。</summary>
 /// <param name="Name">端口名。</param>

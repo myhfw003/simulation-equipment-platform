@@ -23,15 +23,6 @@ public sealed class DeviceTypeSpec
     /// <summary>可调参数。顺序即界面上的顺序。</summary>
     public IReadOnlyList<DeviceParameterDescriptor> Parameters { get; init; } = [];
 
-    /// <summary>
-    /// 是否是兼容旧模板保留的类型名。
-    /// </summary>
-    /// <remarks>
-    /// 设备改名时，旧类型名继续留在注册表里：已保存的模板与已发布的课次快照
-    /// 里存的就是旧名字，直接不认会让这些模板立刻构建失败。
-    /// 旧类型仍会出现在设备目录里，但界面上标成「旧名」，提示新模板不要再用。
-    /// </remarks>
-    public bool IsLegacy { get; init; }
 }
 
 /// <summary>便捷构造参数描述。</summary>

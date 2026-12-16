@@ -70,6 +70,7 @@ public static class StorageServiceCollectionExtensions
         services.AddScoped<LessonPublicationService>();
         services.AddScoped<ExperimentLedger>();
         services.AddScoped<AuditService>();
+        services.AddScoped<SceneTypeRenameService>();
         return services;
     }
 

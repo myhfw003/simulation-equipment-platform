@@ -32,9 +32,7 @@ function DeviceTypeCard({ type }: { type: DeviceType }) {
       <h2>{type.displayName}</h2>
       <code>{type.type}</code>
     </div>
-    {type.isLegacy && <p className="muted">
-      旧类型名：设备改名后为兼容已保存的模板保留，新模板请用当前类型名。
-    </p>}
+
 
     <h3>端口</h3>
     {type.ports.length === 0

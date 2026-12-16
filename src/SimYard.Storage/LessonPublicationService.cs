@@ -132,7 +132,7 @@ public sealed class LessonPublicationService(AppDbContext database)
             Title = title,
             Instructions = instructions,
             SnapshotJson = snapshotJson,
-            SnapshotHash = Hash(snapshotJson),
+            SnapshotHash = HashSnapshot(snapshotJson),
             PublishedAt = DateTimeOffset.UtcNow,
             ExperimentKind = experimentKind,
         };
@@ -203,7 +203,7 @@ public sealed class LessonPublicationService(AppDbContext database)
             .Select(row => new LessonPublication(row.Id, row.Title, row.Owner.UserName, row.Instructions,
                 row.SnapshotHash, row.PublishedAt, row.SnapshotJson, row.ExperimentKind))
             .SingleOrDefaultAsync(cancellationToken);
-        if (result is not null && result.SnapshotHash != Hash(result.SnapshotJson))
+        if (result is not null && result.SnapshotHash != HashSnapshot(result.SnapshotJson))
         {
             throw new LessonSnapshotException();
         }
@@ -211,5 +211,7 @@ public sealed class LessonPublicationService(AppDbContext database)
         return result;
     }
 
-    private static string Hash(string json) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+    /// <summary>快照摘要。内容变了摘要就变：改场景快照时必须一并重算。</summary>
+    internal static string HashSnapshot(string json) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
 }

@@ -22,7 +22,6 @@ const SHORT_NAMES: Record<string, string> = {
   Heater: 'heater',
   Shade: 'shade',
   SprayValve: 'valve',
-  IrrigationValve: 'valve',
   GrowLight: 'light',
 };
 
@@ -210,9 +209,7 @@ export function TemplateCanvas({ form, types, onChange }: Props) {
       components: [...previous.components, { id, type, parameters: defaultParameters(meta!) }],
     }));
     setSelection({ kind: 'node', id });
-    setNotice(meta?.isLegacy
-      ? `已添加组件 ${id}。这个类型名是旧名，新模板请改用当前类型名。`
-      : `已添加组件 ${id}。`);
+    setNotice(`已添加组件 ${id}。`);
   }
 
   function removeComponents(ids: string[]) {
@@ -390,7 +387,6 @@ export function TemplateCanvas({ form, types, onChange }: Props) {
         {list.map(type => <button key={type.type} className="plain"
           onClick={() => addComponent(type.type)}>
           {type.displayName}
-          {type.isLegacy && <small className="muted"> （旧名）</small>}
         </button>)}
       </div>)}
     </aside>
@@ -496,13 +492,11 @@ function ComponentInspector({ component, meta, types, onRename, onType, onParame
       <select value={component.type} onChange={event => onType(event.target.value)}
         aria-label="组件类型">
         {types.map(type => <option key={type.type} value={type.type}>
-          {type.displayName}（{type.type}{type.isLegacy ? '，旧名' : ''}）
+          {type.displayName}（{type.type}）
         </option>)}
       </select>
     </label>
-    {meta?.isLegacy && <p className="warning">
-      该组件用的是旧类型名 {component.type}。改成当前类型名不影响已有连线：两者端口相同。
-    </p>}
+
     <ParameterFields component={component} type={meta} onChange={onParameter} />
     <button className="danger" onClick={onDelete}>删除组件</button>
   </div>;
