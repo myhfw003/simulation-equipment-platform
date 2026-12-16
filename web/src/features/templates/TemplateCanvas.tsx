@@ -13,7 +13,7 @@ import { ParameterFields, defaultParameters } from './TemplateEditor';
 const NODE_WIDTH = 210;
 const NODE_HEIGHT = 96;
 
-/** 组件 Id 的简称。取不到就用类型名小写，避免生成看不懂的 Id。 */
+/** 组件 Id 的简称。取不到就用类型名推导，避免生成看不懂的 Id。 */
 const SHORT_NAMES: Record<string, string> = {
   GreenhouseProcess: 'greenhouse',
   TemperatureProbe: 'probe',
@@ -24,6 +24,18 @@ const SHORT_NAMES: Record<string, string> = {
   IrrigationValve: 'valve',
   GrowLight: 'light',
 };
+
+/**
+ * 从类型名推导简称：去掉通用的后缀，首字母小写。
+ * LightSensor → light，Co2Sensor → co2。中文名进不了 Id 规则，只能从类型名推。
+ */
+function shortNameOf(type: string): string {
+  const known = SHORT_NAMES[type];
+  if (known) return known;
+  const trimmed = type.replace(/(Sensor|Actuator|Controller|Probe)$/i, '');
+  const derived = trimmed.length > 0 ? trimmed : type;
+  return derived.charAt(0).toLowerCase() + derived.slice(1);
+}
 
 type CanvasNode = Node<CanvasNodeData, 'component'>;
 
@@ -46,7 +58,7 @@ function splitPort(endpoint: string): [string, string] {
 
 /** 生成一个场景内不重复的组件 Id：类型简称 + 最小空闲序号。 */
 function uniqueId(components: TemplateComponent[], type: string): string {
-  const prefix = SHORT_NAMES[type] ?? type.toLowerCase().slice(0, 12);
+  const prefix = shortNameOf(type);
   const taken = new Set(components.map(item => item.id));
   let index = 1;
   while (taken.has(`${prefix}${index}`)) index += 1;
