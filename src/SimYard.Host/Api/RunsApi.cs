@@ -26,6 +26,7 @@ public static class RunsApi
         group.MapGet("/{runId}/connection-info", GetConnectionInfo);
         group.MapGet("/{runId}/endpoints", GetEndpoints);
         group.MapGet("/{runId}/wiring", GetWiring);
+        group.MapGet("/{runId}/guide", GetGuide);
         group.MapPost("/{runId}/stop", Stop);
         group.MapPost("/{runId}/activate", Activate);
         group.MapPost("/{runId}/deactivate", Deactivate);
@@ -41,6 +42,74 @@ public static class RunsApi
 
     /// <summary>每个学生纳入几台共享设备。</summary>
     private const int SharedDeviceLimit = 20;
+
+    /// <summary>把装配结果转成运行实例里的设备组元数据，供连接指南使用。</summary>
+    private static List<RunDeviceGroup> BuildDeviceGroups(
+        IReadOnlyList<AssembledDeviceGroupInput> groups,
+        AssembledScene assembled)
+    {
+        List<RunDeviceGroup> result = [];
+        foreach (AssembledDeviceGroupInput group in groups)
+        {
+            AssembledDeviceGroup? bound = assembled.Groups.FirstOrDefault(item => item.UnitId == group.Input.UnitId);
+            if (bound is null)
+            {
+                continue;
+            }
+
+            List<RunDevice> devices = [];
+            foreach (DeviceAssemblyItem item in group.Input.Devices)
+            {
+                DeviceInstanceRow? copy = group.Copies
+                    .FirstOrDefault(row => row.SerialNumber == item.SerialNumber);
+                devices.Add(new RunDevice(
+                    item.ComponentId,
+                    item.SerialNumber,
+                    copy?.DisplayName ?? item.ComponentId,
+                    item.Type,
+                    copy?.Manufacturer ?? string.Empty,
+                    copy?.Model ?? string.Empty));
+            }
+
+            result.Add(new RunDeviceGroup(group.Input.UnitId, group.Input.Writable, devices));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 连接指南：地址、站号、点表与可复制的客户端代码。
+    /// </summary>
+    /// <remarks>
+    /// 只给归属者：里面有 MQTT 用户名。示例代码里不含口令，
+    /// 口令仍从连接信息接口单独取。
+    /// </remarks>
+    private static IResult GetGuide(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        ConnectionGuideService guides)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(guides.Build(run, manager.ModbusPublicHost, manager.MqttPublicHost));
+    }
 
     /// <summary>取本人实例；不可见时给出 401 / 404 / 403。</summary>
     private static (RunInstance? Run, IResult? Failure) OwnedRun(
@@ -363,6 +432,7 @@ public static class RunsApi
             // 学生被指派的设备随实例带上：教师设计的场景不动，多出他自己那几台。
             // 每组设备占一个站号，组内多台设备按寄存器地址区分。
             IReadOnlyList<ModbusPartition> partitions = [];
+            List<RunDeviceGroup> runDeviceGroups = [];
             if (deviceGroups is not null)
             {
                 IReadOnlyList<AssembledDeviceGroupInput> groups = await deviceGroups.BuildAsync(
@@ -382,10 +452,11 @@ public static class RunsApi
                             Writable = group.Writable,
                         })
                         .ToList();
+                    runDeviceGroups = BuildDeviceGroups(groups, assembled);
                 }
             }
 
-            var run = await manager.CreateAsync(owner, request?.Name ?? template.Name, template, partitions, cancellationToken);
+            var run = await manager.CreateAsync(owner, request?.Name ?? template.Name, template, partitions, runDeviceGroups, cancellationToken);
             try
             {
                 await audit.RecordAsync(

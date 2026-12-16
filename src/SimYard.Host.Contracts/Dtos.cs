@@ -520,3 +520,83 @@ public sealed record DevicePointDto(
 /// <summary>共享池操作请求。</summary>
 /// <param name="InstanceIds">设备 Id。</param>
 public sealed record DevicePoolRequest(IReadOnlyList<int> InstanceIds);
+
+/// <summary>连接指南。学生照着这份就能连上自己的设备。</summary>
+/// <param name="RunId">运行实例 Id。</param>
+/// <param name="Protocol">协议，如 modbus-tcp。</param>
+/// <param name="Host">服务器地址。</param>
+/// <param name="Port">服务器端口。</param>
+/// <param name="Groups">设备组：站号、设备与点表。</param>
+/// <param name="MqttHost">MQTT 服务器地址。</param>
+/// <param name="MqttPort">MQTT 服务器端口。</param>
+/// <param name="MqttUserName">MQTT 用户名。</param>
+/// <param name="MqttTopicPrefix">MQTT 主题前缀。</param>
+/// <param name="CSharp">C# 客户端示例，填好了地址与站号。</param>
+/// <param name="Python">Python 客户端示例，填好了地址与站号。</param>
+public sealed record ConnectionGuide(
+    string RunId,
+    string Protocol,
+    string Host,
+    int Port,
+    IReadOnlyList<GuideDeviceGroup> Groups,
+    string MqttHost,
+    int MqttPort,
+    string? MqttUserName,
+    string MqttTopicPrefix,
+    string CSharp,
+    string Python);
+
+/// <summary>指南里的一个设备组：一个站号。</summary>
+/// <param name="UnitId">站号。</param>
+/// <param name="Writable">是否可写。共享设备为 false。</param>
+/// <param name="Devices">组内的设备。</param>
+/// <param name="Points">组内的点表。</param>
+public sealed record GuideDeviceGroup(
+    int UnitId,
+    bool Writable,
+    IReadOnlyList<GuideDevice> Devices,
+    IReadOnlyList<GuidePoint> Points);
+
+/// <summary>指南里的一台设备。</summary>
+/// <param name="SerialNumber">序列号。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Type">设备类型名。</param>
+/// <param name="Manufacturer">厂商。</param>
+/// <param name="Model">型号。</param>
+public sealed record GuideDevice(
+    string SerialNumber,
+    string DisplayName,
+    string Type,
+    string Manufacturer,
+    string Model);
+
+/// <summary>指南里的一行点表。</summary>
+/// <param name="ComponentId">场景内的组件 Id。</param>
+/// <param name="TagName">点位名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Unit">工程单位。</param>
+/// <param name="DataType">协议上的数据类型。</param>
+/// <param name="Access">读写方向。</param>
+/// <param name="Area">寄存器区。</param>
+/// <param name="DisplayAddress">学生看到的地址，如 40001。</param>
+/// <param name="StartAddress">协议里的 0 基地址。</param>
+/// <param name="WordCount">占几个寄存器。</param>
+/// <param name="Scale">换算系数。</param>
+/// <param name="Offset">换算偏置。</param>
+/// <param name="Writable">能否写入。</param>
+/// <param name="UnitId">站号。</param>
+public sealed record GuidePoint(
+    string ComponentId,
+    string TagName,
+    string DisplayName,
+    string Unit,
+    string DataType,
+    string Access,
+    string Area,
+    int DisplayAddress,
+    int StartAddress,
+    int WordCount,
+    double Scale,
+    double Offset,
+    bool Writable,
+    int UnitId);

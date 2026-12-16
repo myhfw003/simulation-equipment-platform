@@ -193,7 +193,9 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
 
         List<MyDeviceDto>? after = await student.GetFromJsonAsync<List<MyDeviceDto>>("/api/my/devices");
         Assert.NotNull(after);
-        Assert.Equal(2, after.Count(device => device.Shared));
+        // 共享池里还有别的用例留下的设备，只断言本批的两台进来了。
+        Assert.Equal(2, after.Count(device =>
+            device.Shared && devices.Any(item => item.SerialNumber == device.SerialNumber)));
     }
 
     [Fact]
@@ -247,10 +249,53 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
         // 指派的那台变成个人设备（站号 1、可写），不再出现在共享组里。
         List<MyDeviceDto>? mine = await student.GetFromJsonAsync<List<MyDeviceDto>>("/api/my/devices");
         Assert.NotNull(mine);
-        MyDeviceDto personal = Assert.Single(mine.Where(device => !device.Shared));
+        MyDeviceDto personal = Assert.Single(mine, device => !device.Shared);
         Assert.Equal(devices[0].SerialNumber, personal.SerialNumber);
         Assert.Equal(1, personal.UnitId);
         Assert.DoesNotContain(mine, device => device.SerialNumber == devices[0].SerialNumber && device.Shared);
+    }
+
+
+    [Fact]
+    public async Task 连接指南给出站号点表与可直接抄的代码()
+    {
+        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        string studentName = await _factory.ImportStudentAsync("看指南的学生");
+        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
+
+        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 2);
+        await teacher.PostAsJsonAsync(
+            "/api/devices/assign", new DeviceAssignRequest(studentName, [devices[0].Id]));
+        await teacher.PostAsJsonAsync(
+            "/api/devices/pool", new DevicePoolRequest([devices[1].Id]));
+
+        using HttpResponseMessage created = await student.PostAsJsonAsync("/api/runs", new { name = "指南实例" });
+        RunDetail detail = (await created.Content.ReadFromJsonAsync<RunDetail>())!;
+
+        ConnectionGuide guide = (await student.GetFromJsonAsync<ConnectionGuide>($"/api/runs/{detail.Id}/guide"))!;
+        Assert.NotNull(guide);
+
+        Assert.Equal("modbus-tcp", guide.Protocol);
+        Assert.Equal("classroom.example.test", guide.Host);
+
+        // 两个设备组：个人组站号 1 可写，共享组站号 248 只读。
+        Assert.Equal([1, 248], guide.Groups.Select(group => group.UnitId));
+        Assert.True(guide.Groups[0].Writable);
+        Assert.False(guide.Groups[1].Writable);
+
+        // 点表里的地址与设备目录一致。
+        GuidePoint first = guide.Groups[0].Points[0];
+        Assert.Equal(40001, first.DisplayAddress);
+        Assert.Equal("temperature", first.TagName);
+        Assert.Equal(1, first.UnitId);
+
+        // 示例代码里填的是真实的地址与站号，不是占位符。
+        Assert.Contains("classroom.example.test", guide.CSharp, StringComparison.Ordinal);
+        Assert.Contains("ReadHoldingRegisters(1, 0, 1)", guide.CSharp, StringComparison.Ordinal);
+        Assert.Contains("slave=1", guide.Python, StringComparison.Ordinal);
+        Assert.Contains("read_holding_registers(0, count=1, slave=1)", guide.Python, StringComparison.Ordinal);
+
+        await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
     }
 
     private static async Task<List<DeviceSummary>> CreateDevicesAsync(HttpClient teacher, int count)

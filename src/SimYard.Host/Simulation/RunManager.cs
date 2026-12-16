@@ -89,7 +89,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         string name,
         SceneTemplate template,
         CancellationToken cancellationToken = default) =>
-        StartNewAsync(ownerId, name, template, null, [], cancellationToken);
+        StartNewAsync(ownerId, name, template, null, [], [], cancellationToken);
 
     /// <summary>
     /// 创建带设备组的运行实例。
@@ -100,14 +100,18 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     /// <param name="partitions">
     /// Modbus 接入分区：一个设备组一个站号。为空时退回单一站号的老行为。
     /// </param>
+    /// <param name="deviceGroups">
+    /// 设备组元数据：站号对应到哪些设备。连接指南靠它生成点表与示例代码。
+    /// </param>
     /// <param name="cancellationToken">取消令牌。</param>
     public Task<RunInstance> CreateAsync(
         string ownerId,
         string name,
         SceneTemplate template,
         IReadOnlyList<ModbusPartition> partitions,
+        IReadOnlyList<RunDeviceGroup>? deviceGroups = null,
         CancellationToken cancellationToken = default) =>
-        StartNewAsync(ownerId, name, template, null, partitions, cancellationToken);
+        StartNewAsync(ownerId, name, template, null, partitions, deviceGroups ?? [], cancellationToken);
 
     private async Task<RunInstance> StartNewAsync(
         string ownerId,
@@ -115,6 +119,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         SceneTemplate template,
         LessonPublication? lesson,
         IReadOnlyList<ModbusPartition> partitions,
+        IReadOnlyList<RunDeviceGroup> deviceGroups,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
@@ -135,7 +140,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, lesson, partitions);
+            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, lesson, partitions, deviceGroups);
             startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         }
 
@@ -157,7 +162,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
 
     // 在 _gate 内预留；Created 占配额，但不会通过查询接口提前公布。
     private RunInstance Reserve(string ownerId, string name, BuiltScene scene, LessonPublication? lesson,
-        IReadOnlyList<ModbusPartition> partitions)
+        IReadOnlyList<ModbusPartition> partitions, IReadOnlyList<RunDeviceGroup> deviceGroups)
     {
         ExperimentProfile? profile = ExperimentProfile.Find(lesson?.ExperimentKind);
         if (lesson?.ExperimentKind is not null && profile is null)
@@ -204,6 +209,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release,
                 _clock, _logger, _scopeFactory)
             {
+                DeviceGroups = deviceGroups,
                 ComponentTypes = scene.Engine.Components.ToDictionary(
                     component => component.Id,
                     component => scene.ComponentTypes.GetValueOrDefault(component.Id, "Component"),

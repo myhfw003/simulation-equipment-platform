@@ -141,6 +141,9 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>MQTT 适配器。</summary>
     public MqttAdapter Mqtt { get; }
 
+    /// <summary>实例里的设备组。连接指南要靠它把站号对应到具体设备。</summary>
+    public IReadOnlyList<RunDeviceGroup> DeviceGroups { get; init; } = [];
+
     /// <summary>组件 Id 到类型名的对照，供界面显示组件清单。</summary>
     public IReadOnlyDictionary<string, string> ComponentTypes { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);

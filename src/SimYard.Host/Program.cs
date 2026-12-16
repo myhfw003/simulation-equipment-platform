@@ -105,6 +105,7 @@ builder.Services.AddSingleton<RunBroadcaster>();
 builder.Services.AddScoped<DeviceLibraryService>();
 builder.Services.AddScoped<DeviceGroupService>();
 builder.Services.AddScoped<DevicePointTableService>();
+builder.Services.AddScoped<ConnectionGuideService>();
 
 // 设备类型元数据：前端画布与参数表单据此渲染，不在前端硬编码设备清单。
 builder.Services.AddSingleton(_ => GreenhouseTemplate.CreateBuilder().DescribeTypes());

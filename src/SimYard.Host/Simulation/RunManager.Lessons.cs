@@ -66,7 +66,7 @@ public sealed partial class RunManager
                 lesson.SnapshotJson, SceneTemplateSerializer.Options)
                 ?? throw new SceneValidationException("课程快照为空。");
 
-            RunInstance run = await StartNewAsync(student, lesson.Title, template, lesson, [], cancellationToken);
+            RunInstance run = await StartNewAsync(student, lesson.Title, template, lesson, [], [], cancellationToken);
             try
             {
                 // 一次领取的审计与尝试共用事务。重试复用上面的活动实例，不追加尝试；
