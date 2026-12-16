@@ -16,7 +16,7 @@ internal sealed class GreenhouseHarness
         Fan = new Fan();
         Heater = new Heater();
         Shade = new Shade();
-        Valve = new IrrigationValve();
+        Valve = new SprayValve();
         Lamp = new GrowLight();
 
         Engine = new SimulationEngine(0.1, new DateTimeOffset(2026, 1, 1, 8, 0, 0, TimeSpan.Zero));
@@ -50,7 +50,7 @@ internal sealed class GreenhouseHarness
 
     public Shade Shade { get; }
 
-    public IrrigationValve Valve { get; }
+    public SprayValve Valve { get; }
 
     public GrowLight Lamp { get; }
 

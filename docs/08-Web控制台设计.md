@@ -378,6 +378,7 @@ GET /api/component-types        # 已交付（后端 + 前端设备目录页）
         "unit": "", "defaultNumber": null, "defaultText": "0",
         "min": null, "max": null, "options": ["0", "1"], "description": "是否把质量做成独立数值点" }
     ],
+    "isLegacy": false,
     "tags": [
       { "name": "temperature", "displayName": "温度", "semantic": "Measurement",
         "access": "Read", "dataType": "Int16", "unit": "℃",
@@ -400,6 +401,7 @@ GET /api/component-types        # 已交付（后端 + 前端设备目录页）
 | 点位 `semantic` | 内核 `TagSemantic`：`Measurement` / `Setpoint` / `Status` / `Quality`。测量值才承载故障 |
 | 点位 `dataType` | 内核 `Tag.DataType`：`Bool` / `Int16` / `UInt16` / `Int32` / `UInt32` / `Float32` / `Float64` |
 | 点位 `access` | 内核 `Tag.Access`：`Read` / `Write` / `ReadWrite` |
+| `isLegacy` | 是否是兼容旧模板保留的类型名。设备改名后旧名仍在注册表里，但界面上标成「旧名」，新模板别用 |
 
 **元数据从哪来**：端口与点位取自实际构建出来的组件实例与引擎里已声明的点位，不另写一份描述；
 显示名、分类与参数范围由设备作者登记（`DeviceTypeSpec`），但不重复写。

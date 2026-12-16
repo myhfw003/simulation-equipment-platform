@@ -171,8 +171,12 @@ public static partial class GreenhouseTemplate
             ],
         });
 
-        builder.Register("IrrigationValve", (_, component) => new IrrigationValve { Id = component.Id },
-            new DeviceTypeSpec { DisplayName = "灌溉阀", Category = "执行器" });
+        // 喷淋阀：当前类型名。旧名 IrrigationValve 保留为兼容别名——
+        // 已保存的模板与已发布的课次快照里存的是旧名字，不认会让它们立刻构建失败。
+        builder.Register("SprayValve", (_, component) => new SprayValve { Id = component.Id },
+            new DeviceTypeSpec { DisplayName = "喷淋阀", Category = "执行器" });
+        builder.Register("IrrigationValve", (_, component) => new SprayValve { Id = component.Id },
+            new DeviceTypeSpec { DisplayName = "喷淋阀（旧类型名）", Category = "执行器", IsLegacy = true });
 
         builder.Register("GrowLight", (template, component) => new GrowLight
         {
@@ -212,7 +216,7 @@ public static partial class GreenhouseTemplate
             new ComponentTemplate { Id = "fan", Type = "Fan", Parameters = { ["rampSeconds"] = 5.0 } },
             new ComponentTemplate { Id = "heater", Type = "Heater", Parameters = { ["rampSeconds"] = 10.0, ["ratedPower"] = 800 } },
             new ComponentTemplate { Id = "shade", Type = "Shade", Parameters = { ["travelSeconds"] = 30.0 } },
-            new ComponentTemplate { Id = "valve", Type = "IrrigationValve" },
+            new ComponentTemplate { Id = "valve", Type = "SprayValve" },
             new ComponentTemplate { Id = "lamp", Type = "GrowLight" },
             new ComponentTemplate { Id = "lux", Type = "LightSensor" },
             new ComponentTemplate { Id = "co2", Type = "Co2Sensor" },

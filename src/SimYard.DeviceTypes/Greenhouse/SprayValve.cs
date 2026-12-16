@@ -4,7 +4,11 @@ using SimYard.Core.Components;
 namespace SimYard.DeviceTypes.Greenhouse;
 
 /// <summary>喷淋阀。开到位立即生效。</summary>
-public sealed class IrrigationValve : IComponent
+/// <remarks>
+/// 场景模板里的类型名是 <c>SprayValve</c>。旧模板里的 <c>IrrigationValve</c>
+/// 仍能构建（兼容别名），但设备目录只列当前类型名。
+/// </remarks>
+public sealed class SprayValve : IComponent
 {
     private IComponentContext _context = null!;
 

@@ -61,11 +61,31 @@ public sealed class DeviceTypeDescriptorTests
     }
 
     [Fact]
+    public void 设备改名后旧类型名仍能构建_但标为旧名()
+    {
+        IReadOnlyList<DeviceTypeDescriptor> types = GreenhouseTemplate.CreateBuilder().DescribeTypes();
+
+        DeviceTypeDescriptor current = Assert.Single(types, item => item.Type == "SprayValve");
+        Assert.Equal("喷淋阀", current.DisplayName);
+        Assert.False(current.IsLegacy);
+
+        DeviceTypeDescriptor legacy = Assert.Single(types, item => item.Type == "IrrigationValve");
+        Assert.True(legacy.IsLegacy);
+
+        // 已保存的模板里存的是旧类型名，改名不能让它构建失败。
+        SceneTemplate template = GreenhouseTemplate.CreateDefault();
+        int valveIndex = template.Components.FindIndex(item => item.Id == "valve");
+        template.Components[valveIndex] = new ComponentTemplate { Id = "valve", Type = "IrrigationValve" };
+        BuiltScene scene = GreenhouseTemplate.CreateBuilder().Build(template);
+        Assert.Contains(scene.Engine.Components, item => item.Id == "valve");
+    }
+
+    [Fact]
     public void 参数没有声明范围时上下限为空()
     {
         IReadOnlyList<DeviceTypeDescriptor> types = GreenhouseTemplate.CreateBuilder().DescribeTypes();
 
-        DeviceTypeDescriptor valve = Assert.Single(types, item => item.Type == "IrrigationValve");
+        DeviceTypeDescriptor valve = Assert.Single(types, item => item.Type == "SprayValve");
         Assert.Empty(valve.Parameters);
 
         DeviceTypeDescriptor probe = Assert.Single(types, item => item.Type == "TemperatureProbe");
