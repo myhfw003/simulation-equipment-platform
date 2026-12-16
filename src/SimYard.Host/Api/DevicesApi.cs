@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore.Storage;
+using SimYard.Core;
 using SimYard.Host.Contracts;
 using SimYard.Host.Devices;
 using SimYard.Storage;
@@ -23,6 +24,8 @@ public static class DevicesApi
         var group = app.MapGroup("/api/devices");
 
         group.MapGet("/", ListAsync);
+        // 设备类型目录：端口、点位、参数、校准入口与接线端子。场景与设备库据此渲染。
+        group.MapGet("/types", ListDeviceTypes);
         group.MapPost("/", CreateOneAsync);
         group.MapPost("/batch", CreateBatchAsync);
         group.MapPost("/{id:int}/clone", CloneAsync);
@@ -50,6 +53,20 @@ public static class DevicesApi
         recipes.MapPost("/", SaveRecipeAsync);
         recipes.MapPut("/{id:int}", SaveRecipeAsync);
         recipes.MapDelete("/{id:int}", DeleteRecipeAsync);
+    }
+
+    /// <summary>列出设备类型元数据：端口、点位与可调参数。</summary>
+    private static IResult ListDeviceTypes(
+        HttpContext context,
+        IReadOnlyList<DeviceTypeDescriptor> types)
+    {
+        if (CurrentUserResolver.Resolve(context) is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(types);
     }
 
     /// <summary>列出设备实例。</summary>

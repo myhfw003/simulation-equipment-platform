@@ -131,7 +131,11 @@ export type DeviceBatchItem = { type: string; count: number; parameters?: Record
 /** 学生名单里的一项。 */
 export type DeviceStudent = { userName: string; displayName: string };
 /** 场景里的一种设备。 */
-export type SceneDeviceItem = { type: string; count: number; parameters?: Record<string, number> };
+export type SceneDeviceItem = {
+  type: string; count: number; parameters?: Record<string, number>;
+  // 来源：Generated 现场生成，Stock 取自设备库存并继承其个体特征。
+  source?: string;
+};
 /** 场景：过程底座加若干种设备，各有不同数量。 */
 export type Scene = {
   id: number; name: string; description: string; ownerId: string;
@@ -290,7 +294,7 @@ export function createApi(expire: () => void) {
     writeTag: (id: string, componentId: string, tagName: string, value: number) =>
       send(run(id) + '/tags/' + encodeURIComponent(componentId) + '/' + encodeURIComponent(tagName) + '/write', 'POST', { value })
         .then(json<SnapshotTag>),
-    deviceTypes: () => send('/component-types').then(json<DeviceType[]>),
+    deviceTypes: () => send('/devices/types').then(json<DeviceType[]>),
     // 设备库：库存里的设备实例。
     deviceInstances: (query: { type?: string; state?: string; skip?: number; take?: number } = {}) => {
       const search = new URLSearchParams();

@@ -1,13 +1,27 @@
 namespace SimYard.Host.Contracts;
 
+/// <summary>场景里设备的来源。</summary>
+public static class SceneDeviceSource
+{
+    /// <summary>现场生成：按类型派生校准偏差与噪声种子，每台都不一样。</summary>
+    public const string Generated = "Generated";
+
+    /// <summary>取自库存：复制设备库里的母本，继承它的校准偏差与噪声种子。</summary>
+    public const string Stock = "Stock";
+}
+
 /// <summary>场景里的一种设备。</summary>
 /// <param name="Type">设备类型名。</param>
 /// <param name="Count">这一种有多少台。</param>
 /// <param name="Parameters">参数覆盖，应用于这一种的全部设备。</param>
+/// <param name="Source">
+/// 设备来源：<c>Generated</c> 现场按类型生成，<c>Stock</c> 取自设备库存并继承其个体特征。
+/// </param>
 public sealed record SceneDeviceItemDto(
     string Type,
     int Count,
-    IReadOnlyDictionary<string, double>? Parameters = null);
+    IReadOnlyDictionary<string, double>? Parameters = null,
+    string Source = SceneDeviceSource.Generated);
 
 /// <summary>一个场景。过程底座加若干种设备，各有不同数量。</summary>
 /// <param name="Id">场景 Id。</param>

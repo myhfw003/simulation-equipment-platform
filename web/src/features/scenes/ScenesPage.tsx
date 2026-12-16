@@ -4,11 +4,17 @@ import { useAuth } from '../../app/auth';
 import { Loading, useAction, useLoad } from '../../components/common/feedback';
 import type { DeviceType, Scene, SceneDeviceItem } from '../../lib/api';
 
-/** 清单里的一行：一种设备，有几台。 */
+/** 清单里的一行：一种设备，有几台，从哪儿来。 */
 interface Draft {
   type: string;
   count: number;
+  source: string;
 }
+
+const SOURCE_LABEL: Record<string, string> = {
+  Generated: '现场生成',
+  Stock: '取自库存',
+};
 
 /** 设备清单的可编辑表格。加行、改数量、删行。 */
 function ManifestEditor({ types, draft, onChange }: {
@@ -36,12 +42,17 @@ function ManifestEditor({ types, draft, onChange }: {
             aria-label="数量"
             onChange={event => update(index, { count: Number(event.target.value) })} />
         </label>
+        <select value={item.source} aria-label="设备来源"
+          onChange={event => update(index, { source: event.target.value })}>
+          <option value="Generated">现场生成</option>
+          <option value="Stock">取自库存</option>
+        </select>
         <button className="plain" onClick={() => onChange(draft.filter((_, position) => position !== index))}>
           去掉这一种
         </button>
       </div>)}
     <div className="buttons">
-      <button onClick={() => onChange([...draft, { type: '', count: 1 }])}>加一种设备</button>
+      <button onClick={() => onChange([...draft, { type: '', count: 1, source: 'Generated' }])}>加一种设备</button>
       {draft.length === 0 && <small className="muted">场景里至少要有一种设备。</small>}
     </div>
   </div>;
@@ -68,6 +79,7 @@ function SceneCard({ scene, types, onOpen }: {
         <li key={item.type}>
           <strong>{name(item.type)}</strong>
           <span className="muted">× {item.count}</span>
+          <small className="muted">{SOURCE_LABEL[item.source ?? 'Generated'] ?? item.source}</small>
         </li>)}
     </ul>
     <div className="buttons">
@@ -108,7 +120,7 @@ export function ScenesPage() {
     setEditing(true);
     setName('');
     setDescription('');
-    setDraft([{ type: '', count: 1 }]);
+    setDraft([{ type: '', count: 1, source: 'Generated' }]);
   }
 
   function startEdit(scene: Scene) {
@@ -116,14 +128,16 @@ export function ScenesPage() {
     setEditing(true);
     setName(scene.name);
     setDescription(scene.description);
-    setDraft(scene.devices.map(item => ({ type: item.type, count: item.count })));
+    setDraft(scene.devices.map(item => ({
+      type: item.type, count: item.count, source: item.source ?? 'Generated',
+    })));
   }
 
   async function save() {
     if (!name.trim()) throw new Error('场景要有名字。');
     const devices: SceneDeviceItem[] = draft
       .filter(item => item.type && item.count > 0)
-      .map(item => ({ type: item.type, count: item.count }));
+      .map(item => ({ type: item.type, count: item.count, source: item.source ?? 'Generated' }));
     if (!devices.length) throw new Error('场景里至少要有一种设备。');
     await api.saveScene({ name, description, devices }, editingId || undefined);
     setEditing(false);

@@ -147,12 +147,30 @@ public sealed class SceneService(
 
         IReadOnlyList<SceneDeviceItemDto> manifest = DeserializeItems(scene.DevicesJson);
 
-        // 设备按清单生成：每台有自己的序列号、校准偏差与噪声种子。
-        List<DeviceBatchItem> batch = manifest
-            .Select(item => new DeviceBatchItem(item.Type, item.Count, item.Parameters))
-            .ToList();
-        IReadOnlyList<DeviceInstanceRow> created = await library.CreateBatchAsync(
-            ownerId, batch, cancellationToken: cancellationToken);
+        // 设备按清单生成：现场生成的按类型派生个体特征，取自库存的照抄母本的个体特征。
+        List<DeviceInstanceRow> created = [];
+        foreach (SceneDeviceItemDto item in manifest)
+        {
+            try
+            {
+                if (item.Source == SceneDeviceSource.Stock)
+                {
+                    created.AddRange(await library.CreateFromStockAsync(
+                        ownerId, item.Type, item.Count, cancellationToken));
+                    continue;
+                }
+
+                created.AddRange(await library.CreateBatchAsync(
+                    ownerId,
+                    [new DeviceBatchItem(item.Type, item.Count, item.Parameters)],
+                    cancellationToken: cancellationToken));
+            }
+            catch (DeviceLibraryException error)
+            {
+                // 缺货、类型不对这类问题要说得让人能改，而不是甩一个内部异常。
+                throw new SceneException(error.Message);
+            }
+        }
         await devices.MarkStateAsync(
             created.Select(row => row.Id).ToList(),
             DeviceInstanceState.Assigned,

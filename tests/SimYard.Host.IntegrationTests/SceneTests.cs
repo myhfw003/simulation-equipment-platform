@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using SimYard.Host.Contracts;
 
 namespace SimYard.Host.IntegrationTests;
@@ -40,7 +41,7 @@ public sealed class SceneTests : IClassFixture<TestHostFactory>
     [Fact]
     public async Task 展开场景会按清单生成设备_每台有自己的序列号()
     {
-        using HttpClient user = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        using HttpClient user = await NewUserAsync("展开甲");
         SceneDto scene = await CreateSceneAsync(user, "展开用场景", [
             new SceneDeviceItemDto("TempHumiditySensor", 3),
         ]);
@@ -61,7 +62,7 @@ public sealed class SceneTests : IClassFixture<TestHostFactory>
     [Fact]
     public async Task 展开后的点表地址连续_站号是1()
     {
-        using HttpClient user = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        using HttpClient user = await NewUserAsync("点表甲");
         SceneDto scene = await CreateSceneAsync(user, "点表用场景", [
             new SceneDeviceItemDto("TempHumiditySensor", 2),
         ]);
@@ -128,6 +129,72 @@ public sealed class SceneTests : IClassFixture<TestHostFactory>
 
         using HttpResponseMessage noName = await user.PostAsJsonAsync("/api/scenes", new SceneSaveRequest("  "));
         Assert.Equal(HttpStatusCode.BadRequest, noName.StatusCode);
+    }
+
+    [Fact]
+    public async Task 取自库存的设备继承母本的个体特征_但序列号是新的()
+    {
+        // 母本：教师在设备库里造好并调过，个体特征记在它身上。
+        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        using HttpResponseMessage batch = await teacher.PostAsJsonAsync(
+            "/api/devices/batch",
+            new DeviceBatchRequest("库存母本", [new DeviceBatchItemDto("TempHumiditySensor", 1)]));
+        List<DeviceSummary>? stock = await batch.Content.ReadFromJsonAsync<List<DeviceSummary>>();
+        Assert.NotNull(stock);
+        DeviceSummary original = Assert.Single(stock);
+
+        using HttpClient user = await NewUserAsync("库存甲");
+        SceneDto scene = await CreateSceneAsync(user, "取自库存的场景", [
+            new SceneDeviceItemDto("TempHumiditySensor", 1, null, SceneDeviceSource.Stock),
+        ]);
+
+        using HttpResponseMessage response = await user.PostAsJsonAsync(
+            $"/api/scenes/{scene.Id}/instances", new InstantiateSceneRequest("库存副本"));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        SceneInstanceDto? instance = await response.Content.ReadFromJsonAsync<SceneInstanceDto>();
+        Assert.NotNull(instance);
+        SceneInstanceDeviceDto device = Assert.Single(instance.Devices);
+
+        // 序列号是资产身份：副本要占新的号，不能和母本重号。
+        Assert.NotEqual(original.SerialNumber, device.SerialNumber);
+
+        // 个体特征照抄母本：校准偏差与噪声种子都继承过来。
+        using HttpResponseMessage list = await user.GetAsync("/api/devices?type=TempHumiditySensor&take=500");
+        using JsonDocument page = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        List<DeviceSummary> all = page.RootElement.GetProperty("items")
+            .Deserialize<List<DeviceSummary>>(new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? [];
+        DeviceSummary copy = all.First(item => item.SerialNumber == device.SerialNumber);
+        Assert.Equal(original.Calibration, copy.Calibration);
+        Assert.Equal(original.Seed, copy.Seed);
+        Assert.Equal(original.Model, copy.Model);
+    }
+
+    [Fact]
+    public async Task 库存不够时明确报错_不给出半套设备()
+    {
+        using HttpClient user = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+
+        SceneDto scene = await CreateSceneAsync(user, "缺货的场景", [
+            new SceneDeviceItemDto("LightSensor", 3, null, SceneDeviceSource.Stock),
+        ]);
+
+        using HttpResponseMessage response = await user.PostAsJsonAsync(
+            $"/api/scenes/{scene.Id}/instances", new InstantiateSceneRequest("缺货实例"));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("只有 0 台", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // 一台都不该留下：缺货就不给实例。
+        using HttpResponseMessage instances = await user.GetAsync("/api/scene-instances");
+        List<SceneInstanceDto>? list = await instances.Content.ReadFromJsonAsync<List<SceneInstanceDto>>();
+        Assert.NotNull(list);
+        Assert.DoesNotContain(list, item => item.Name == "缺货实例");
+    }
+
+    /// <summary>开一个属于这个用例的账号。实例配额按人算，不能都挤在同一个账号上。</summary>
+    private async Task<HttpClient> NewUserAsync(string displayName)
+    {
+        string userName = await _factory.ImportStudentAsync(displayName);
+        return await _factory.LoginAsync(userName, "student123");
     }
 
     private static async Task<SceneDto> CreateSceneAsync(

@@ -183,6 +183,94 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
         return rows;
     }
 
+    /// <summary>
+    /// 按库存母本复制一批设备：继承个体特征（校准偏差与噪声种子），换新的序列号。
+    /// </summary>
+    /// <remarks>
+    /// 场景清单可以写「取自库存」。教师在设备库里把一批设备调到满意的状态（校准偏差、
+    /// 噪声种子、参数），场景引用它们，展开出来的实例就带着这些个体特征。
+    /// 母本保持可用，场景可以反复展开；序列号是资产身份，副本要占新的号。
+    /// </remarks>
+    /// <param name="ownerId">副本的归属账号。</param>
+    /// <param name="type">设备类型名。</param>
+    /// <param name="count">要复制几台。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    public async Task<IReadOnlyList<DeviceInstanceRow>> CreateFromStockAsync(
+        string ownerId,
+        string type,
+        int count,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
+        if (count <= 0)
+        {
+            throw new DeviceLibraryException("数量必须是正整数。");
+        }
+
+        DeviceTypeDescriptor? descriptor = FindType(type);
+        if (descriptor is null)
+        {
+            throw new DeviceLibraryException($"未知的设备类型：{type}。");
+        }
+
+        IReadOnlyList<DeviceInstanceRow> stock = await repository.ListAvailableAsync(type, 500, cancellationToken);
+        if (stock.Count < count)
+        {
+            throw new DeviceLibraryException(
+                $"设备库里的{descriptor.DisplayName}只有 {stock.Count} 台，场景要 {count} 台。先去设备库补货。");
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        List<DeviceInstanceRow> rows = [];
+        Dictionary<DeviceInstanceRow, string> displayBases = [];
+
+        foreach (DeviceInstanceRow source in stock.Take(count))
+        {
+            var row = new DeviceInstanceRow
+            {
+                Type = source.Type,
+                DisplayName = source.DisplayName,
+                SerialNumber = $"pending-{Guid.NewGuid():N}",
+                Manufacturer = source.Manufacturer,
+                Model = source.Model,
+                // 个体特征照抄：校准偏差与噪声种子决定这台设备「像不像那一台」。
+                CalibrationJson = source.CalibrationJson,
+                Seed = source.Seed,
+                ParametersJson = source.ParametersJson,
+                RecipeId = source.RecipeId,
+                OwnerId = ownerId,
+                State = DeviceInstanceState.Available,
+                CreatedAt = now,
+            };
+            rows.Add(row);
+            displayBases[row] = source.DisplayName;
+        }
+
+        await using IDbContextTransaction transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            repository.AddRange(rows);
+            await repository.SaveChangesAsync(cancellationToken);
+
+            foreach (DeviceInstanceRow row in rows)
+            {
+                string serial = $"{SerialPrefix(row)}-{row.Id:D6}";
+                row.SerialNumber = serial;
+                row.DisplayName = $"{displayBases[row]} {serial}";
+            }
+
+            await repository.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
+
+        return rows;
+    }
+
     /// <summary>克隆一台设备：换序列号、换校准偏差、换噪声种子，其余照旧。</summary>
     /// <param name="id">被克隆的设备 Id。</param>
     /// <param name="ownerId">操作者账号 Id。</param>

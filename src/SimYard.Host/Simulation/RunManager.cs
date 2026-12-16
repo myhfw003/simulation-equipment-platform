@@ -56,7 +56,12 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         _clock = clock ?? TimeProvider.System;
     }
 
-    public int MaxRunsPerUser { get; init; } = 2;
+    /// <summary>每个用户同时能有多少个运行实例。</summary>
+    /// <remarks>
+    /// 课次那套“一个学生一个实例”的用法下，两个够用；改成场景与实例之后，
+    /// 一个使用者可能要同时开着几个场景做对比，放宽到五个。
+    /// </remarks>
+    public int MaxRunsPerUser { get; init; } = 5;
     public int MaxDurationMinutes { get; init; } = 240;
     public int ActivationTimeoutMinutes { get; init; } = 120;
     public int ActivationCheckSeconds { get; init; } = 30;

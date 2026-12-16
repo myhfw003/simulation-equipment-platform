@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using SimYard.Core;
 using SimYard.Host.Contracts;
 
 namespace SimYard.Host.IntegrationTests;
@@ -11,6 +12,26 @@ public sealed class DeviceLibraryTests : IClassFixture<TestHostFactory>
     private readonly TestHostFactory _factory;
 
     public DeviceLibraryTests(TestHostFactory factory) => _factory = factory;
+
+    [Fact]
+    public async Task 设备类型目录能取到_场景与设备库靠它渲染()
+    {
+        using HttpClient user = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+
+        using HttpResponseMessage response = await user.GetAsync("/api/devices/types");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        List<DeviceTypeDescriptor>? types = await response.Content.ReadFromJsonAsync<List<DeviceTypeDescriptor>>();
+        Assert.NotNull(types);
+        Assert.NotEmpty(types);
+
+        // 类型档案要带得齐：场景据此自动接线与排地址，缺一项就接不上。
+        DeviceTypeDescriptor probe = types.First(item => item.Type == "TempHumiditySensor");
+        Assert.NotEmpty(probe.Tags);
+        Assert.NotEmpty(probe.Wires);
+        Assert.NotEmpty(probe.Calibrations);
+        Assert.Equal("SimYard 虚拟仪表", probe.Manufacturer);
+        Assert.Equal("TH-202", probe.Model);
+    }
 
     [Fact]
     public async Task 批量创建设备按类型与数量展开_每台有唯一序列号和各自的校准偏差()
