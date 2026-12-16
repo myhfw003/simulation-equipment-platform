@@ -70,8 +70,10 @@ internal sealed class SimulationRunner(SimulationEngine engine, TimeProvider? cl
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_ticksPerStep);
         // 先固定激活时刻，再让出启动线程；极小步长可能一直需要追帧。
-        await Task.Yield();
+        // 顺序不能反：基准定在让出之后，就成了「续体恰好被调度的那一刻」。
+        // 激活与计时之间隔着的任何时间都会被整段吞掉，仿真停在起点永远不动。
         Interlocked.Exchange(ref _speedBaseTimestamp, _clock.GetTimestamp());
+        await Task.Yield();
         Queue<SimulationEvent>? events = record is null ? null : new();
         if (events is not null)
         {
