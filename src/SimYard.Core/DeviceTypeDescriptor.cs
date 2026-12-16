@@ -19,7 +19,13 @@ public sealed record DeviceTypeDescriptor(
     string Category,
     IReadOnlyList<DevicePortDescriptor> Ports,
     IReadOnlyList<DeviceTagDescriptor> Tags,
-    IReadOnlyList<DeviceParameterDescriptor> Parameters);
+    IReadOnlyList<DeviceParameterDescriptor> Parameters,
+    string Manufacturer = "",
+    string Model = "")
+{
+    /// <summary>校准入口。空集合的默认值不能写成位置参数：<c>[]</c> 不是编译期常量。</summary>
+    public IReadOnlyList<DeviceCalibrationDescriptor> Calibrations { get; init; } = [];
+}
 
 /// <summary>设备的一个端口。</summary>
 /// <param name="Name">端口名。</param>

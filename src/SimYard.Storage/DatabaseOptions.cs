@@ -67,6 +67,7 @@ public static class StorageServiceCollectionExtensions
 
         services.AddScoped<AccountService>();
         services.AddScoped<SceneTemplateService>();
+        services.AddScoped<DeviceRepository>();
         services.AddScoped<LessonPublicationService>();
         services.AddScoped<ExperimentLedger>();
         services.AddScoped<AuditService>();

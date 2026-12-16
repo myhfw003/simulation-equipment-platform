@@ -1,0 +1,288 @@
+using Microsoft.EntityFrameworkCore;
+
+namespace SimYard.Storage;
+
+/// <summary>设备实例的状态。</summary>
+public static class DeviceInstanceState
+{
+    /// <summary>可派发。设备躺在库存里，还没分给任何人。</summary>
+    public const string Available = "Available";
+
+    /// <summary>已派发。已随某个运行实例发放，副本随实例存续。</summary>
+    public const string Assigned = "Assigned";
+
+    /// <summary>已退役。软删除：已派发的副本仍引用着它，物理删除会留下悬空引用。</summary>
+    public const string Retired = "Retired";
+}
+
+/// <summary>
+/// 设备实例。平台库存里的一台具体设备，有序列号与校准系数。
+/// </summary>
+/// <remarks>
+/// 母本不绑定协议接入信息：协议接入是运行期的事，派发到某个运行实例时才分配站号。
+/// </remarks>
+public sealed class DeviceInstanceRow
+{
+    /// <summary>主键。</summary>
+    public int Id { get; set; }
+
+    /// <summary>类型名，对应场景构建器注册的类型。</summary>
+    public required string Type { get; set; }
+
+    /// <summary>显示名，如「温湿度变送器-07」。</summary>
+    public required string DisplayName { get; set; }
+
+    /// <summary>序列号，全局唯一。</summary>
+    public required string SerialNumber { get; set; }
+
+    /// <summary>厂商。类型档案里给的，创建时抄一份，改类型不影响存量设备。</summary>
+    public string Manufacturer { get; set; } = string.Empty;
+
+    /// <summary>型号。同上。</summary>
+    public string Model { get; set; } = string.Empty;
+
+    /// <summary>校准偏差，按点位名存 JSON：<c>{"temperature": 0.15}</c>。</summary>
+    public string CalibrationJson { get; set; } = "{}";
+
+    /// <summary>随机种子。决定噪声序列，个体差异的第二来源。</summary>
+    public long Seed { get; set; }
+
+    /// <summary>组件参数覆盖 JSON。实例化时与类型默认值合并。</summary>
+    public string ParametersJson { get; set; } = "{}";
+
+    /// <summary>空间位置 x，Unity 数字孪生用，单位米。</summary>
+    public double? PositionX { get; set; }
+
+    /// <summary>空间位置 y。</summary>
+    public double? PositionY { get; set; }
+
+    /// <summary>空间位置 z。</summary>
+    public double? PositionZ { get; set; }
+
+    /// <summary>来源配方 Id。手工创建的设备为 null。</summary>
+    public int? RecipeId { get; set; }
+
+    /// <summary>创建者（教师或管理员账号 Id）。</summary>
+    public required string OwnerId { get; set; }
+
+    /// <summary>状态，取值见 <see cref="DeviceInstanceState"/>。</summary>
+    public string State { get; set; } = DeviceInstanceState.Available;
+
+    /// <summary>创建时间。</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>设备配方。「类型 × 数量」的批量定义，用于一次性生成多个设备实例。</summary>
+public sealed class DeviceRecipeRow
+{
+    /// <summary>主键。</summary>
+    public int Id { get; set; }
+
+    /// <summary>配方名称。</summary>
+    public required string Name { get; set; }
+
+    /// <summary>创建者。</summary>
+    public required string OwnerId { get; set; }
+
+    /// <summary>配方项 JSON，结构见 <see cref="DeviceRecipeItem"/>。</summary>
+    public required string ItemsJson { get; set; }
+
+    /// <summary>创建时间。</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>最后修改时间。</summary>
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>配方里的一项。</summary>
+/// <param name="Type">设备类型名。</param>
+/// <param name="Count">数量。</param>
+/// <param name="Parameters">该类型的参数覆盖，应用于这一批的全部设备。</param>
+public sealed record DeviceRecipeItem(
+    string Type,
+    int Count,
+    IReadOnlyDictionary<string, double>? Parameters = null);
+
+/// <summary>设备实例与配方的持久化。只做存取，不含设备类型的知识。</summary>
+/// <remarks>
+/// 展开配方、派生序列号与校准这些规则依赖设备类型目录，而类型目录在场景层。
+/// 因此这一层只提供存取，规则由宿主侧的设备库服务承担。
+/// </remarks>
+public sealed class DeviceRepository(AppDbContext database)
+{
+    /// <summary>列出设备实例。</summary>
+    /// <param name="type">按类型过滤，null 表示不限。</param>
+    /// <param name="state">按状态过滤，null 表示不限。</param>
+    /// <param name="skip">跳过的条数。</param>
+    /// <param name="take">取多少条，上限 500。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    public async Task<IReadOnlyList<DeviceInstanceRow>> ListAsync(
+        string? type = null,
+        string? state = null,
+        int skip = 0,
+        int take = 100,
+        CancellationToken cancellationToken = default)
+    {
+        IQueryable<DeviceInstanceRow> query = database.Devices.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(type))
+        {
+            query = query.Where(item => item.Type == type);
+        }
+
+        if (!string.IsNullOrWhiteSpace(state))
+        {
+            query = query.Where(item => item.State == state);
+        }
+
+        return await query
+            .OrderBy(item => item.Id)
+            .Skip(Math.Max(0, skip))
+            .Take(Math.Clamp(take, 1, 500))
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>统计设备实例数量，用于分页。</summary>
+    public async Task<int> CountAsync(string? type = null, string? state = null, CancellationToken cancellationToken = default)
+    {
+        IQueryable<DeviceInstanceRow> query = database.Devices.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(type))
+        {
+            query = query.Where(item => item.Type == type);
+        }
+
+        if (!string.IsNullOrWhiteSpace(state))
+        {
+            query = query.Where(item => item.State == state);
+        }
+
+        return await query.CountAsync(cancellationToken);
+    }
+
+    /// <summary>按 Id 查找。</summary>
+    public Task<DeviceInstanceRow?> FindAsync(int id, CancellationToken cancellationToken = default) =>
+        database.Devices.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+
+    /// <summary>按序列号查找。</summary>
+    public Task<DeviceInstanceRow?> FindBySerialNumberAsync(string serialNumber, CancellationToken cancellationToken = default) =>
+        database.Devices.FirstOrDefaultAsync(item => item.SerialNumber == serialNumber, cancellationToken);
+
+    /// <summary>列出待派发的设备（未退役）。</summary>
+    public async Task<IReadOnlyList<DeviceInstanceRow>> ListAvailableAsync(
+        string? type = null,
+        int take = 500,
+        CancellationToken cancellationToken = default) =>
+        await database.Devices
+            .AsNoTracking()
+            .Where(item => item.State == DeviceInstanceState.Available)
+            .Where(item => type == null || item.Type == type)
+            .OrderBy(item => item.Id)
+            .Take(Math.Clamp(take, 1, 500))
+            .ToListAsync(cancellationToken);
+
+    /// <summary>加入一批设备实例。不落库，由调用方决定何时 SaveChanges。</summary>
+    public void AddRange(IEnumerable<DeviceInstanceRow> rows) => database.Devices.AddRange(rows);
+
+    /// <summary>保存变更。</summary>
+    public Task SaveChangesAsync(CancellationToken cancellationToken = default) =>
+        database.SaveChangesAsync(cancellationToken);
+
+    /// <summary>退役设备。已退役或找不到都返回 false。</summary>
+    /// <param name="id">设备 Id。</param>
+    /// <param name="ownerId">操作者账号 Id。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    public async Task<bool> RetireAsync(int id, string ownerId, CancellationToken cancellationToken = default)
+    {
+        DeviceInstanceRow? row = await database.Devices.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (row is null || row.State == DeviceInstanceState.Retired)
+        {
+            return false;
+        }
+
+        row.State = DeviceInstanceState.Retired;
+        await database.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    /// <summary>更新一批设备的状态。</summary>
+    public async Task MarkStateAsync(
+        IReadOnlyCollection<int> ids,
+        string state,
+        CancellationToken cancellationToken = default)
+    {
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        await database.Devices
+            .Where(item => ids.Contains(item.Id))
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, state), cancellationToken);
+    }
+
+    /// <summary>列出配方。</summary>
+    public async Task<IReadOnlyList<DeviceRecipeRow>> ListRecipesAsync(CancellationToken cancellationToken = default) =>
+        await database.DeviceRecipes
+            .AsNoTracking()
+            .OrderBy(item => item.Name)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>按 Id 查找配方。</summary>
+    public Task<DeviceRecipeRow?> FindRecipeAsync(int id, CancellationToken cancellationToken = default) =>
+        database.DeviceRecipes.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+
+    /// <summary>新建配方。</summary>
+    public async Task<DeviceRecipeRow> CreateRecipeAsync(
+        string name,
+        string itemsJson,
+        string ownerId,
+        CancellationToken cancellationToken = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var row = new DeviceRecipeRow
+        {
+            Name = name,
+            ItemsJson = itemsJson,
+            OwnerId = ownerId,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+
+        database.DeviceRecipes.Add(row);
+        await database.SaveChangesAsync(cancellationToken);
+        return row;
+    }
+
+    /// <summary>更新配方。</summary>
+    public async Task<DeviceRecipeRow?> UpdateRecipeAsync(
+        int id,
+        string name,
+        string itemsJson,
+        CancellationToken cancellationToken = default)
+    {
+        DeviceRecipeRow? row = await database.DeviceRecipes.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (row is null)
+        {
+            return null;
+        }
+
+        row.Name = name;
+        row.ItemsJson = itemsJson;
+        row.UpdatedAt = DateTimeOffset.UtcNow;
+        await database.SaveChangesAsync(cancellationToken);
+        return row;
+    }
+
+    /// <summary>删除配方。已派发的设备不受影响：它们记的是配方 Id，删配方只删定义。</summary>
+    public async Task<bool> DeleteRecipeAsync(int id, CancellationToken cancellationToken = default)
+    {
+        DeviceRecipeRow? row = await database.DeviceRecipes.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (row is null)
+        {
+            return false;
+        }
+
+        database.DeviceRecipes.Remove(row);
+        await database.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+}

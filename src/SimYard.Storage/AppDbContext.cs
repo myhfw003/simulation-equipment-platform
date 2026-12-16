@@ -57,6 +57,12 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
     /// <summary>场景模板。</summary>
     public DbSet<SceneTemplateRecord> SceneTemplates => Set<SceneTemplateRecord>();
 
+    /// <summary>设备实例。平台库存里的具体设备。</summary>
+    public DbSet<DeviceInstanceRow> Devices => Set<DeviceInstanceRow>();
+
+    /// <summary>设备配方。「类型 × 数量」的批量定义。</summary>
+    public DbSet<DeviceRecipeRow> DeviceRecipes => Set<DeviceRecipeRow>();
+
     // 发布版本只通过 LessonPublicationService 追加和按归属读取，不向宿主暴露可修改的实体。
     internal DbSet<LessonPublicationRow> LessonPublications => Set<LessonPublicationRow>();
 
@@ -136,5 +142,31 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         audit.Property(item => item.Detail).HasMaxLength(512);
         audit.Property(item => item.IpAddress).HasMaxLength(64);
         audit.HasIndex(item => item.OccurredAt);
+
+        var device = modelBuilder.Entity<DeviceInstanceRow>();
+        device.ToTable("Devices");
+        device.HasKey(item => item.Id);
+        device.Property(item => item.Type).HasMaxLength(64);
+        device.Property(item => item.DisplayName).HasMaxLength(128);
+        device.Property(item => item.SerialNumber).HasMaxLength(64);
+        device.Property(item => item.Manufacturer).HasMaxLength(64);
+        device.Property(item => item.Model).HasMaxLength(64);
+        device.Property(item => item.CalibrationJson).HasColumnType("TEXT");
+        device.Property(item => item.ParametersJson).HasColumnType("TEXT");
+        device.Property(item => item.OwnerId).HasMaxLength(64);
+        device.Property(item => item.State).HasMaxLength(16);
+        // 序列号是设备的唯一身份，必须全局唯一：派发的副本、导出的点表都靠它认设备。
+        device.HasIndex(item => item.SerialNumber).IsUnique();
+        device.HasIndex(item => new { item.Type, item.State });
+        device.HasOne<DeviceRecipeRow>().WithMany()
+            .HasForeignKey(item => item.RecipeId).OnDelete(DeleteBehavior.SetNull);
+
+        var recipe = modelBuilder.Entity<DeviceRecipeRow>();
+        recipe.ToTable("DeviceRecipes");
+        recipe.HasKey(item => item.Id);
+        recipe.Property(item => item.Name).HasMaxLength(128);
+        recipe.Property(item => item.ItemsJson).HasColumnType("TEXT");
+        recipe.Property(item => item.OwnerId).HasMaxLength(64);
+        recipe.HasIndex(item => item.Name);
     }
 }

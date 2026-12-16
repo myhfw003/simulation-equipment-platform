@@ -77,7 +77,12 @@ public sealed class SceneBuilder
                 spec?.Category ?? "其他",
                 ProbePorts(type),
                 ProbeTags(type),
-                spec?.Parameters ?? []));
+                spec?.Parameters ?? [],
+                spec?.Manufacturer ?? string.Empty,
+                spec?.Model ?? string.Empty)
+            {
+                Calibrations = spec?.Calibrations ?? [],
+            });
         }
 
         return result;

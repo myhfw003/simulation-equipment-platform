@@ -14,6 +14,8 @@ public sealed class TemperatureHumiditySensor : IComponent
     private readonly double _sampleSeconds;
     private readonly double _temperatureNoise;
     private readonly double _humidityNoise;
+    private readonly double _temperatureCalibration;
+    private readonly double _humidityCalibration;
     private readonly DeterministicRandom _random;
 
     private IComponentContext _context = null!;
@@ -25,15 +27,21 @@ public sealed class TemperatureHumiditySensor : IComponent
     /// <param name="temperatureNoise">温度噪声标准差（℃）。</param>
     /// <param name="humidityNoise">湿度噪声标准差（%RH）。</param>
     /// <param name="seed">随机种子，保证可重放。</param>
+    /// <param name="temperatureCalibration">温度校准偏差（℃）。同型号个体之间有差别。</param>
+    /// <param name="humidityCalibration">湿度校准偏差（%RH）。</param>
     public TemperatureHumiditySensor(
         double sampleSeconds = 1.0,
         double temperatureNoise = 0.1,
         double humidityNoise = 0.5,
-        ulong seed = 20260101)
+        ulong seed = 20260101,
+        double temperatureCalibration = 0,
+        double humidityCalibration = 0)
     {
         _sampleSeconds = sampleSeconds;
         _temperatureNoise = temperatureNoise;
         _humidityNoise = humidityNoise;
+        _temperatureCalibration = temperatureCalibration;
+        _humidityCalibration = humidityCalibration;
         _random = new DeterministicRandom(seed);
     }
 
@@ -101,8 +109,8 @@ public sealed class TemperatureHumiditySensor : IComponent
             return;
         }
 
-        double temperature = sourceTemperature + _random.NextGaussian(_temperatureNoise);
-        double humidity = sourceHumidity + _random.NextGaussian(_humidityNoise);
+        double temperature = sourceTemperature + _temperatureCalibration + _random.NextGaussian(_temperatureNoise);
+        double humidity = sourceHumidity + _humidityCalibration + _random.NextGaussian(_humidityNoise);
 
         _context.WriteTag("temperature", Math.Clamp(temperature, -40, 80));
         _context.WriteTag("humidity", Math.Clamp(humidity, 0, 100));

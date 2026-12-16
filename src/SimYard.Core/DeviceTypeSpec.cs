@@ -20,12 +20,38 @@ public sealed class DeviceTypeSpec
     /// <summary>分类：传感器 / 执行器 / 过程 / 其他。界面按它分组。</summary>
     public string Category { get; init; } = "其他";
 
+    /// <summary>厂商。设备档案的一部分，空表示通用型设备。</summary>
+    public string Manufacturer { get; init; } = string.Empty;
+
+    /// <summary>型号。设备档案的一部分，空表示通用型设备。</summary>
+    public string Model { get; init; } = string.Empty;
+
     /// <summary>可调参数。顺序即界面上的顺序。</summary>
     public IReadOnlyList<DeviceParameterDescriptor> Parameters { get; init; } = [];
 
+    /// <summary>校准入口。顺序即界面上的顺序。</summary>
+    public IReadOnlyList<DeviceCalibrationDescriptor> Calibrations { get; init; } = [];
 }
 
-/// <summary>便捷构造参数描述。</summary>
+/// <summary>
+/// 设备类型的一个校准入口：一个可校准点位，以及承载校准偏差的组件参数。
+/// </summary>
+/// <remarks>
+/// 校准按点位分别声明，因为不同点位的单位不同：温度是 ℃，湿度是 %RH，光照是 lx。
+/// 用一个全局标量表达不了多量纲设备。
+/// <para>
+/// <see cref="StdDev"/> 与 <see cref="Limit"/> 描述「同型号个体之间的差异」：
+/// 每台设备的校准偏差从标准差为 <see cref="StdDev"/> 的正态分布中取，并截断到
+/// <see cref="Limit"/>。取值为 0 表示该类型不做个体差异。
+/// </para>
+/// </remarks>
+public sealed record DeviceCalibrationDescriptor(
+    string PointName,
+    string ParameterName,
+    string Unit,
+    double StdDev,
+    double Limit);
+
 /// <remarks>
 /// 参数值一律是数值：模板里的组件参数按数值存，界面、模板 JSON 与设备读取用的是同一份。
 /// 枚举参数的选项因此必须能写成数字（如 <c>["0", "1"]</c>），这样选项与参数值一一对应，

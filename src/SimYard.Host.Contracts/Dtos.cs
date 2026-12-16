@@ -392,3 +392,60 @@ public sealed record AuditPageDto(
 /// <summary>管理员重置口令的请求。</summary>
 /// <param name="NewPassword">新口令，至少 12 位。</param>
 public sealed record ResetPasswordRequest(string NewPassword);
+
+/// <summary>设备实例摘要。</summary>
+/// <param name="Id">设备 Id。</param>
+/// <param name="Type">设备类型名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="SerialNumber">序列号，全局唯一。</param>
+/// <param name="Manufacturer">厂商。</param>
+/// <param name="Model">型号。</param>
+/// <param name="State">状态：Available / Assigned / Retired。</param>
+/// <param name="OwnerId">创建者登录名。</param>
+/// <param name="Seed">噪声种子。</param>
+/// <param name="Calibration">逐点位的校准偏差。</param>
+/// <param name="CreatedAt">创建时间。</param>
+public sealed record DeviceSummary(
+    int Id,
+    string Type,
+    string DisplayName,
+    string SerialNumber,
+    string Manufacturer,
+    string Model,
+    string State,
+    string OwnerId,
+    long Seed,
+    IReadOnlyDictionary<string, double> Calibration,
+    DateTimeOffset CreatedAt);
+
+/// <summary>批量创建里的一项。</summary>
+/// <param name="Type">设备类型名。</param>
+/// <param name="Count">数量。</param>
+/// <param name="Parameters">该类型的参数覆盖，应用于这一项的全部设备。</param>
+public sealed record DeviceBatchItemDto(
+    string Type,
+    int Count,
+    IReadOnlyDictionary<string, double>? Parameters = null);
+
+/// <summary>批量创建设备的请求。</summary>
+/// <param name="Name">批次名称，留空则用类型名拼。</param>
+/// <param name="Items">批量项。</param>
+public sealed record DeviceBatchRequest(string? Name, IReadOnlyList<DeviceBatchItemDto> Items);
+
+/// <summary>设备配方摘要。</summary>
+/// <param name="Id">配方 Id。</param>
+/// <param name="Name">配方名称。</param>
+/// <param name="OwnerId">创建者登录名。</param>
+/// <param name="Items">配方项。</param>
+/// <param name="UpdatedAt">最后修改时间。</param>
+public sealed record DeviceRecipeSummary(
+    int Id,
+    string Name,
+    string OwnerId,
+    IReadOnlyList<DeviceBatchItemDto> Items,
+    DateTimeOffset UpdatedAt);
+
+/// <summary>保存配方的请求。</summary>
+/// <param name="Name">配方名称。</param>
+/// <param name="Items">配方项。</param>
+public sealed record DeviceRecipeRequest(string Name, IReadOnlyList<DeviceBatchItemDto> Items);

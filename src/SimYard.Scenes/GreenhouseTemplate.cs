@@ -32,6 +32,8 @@ public static partial class GreenhouseTemplate
             {
                 DisplayName = "温室过程",
                 Category = "过程",
+                Manufacturer = "",
+                Model = "",
                 Parameters =
                 [
                     DeviceParameter.Number("initialTemperature", "初始温度", 30, "℃", -40, 80),
@@ -46,6 +48,8 @@ public static partial class GreenhouseTemplate
         {
             DisplayName = "温度探头",
             Category = "传感器",
+            Manufacturer = "SimYard 虚拟仪表",
+            Model = "TS-101",
             Parameters =
             [
                 DeviceParameter.Number("sampleSeconds", "采样周期", 1, "s", 0.1),
@@ -57,25 +61,41 @@ public static partial class GreenhouseTemplate
                 DeviceParameter.Choice("exposeQualityPoint", "质量寄存器", ["0", "1"], 0,
                     "是否把质量做成独立数值点，好让寄存器客户端识别停测"),
             ],
+            // 同型号的探头之间有校准差异：设备库批量创建时按此派生个体偏差。
+            Calibrations =
+            [
+                new DeviceCalibrationDescriptor("temperature", "calibration", "℃", 0.2, 1.0),
+            ],
         });
 
         builder.Register("TempHumiditySensor", (template, component) => new TemperatureHumiditySensor(
                 sampleSeconds: SamplePeriod(template, component),
                 temperatureNoise: Parameter(component, "temperatureNoise", 0.1),
                 humidityNoise: Parameter(component, "humidityNoise", 0.5),
-                seed: (ulong)Parameter(component, "seed", 20260101))
+                seed: (ulong)Parameter(component, "seed", 20260101),
+                temperatureCalibration: Parameter(component, "temperatureCalibration", 0),
+                humidityCalibration: Parameter(component, "humidityCalibration", 0))
             {
                 Id = component.Id,
             }, new DeviceTypeSpec
             {
                 DisplayName = "温湿度变送器",
                 Category = "传感器",
+                Manufacturer = "SimYard 虚拟仪表",
+                Model = "TH-202",
                 Parameters =
                 [
                     DeviceParameter.Number("sampleSeconds", "采样周期", 1, "s", 0.1),
                     DeviceParameter.Number("temperatureNoise", "温度噪声", 0.1, "℃", 0),
                     DeviceParameter.Number("humidityNoise", "湿度噪声", 0.5, "%RH", 0),
+                    DeviceParameter.Number("temperatureCalibration", "温度校准偏差", 0, "℃", -40, 40),
+                    DeviceParameter.Number("humidityCalibration", "湿度校准偏差", 0, "%RH", -100, 100),
                     DeviceParameter.Number("seed", "随机种子", 20260101, "", 1),
+                ],
+                Calibrations =
+                [
+                    new DeviceCalibrationDescriptor("temperature", "temperatureCalibration", "℃", 0.2, 1.0),
+                    new DeviceCalibrationDescriptor("humidity", "humidityCalibration", "%RH", 0.5, 2.0),
                 ],
             });
 
@@ -92,6 +112,8 @@ public static partial class GreenhouseTemplate
             {
                 DisplayName = "光照传感器",
                 Category = "传感器",
+                Manufacturer = "SimYard 虚拟仪表",
+                Model = "LS-301",
                 Parameters =
                 [
                     DeviceParameter.Number("sampleSeconds", "采样周期", 1, "s", 0.1),
@@ -117,6 +139,8 @@ public static partial class GreenhouseTemplate
             {
                 DisplayName = "二氧化碳传感器",
                 Category = "传感器",
+                Manufacturer = "SimYard 虚拟仪表",
+                Model = "CO2-410",
                 Parameters =
                 [
                     DeviceParameter.Number("sampleSeconds", "采样周期", 2, "s", 0.1),
@@ -136,6 +160,8 @@ public static partial class GreenhouseTemplate
         {
             DisplayName = "风机",
             Category = "执行器",
+            Manufacturer = "SimYard 虚拟仪表",
+            Model = "FN-501",
             Parameters =
             [
                 DeviceParameter.Number("rampSeconds", "转速爬升时间", 5, "s", 0.1),
@@ -151,6 +177,8 @@ public static partial class GreenhouseTemplate
         {
             DisplayName = "加热器",
             Category = "执行器",
+            Manufacturer = "SimYard 虚拟仪表",
+            Model = "HT-502",
             Parameters =
             [
                 DeviceParameter.Number("rampSeconds", "功率跟随时间", 10, "s", 0.1),
@@ -165,6 +193,8 @@ public static partial class GreenhouseTemplate
         {
             DisplayName = "遮阳帘",
             Category = "执行器",
+            Manufacturer = "SimYard 虚拟仪表",
+            Model = "SH-503",
             Parameters =
             [
                 DeviceParameter.Number("travelSeconds", "行程时间", 30, "s", 0.1),
@@ -172,7 +202,13 @@ public static partial class GreenhouseTemplate
         });
 
         builder.Register("SprayValve", (_, component) => new SprayValve { Id = component.Id },
-            new DeviceTypeSpec { DisplayName = "喷淋阀", Category = "执行器" });
+            new DeviceTypeSpec
+            {
+                DisplayName = "喷淋阀",
+                Category = "执行器",
+                Manufacturer = "SimYard 虚拟仪表",
+                Model = "SV-504",
+            });
 
         builder.Register("GrowLight", (template, component) => new GrowLight
         {
@@ -182,6 +218,8 @@ public static partial class GreenhouseTemplate
         {
             DisplayName = "补光灯",
             Category = "执行器",
+            Manufacturer = "SimYard 虚拟仪表",
+            Model = "GL-505",
             Parameters =
             [
                 DeviceParameter.Number("ratedPower", "额定功率", 65535, "W", 1),
