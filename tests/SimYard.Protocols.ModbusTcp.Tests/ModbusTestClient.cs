@@ -18,6 +18,27 @@ internal sealed class ModbusTestClient : IAsyncDisposable
         _stream = _client.GetStream();
     }
 
+    /// <summary>
+    /// 发送一帧 PDU 且不等待回包。
+    /// </summary>
+    /// <remarks>
+    /// 从站遇到不属于自己的站号会忽略这一帧，不回任何东西。
+    /// 要验证这种行为，就不能等回包——等下去只会等到超时。
+    /// </remarks>
+    public async Task SendWithoutReplyAsync(byte unitId, byte[] pdu, int timeoutMilliseconds = 2000)
+    {
+        var frame = new byte[7 + pdu.Length];
+        BinaryPrimitives.WriteUInt16BigEndian(frame, _transactionId++);
+        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(2), 0);
+        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(4), (ushort)(pdu.Length + 1));
+        frame[6] = unitId;
+        pdu.CopyTo(frame.AsSpan(7));
+
+        using var timeout = new CancellationTokenSource(timeoutMilliseconds);
+        await _stream.WriteAsync(frame, timeout.Token);
+        await _stream.FlushAsync(timeout.Token);
+    }
+
     /// <summary>发送一帧 PDU，返回响应 PDU（功能码 + 数据）。</summary>
     public async Task<byte[]> SendAsync(byte unitId, byte[] pdu, int timeoutMilliseconds = 2000)
     {

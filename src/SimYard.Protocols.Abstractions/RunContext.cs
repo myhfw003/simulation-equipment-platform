@@ -20,6 +20,15 @@ public sealed class RunContext
     /// <summary>Modbus 寄存器绑定。</summary>
     public IReadOnlyList<RegisterBinding> RegisterBindings { get; init; } = [];
 
+    /// <summary>
+    /// Modbus 接入分区。为空时从站按单一站号处理 <see cref="RegisterBindings"/> 里的全部绑定，
+    /// 与既有场景的行为一致。
+    /// </summary>
+    /// <remarks>
+    /// 有分区时，站点按请求里的站号路由到对应分区；分区里的地址空间互相独立。
+    /// </remarks>
+    public IReadOnlyList<ModbusPartition> ModbusPartitions { get; init; } = [];
+
     /// <summary>MQTT 设备绑定。</summary>
     public IReadOnlyList<MqttBinding> MqttBindings { get; init; } = [];
 
