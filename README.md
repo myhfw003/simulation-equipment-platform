@@ -234,6 +234,35 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 
 原生跨机访问需显式设置 Web、两个协议的监听地址和学生可达的 `PublicHost`。上线前还要落实持久目录、服务托管、访问控制、传输保护和备份。分别检查 `/healthz`、首页和静态资源、学生机取得的地址及协议连接，再按[首课验收单](docs/10-首课实训.md#教师与维护者验收单)验证发课到停止的全过程。
 
+### 局域网内让学生机连上来
+
+要让同一局域网的浏览器和学生程序连上开发版，有两条路，**只有一条能完整跑通**：
+
+| 方式 | 浏览器访问 | 学生程序接 Modbus | 说明 |
+| --- | --- | --- | --- |
+| **发布版**（`dotnet publish` + `cp -R web/dist/. "$out/wwwroot/"`） | 可用 | 可用 | 浏览器直接连 Host，激活时记录到的源 IP 就是学生机的地址 |
+| 开发服务器（`npm run dev`） | 可用 | **不可用** | 见下 |
+
+开发服务器不能用于跨机采集：Vite 把 `/api` 代理到 `127.0.0.1:8080`，Host 看到的源 IP 是回环地址，
+于是**激活时被绑定的 `AllowedIp` 变成 `127.0.0.1`**（Modbus 从站只放行激活时记录的源 IP）。
+学生机自己的程序连过来会被拒——TCP 连得上，一个字节也不回。这不是配置没调对，是代理改写了来源。
+
+要在开发版上跨机联调，用发布版方式启动：
+
+```bash
+export ASPNETCORE_URLS="http://0.0.0.0:8080"
+export Modbus__BindAddress=0.0.0.0 Mqtt__BindAddress=0.0.0.0
+export SimYard__PublicHost=172.16.90.247   # 学生机可达的地址
+dotnet run --project src/SimYard.Host --no-launch-profile
+```
+
+三点注意：
+
+- `SimYard:PublicHost` 是**返回给学生**的地址，不是监听地址。学生机拿到的是它能连上的那个 IP。
+- `Modbus:BindAddress` / `Mqtt:BindAddress` 默认 `127.0.0.1`，不改就只有本机能连。
+- Modbus 从站按**激活时的源 IP** 放行。同一个学生机激活并采集才能过；换一台机器换 IP 就被拒。
+  MQTT 不按 IP 限制，只认凭据。
+
 ## 参与开发
 
 见 [CONTRIBUTING.md](CONTRIBUTING.md)。温室是示例，不限定设备种类。已有设备可用模板组合；新行为需实现 `IComponent` 并在宿主使用的场景构建器中注册工厂，详见[设备扩展](docs/11-温室采集验收.md#从已有点位到新设备)。
