@@ -29,7 +29,6 @@ public sealed class SceneTypeRenameTests : IClassFixture<TestHostFactory>
         string json = JsonSerializer.Serialize(template, SceneTemplateSerializer.Options);
 
         int templateId;
-        int lessonId;
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
             AppDbContext database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -45,27 +44,15 @@ public sealed class SceneTypeRenameTests : IClassFixture<TestHostFactory>
             };
             database.SceneTemplates.Add(record);
 
-            UserAccount owner = await database.Users.SingleAsync(user => user.UserName == "admin");
-            LessonPublicationRow lesson = new()
-            {
-                OwnerAccountId = owner.Id,
-                Title = "改名前的课次",
-                Instructions = string.Empty,
-                SnapshotJson = json,
-                SnapshotHash = LessonPublicationService.HashSnapshot(json),
-                PublishedAt = DateTimeOffset.UtcNow,
-            };
-            database.LessonPublications.Add(lesson);
             await database.SaveChangesAsync();
             templateId = record.Id;
-            lessonId = lesson.Id;
         }
 
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
             SceneTypeRenameService service = scope.ServiceProvider.GetRequiredService<SceneTypeRenameService>();
             int changed = await service.ApplyAsync(GreenhouseTemplate.TypeRenames);
-            Assert.Equal(2, changed);
+            Assert.Equal(1, changed);
         }
 
         // 模板：旧名换成新名，改完能构建。
@@ -82,16 +69,6 @@ public sealed class SceneTypeRenameTests : IClassFixture<TestHostFactory>
             // 改完的模板构建得起来：这正是订正要保证的事。
             BuiltScene scene = GreenhouseTemplate.CreateBuilder().Build(fixedTemplate);
             Assert.Contains(scene.Engine.Components, component => component.Id == "valve");
-        }
-
-        // 课次：快照与摘要一起改，否则读课次会因摘要不一致而报错。
-        await using (var scope = _factory.Services.CreateAsyncScope())
-        {
-            AppDbContext database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            LessonPublicationRow lesson = await database.Set<LessonPublicationRow>()
-                .SingleAsync(item => item.Id == lessonId);
-            Assert.DoesNotContain("IrrigationValve", lesson.SnapshotJson);
-            Assert.Equal(LessonPublicationService.HashSnapshot(lesson.SnapshotJson), lesson.SnapshotHash);
         }
 
         // 幂等：再跑一次不动任何东西。

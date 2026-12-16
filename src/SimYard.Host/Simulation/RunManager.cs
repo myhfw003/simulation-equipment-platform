@@ -7,6 +7,9 @@ using SimYard.Storage;
 
 namespace SimYard.Host.Simulation;
 
+/// <summary>实例层面的冲突：配额、端口池、状态机等。消息是给人看的。</summary>
+internal sealed class RunConflictException(string message) : InvalidOperationException(message);
+
 /// <summary>停止运行实例的结果。</summary>
 public enum StopOutcome
 {
@@ -89,7 +92,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         string name,
         SceneTemplate template,
         CancellationToken cancellationToken = default) =>
-        StartNewAsync(ownerId, name, template, null, [], [], cancellationToken);
+        StartNewAsync(ownerId, name, template, [], [], cancellationToken);
 
     /// <summary>
     /// 创建带设备组的运行实例。
@@ -111,13 +114,12 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         IReadOnlyList<ModbusPartition> partitions,
         IReadOnlyList<RunDeviceGroup>? deviceGroups = null,
         CancellationToken cancellationToken = default) =>
-        StartNewAsync(ownerId, name, template, null, partitions, deviceGroups ?? [], cancellationToken);
+        StartNewAsync(ownerId, name, template, partitions, deviceGroups ?? [], cancellationToken);
 
     private async Task<RunInstance> StartNewAsync(
         string ownerId,
         string name,
         SceneTemplate template,
-        LessonPublication? lesson,
         IReadOnlyList<ModbusPartition> partitions,
         IReadOnlyList<RunDeviceGroup> deviceGroups,
         CancellationToken cancellationToken)
@@ -140,7 +142,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, lesson, partitions, deviceGroups);
+            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, partitions, deviceGroups);
             startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         }
 
@@ -161,20 +163,14 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     }
 
     // 在 _gate 内预留；Created 占配额，但不会通过查询接口提前公布。
-    private RunInstance Reserve(string ownerId, string name, BuiltScene scene, LessonPublication? lesson,
+    private RunInstance Reserve(string ownerId, string name, BuiltScene scene,
         IReadOnlyList<ModbusPartition> partitions, IReadOnlyList<RunDeviceGroup> deviceGroups)
     {
-        ExperimentProfile? profile = ExperimentProfile.Find(lesson?.ExperimentKind);
-        if (lesson?.ExperimentKind is not null && profile is null)
-        {
-            throw new RunConflictException("此版本的实验方案暂不可用，请联系授课教师。");
-        }
-
         // 持久化尝试的标识须跨宿主重启保持唯一；普通练习延续已有短编号。
         string runId;
         do
         {
-            byte[] id = System.Security.Cryptography.RandomNumberGenerator.GetBytes(profile is null ? 4 : 12);
+            byte[] id = System.Security.Cryptography.RandomNumberGenerator.GetBytes(4);
             runId = "run-" + Convert.ToHexStringLower(id);
         }
         while (_runs.ContainsKey(runId));
@@ -225,16 +221,13 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             };
 
             RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release,
-                _clock, _logger, _scopeFactory)
+                _clock, _logger)
             {
                 DeviceGroups = deviceGroups,
                 ComponentTypes = scene.Engine.Components.ToDictionary(
                     component => component.Id,
                     component => scene.ComponentTypes.GetValueOrDefault(component.Id, "Component"),
                     StringComparer.Ordinal),
-                Experiment = profile,
-                LessonId = lesson?.Id,
-                SnapshotHash = lesson?.SnapshotHash,
             };
             _runs.Add(runId, instance);
             return instance;
@@ -281,6 +274,11 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             }
         }
     }
+
+    // 和 _runs 一样，只能在 _gate 内访问。
+    // 暂停的实例仍然对外可见：暂停只是时钟状态，不是生命周期终态。
+    private bool IsPublished(RunInstance instance) =>
+        instance.State is RunState.Running or RunState.Paused;
 
     public RunInstance? Find(string runId)
     {

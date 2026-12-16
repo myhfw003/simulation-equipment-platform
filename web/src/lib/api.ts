@@ -41,44 +41,6 @@ export type AuditEntry = {
 };
 export type AuditPage = { items: AuditEntry[]; total: number; limit: number; offset: number };
 
-export type ClassroomStudent = { userName: string; displayName: string };
-export type ClassroomAssignment = {
-  studentUserName: string; claimed: boolean; runId: string | null;
-  runState: string | null; endedAt: string | null; interrupted: boolean;
-  warningCodes: string[];
-};
-/** 课堂上的异常提示。 */
-export type ClassroomWarning = {
-  code: string; lessonTitle: string | null; studentUserName: string;
-  runId: string | null; text: string;
-};
-export type ClassroomLesson = {
-  id: number; title: string; snapshotHash: string; publishedAt: string;
-  experimentKind: 'heat' | null; assignments: ClassroomAssignment[];
-};
-export type Classroom = {
-  students: ClassroomStudent[]; lessons: ClassroomLesson[]; warnings: ClassroomWarning[];
-};
-export type ClassroomStopResult = { stopped: number; alreadyStopped: number; notFound: number };
-
-export type Lesson = {
-  experimentKind: 'heat' | null;
-  id: number; title: string; instructions: string; ownerId: string;
-  snapshotHash: string; publishedAt: string; runId: string | null;
-};
-export type Publication = {
-  title: string; instructions: string; studentUserNames: string[];
-  sceneTemplateId: number | null; probeMap?: 'A' | 'B' | 'heat';
-};
-export type Attempt = {
-  runId: string; studentUserName: string; startedAt: string; endedAt: string | null;
-  observationCount: number; interrupted: boolean;
-};
-type Experiment = { lessonId: number; experimentKind: 'heat'; attempts: Attempt[] };
-export type Trace = { kind: string; tagId: string; elapsedSeconds: number };
-export type AttemptDetail = Attempt & { elapsedSeconds: number | null; observations: Trace[]; events: Trace[] };
-
-export type Claim = { lessonId: number; runId: string; snapshotHash: string; reused: boolean };
 export type Run = {
   id: string; ownerId: string; name: string; state: string; createdAt: string;
   componentCount: number; stepSeconds: number; simTime: string;
@@ -166,6 +128,8 @@ export type DevicePage = { items: DeviceInstance[]; total: number };
 /** 批量创建里的一项：类型 × 数量。 */
 export type DeviceBatchItem = { type: string; count: number; parameters?: Record<string, number> };
 /** 一条设备指派。 */
+/** 学生名单里的一项。 */
+export type DeviceStudent = { userName: string; displayName: string };
 /** 场景里的一种设备。 */
 export type SceneDeviceItem = { type: string; count: number; parameters?: Record<string, number> };
 /** 场景：过程底座加若干种设备，各有不同数量。 */
@@ -287,15 +251,6 @@ export function createApi(expire: () => void) {
   const run = (id: string) => '/runs/' + encodeURIComponent(id);
   return {
     logout: () => send('/auth/logout', 'POST'),
-    templates: () => send('/scene-templates').then(json<Template[]>),
-    // 模板的完整内容：组件、参数、连线、寄存器绑定与故障声明。
-    template: (id: number) => send('/scene-templates/' + id).then(json<SceneTemplate>),
-    createTemplate: (data: SceneTemplate) => send('/scene-templates', 'POST', data).then(json<Template>),
-    updateTemplate: (id: number, data: SceneTemplate) =>
-      send('/scene-templates/' + id, 'PUT', data).then(json<Template>),
-    deleteTemplate: (id: number) => send('/scene-templates/' + id, 'DELETE'),
-    // 课堂总览：学生名册与各课次的状态；批量收尾用 stopRuns。
-    classroom: () => send('/classroom').then(json<Classroom>),
     // 账号与审计（管理员）。
     adminUsers: () => send('/admin/users').then(json<AdminUser[]>),
     importUsers: (csv: string) =>
@@ -314,14 +269,6 @@ export function createApi(expire: () => void) {
       query.set('offset', String(filter.offset ?? 0));
       return send('/admin/audit?' + query.toString()).then(json<AuditPage>);
     },
-    stopRuns: (runIds: string[]) =>
-      send('/classroom/stop', 'POST', { runIds }).then(json<ClassroomStopResult>),
-    lessons: () => send('/lessons').then(json<Lesson[]>),
-    publish: (data: Publication) => send('/lessons', 'POST', data).then(json<Lesson>),
-    claim: (id: number) => send('/lessons/' + id + '/claim', 'POST').then(json<Claim>),
-    experiment: (lessonId: number) => send('/lessons/' + lessonId + '/experiment').then(json<Experiment>),
-    attempt: (lessonId: number, runId: string) =>
-      send('/lessons/' + lessonId + '/experiment/attempts/' + encodeURIComponent(runId)).then(json<AttemptDetail>),
     detail: (id: string) => send(run(id)).then(json<Run>),
     // 自由练习：不传 sceneTemplateId 时用内置的温室教学箱场景。
     createRun: (name: string) => send('/runs', 'POST', { name }).then(json<Run>),
@@ -388,6 +335,8 @@ export function createApi(expire: () => void) {
       send('/devices/pool', 'POST', { instanceIds }).then(json<{ inPool: number }>),
     removeFromPool: (instanceIds: number[]) =>
       send('/devices/pool', 'DELETE', { instanceIds }).then(json<{ removed: number }>),
+    // 学生名单：教师点名用。
+    students: () => send('/devices/students').then(json<DeviceStudent[]>),
     // 我自己的设备与点表。
     myDevices: () => send('/my/devices').then(json<MyDevice[]>),
     guide: (id: string) => send(run(id) + '/guide').then(json<ConnectionGuide>),

@@ -303,35 +303,30 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
 
 
     [Fact]
-    public async Task 课次领取时自动接上分给该学生的设备()
+    public async Task 场景展开后实例带上了清单里的设备()
     {
-        string teacherName = await _factory.ImportUserAsync("设备课教师", "teacher123", "teacher");
-        using HttpClient teacher = await _factory.LoginAsync(teacherName, "teacher123");
-        string studentName = await _factory.ImportStudentAsync("设备课学生");
-        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
+        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
 
-        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 2);
-        await teacher.PostAsJsonAsync(
-            "/api/devices/assign", new DeviceAssignRequest(studentName, [devices[0].Id]));
+        // 场景 = 若干种设备各若干台；展开时按清单生成设备并排好地址。
+        using HttpResponseMessage sceneResponse = await teacher.PostAsJsonAsync("/api/scenes", new SceneSaveRequest(
+            "一机一场景", Devices: [new SceneDeviceItemDto("TempHumiditySensor", 1)]));
+        Assert.Equal(HttpStatusCode.Created, sceneResponse.StatusCode);
+        SceneDto? scene = await sceneResponse.Content.ReadFromJsonAsync<SceneDto>();
+        Assert.NotNull(scene);
 
-        LessonDto lesson = await LessonApiTests.PublishAsync(
-            teacher, new PublishLessonRequest("设备实验课", [studentName], "读自己的温感器。"));
+        using HttpResponseMessage instanceResponse = await teacher.PostAsJsonAsync(
+            $"/api/scenes/{scene.Id}/instances", new InstantiateSceneRequest("设备实例"));
+        Assert.Equal(HttpStatusCode.Created, instanceResponse.StatusCode);
+        SceneInstanceDto? instance = await instanceResponse.Content.ReadFromJsonAsync<SceneInstanceDto>();
+        Assert.NotNull(instance);
 
-        LessonClaimDto claim = await LessonApiTests.ClaimAsync(student, lesson.Id);
-        Assert.False(claim.Reused);
-
-        // 领取到的实例带上了分给这个学生的设备。
-        ConnectionGuide guide = (await student.GetFromJsonAsync<ConnectionGuide>($"/api/runs/{claim.RunId}/guide"))!;
+        // 实例里的设备有自己的序列号，占站号 1，地址从 40001 起。
+        ConnectionGuide guide = (await teacher.GetFromJsonAsync<ConnectionGuide>($"/api/runs/{instance.RunId}/guide"))!;
         Assert.NotNull(guide);
         GuideDeviceGroup personal = Assert.Single(guide.Groups, group => group.UnitId == 1);
-        Assert.Single(personal.Devices);
-        Assert.Equal(devices[0].SerialNumber, personal.Devices[0].SerialNumber);
+        GuideDevice device = Assert.Single(personal.Devices);
+        Assert.StartsWith("TH202-", device.SerialNumber, StringComparison.Ordinal);
         Assert.Equal(40001, personal.Points[0].DisplayAddress);
-
-        // 课次发布的场景本身没有被改动：快照里不含学生自己的设备。
-        LessonDto? reread = await teacher.GetFromJsonAsync<LessonDto>($"/api/lessons/{lesson.Id}");
-        Assert.NotNull(reread);
-        Assert.Equal(lesson.SnapshotHash, reread.SnapshotHash);
     }
 
 

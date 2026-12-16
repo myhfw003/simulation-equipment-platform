@@ -183,18 +183,11 @@ await using (var scope = app.Services.CreateAsyncScope())
             .CreateLogger(nameof(SceneTypeRenameService))
             .LogInformation("已订正 {Count} 处存量场景数据中的设备类型名。", renamed);
     }
-
-    // 单宿主模式：上次进程异常退出的尝试不能被标成正常结束或继续沿用。
-    await scope.ServiceProvider.GetRequiredService<ExperimentLedger>().CloseInterruptedAsync();
 }
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 
 app.MapAuthEndpoints();
-app.MapSceneTemplateEndpoints();
-app.MapClassroomEndpoints();
-app.MapLessonEndpoints();
-app.MapExperimentEndpoints();
 app.MapRunEndpoints();
 app.MapDeviceEndpoints();
 app.MapSceneEndpoints();

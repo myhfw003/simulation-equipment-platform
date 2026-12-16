@@ -582,7 +582,7 @@ public static class RunsApi
         }
 
         context.Response.Headers.CacheControl = "private, no-store";
-        WiringSheet sheet = WiringSheet.From(run.Context, run.LessonId, run.SnapshotHash);
+        WiringSheet sheet = WiringSheet.From(run.Context);
         return format?.ToLowerInvariant() switch
         {
             null or "json" => Results.Ok(sheet),
@@ -620,13 +620,6 @@ public static class RunsApi
         }
 
         await audit.RecordAsync("run.stop", owner, "run", runId, null, SourceIp(context), cancellationToken);
-        if (instance?.EvidenceWriteFailed == true)
-        {
-            // 证据没写完也要留下停止痕迹，复盘时看得见这次停止。
-            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
-                detail: "实例已停止，但实验记录未能完整保存，请联系授课教师。");
-        }
-
         return Results.NoContent();
     }
 

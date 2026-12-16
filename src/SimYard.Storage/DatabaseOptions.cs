@@ -70,8 +70,6 @@ public static class StorageServiceCollectionExtensions
         services.AddScoped<DeviceRepository>();
         services.AddScoped<DeviceAssignmentRepository>();
         services.AddScoped<SceneRepository>();
-        services.AddScoped<LessonPublicationService>();
-        services.AddScoped<ExperimentLedger>();
         services.AddScoped<AuditService>();
         services.AddScoped<SceneTypeRenameService>();
         return services;

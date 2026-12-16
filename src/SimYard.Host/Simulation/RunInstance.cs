@@ -39,8 +39,6 @@ public sealed class RunInstance : IAsyncDisposable
     private readonly Func<RunInstance, Task> _release;
     private readonly TimeProvider _clock;
     private readonly ILogger _logger;
-    private readonly IServiceScopeFactory _experimentScopes;
-    private bool _attemptRegistered;
     private int _connected;
     private volatile Task? _runnerTask;
     private volatile RunState _state = RunState.Created;
@@ -54,8 +52,7 @@ public sealed class RunInstance : IAsyncDisposable
         PortPool ports,
         Func<RunInstance, Task> release,
         TimeProvider clock,
-        ILogger logger,
-        IServiceScopeFactory experimentScopes)
+        ILogger logger)
     {
         Id = id;
         Name = name;
@@ -68,7 +65,6 @@ public sealed class RunInstance : IAsyncDisposable
         _logger = logger;
         CreatedAt = clock.GetUtcNow();
         _runner = new SimulationRunner(context.Engine, clock);
-        _experimentScopes = experimentScopes;
     }
 
     /// <summary>实例 Id。</summary>
@@ -79,19 +75,6 @@ public sealed class RunInstance : IAsyncDisposable
 
     /// <summary>归属用户。资源归属校验的依据。</summary>
     public string OwnerId { get; }
-
-    /// <summary>课堂实例的发布版本；自由练习不关联课次。</summary>
-    public int? LessonId { get; internal init; }
-
-    public string? SnapshotHash { get; internal init; }
-
-    internal ExperimentProfile? Experiment { get; init; }
-
-    internal bool IsExperiment => Experiment is not null;
-
-    internal double? ExperimentSeconds => IsExperiment && _runnerTask is not null ? _runner.ElapsedSeconds : null;
-
-    internal bool EvidenceWriteFailed { get; private set; }
 
     /// <summary>创建时间。</summary>
     public DateTimeOffset CreatedAt { get; }
@@ -200,11 +183,7 @@ public sealed class RunInstance : IAsyncDisposable
             await Mqtt.StartAsync(Context, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             _state = RunState.Running;
-            // 诊断实验先准备 MQTT 和接线信息，首次成功激活后才开始计时。
-            if (!IsExperiment)
-            {
-                StartClock();
-            }
+            StartClock();
         }
         finally
         {
@@ -214,80 +193,8 @@ public sealed class RunInstance : IAsyncDisposable
 
     private void StartClock()
     {
-        _runnerTask = _runner.RunAsync(_cts.Token, IsExperiment ? RecordEventAsync : null);
+        _runnerTask = _runner.RunAsync(_cts.Token);
         _ = ObserveRunnerAsync(_runnerTask);
-    }
-
-    /// <summary>领取事务与关闭互斥，避免退出时漏掉刚提交的一次尝试。</summary>
-    internal async Task CommitAttemptAsync(Func<Task> commit, CancellationToken cancellationToken)
-    {
-        await _lifecycle.WaitAsync(cancellationToken);
-        try
-        {
-            if (State != RunState.Running)
-            {
-                throw new RunConflictException("实例正在停止，无法领取。");
-            }
-
-            await commit();
-            // 每次领取都在台账登记：实例停止时要据此写下结束时刻。
-            // 上报观察另有限制，只对带实验类型的课次开放。
-            _attemptRegistered = true;
-        }
-        finally
-        {
-            _lifecycle.Release();
-        }
-    }
-
-    internal async Task<ExperimentSignal> ReportAsync(
-        ExperimentLedger ledger, string kind, string tagId, CancellationToken cancellationToken)
-    {
-        await _lifecycle.WaitAsync(cancellationToken);
-        try
-        {
-            if (State != RunState.Running || !_attemptRegistered || _runnerTask is not { IsCompleted: false }
-                || ExperimentSeconds is not double elapsed)
-            {
-                throw new ExperimentConflictException("请先激活本次实验，再上报观察。");
-            }
-
-            return await ledger.ReportAsync(Id, OwnerId, kind, tagId, elapsed, cancellationToken);
-        }
-        finally
-        {
-            _lifecycle.Release();
-        }
-    }
-
-    private async Task RecordEventAsync(SimulationEvent occurrence, double elapsed)
-    {
-        await using AsyncServiceScope scope = _experimentScopes.CreateAsyncScope();
-        ExperimentLedger ledger = scope.ServiceProvider.GetRequiredService<ExperimentLedger>();
-        await ledger.AppendEventAsync(Id, occurrence.EventId,
-            $"{occurrence.ComponentId}.{occurrence.TagName}", elapsed);
-    }
-
-    private async Task FinishAttemptAsync()
-    {
-        try
-        {
-            await using AsyncServiceScope scope = _experimentScopes.CreateAsyncScope();
-            ExperimentLedger ledger = scope.ServiceProvider.GetRequiredService<ExperimentLedger>();
-            if (_runnerTask?.IsFaulted == true || EvidenceWriteFailed)
-            {
-                await ledger.MarkInterruptedAsync(Id);
-            }
-            else
-            {
-                await ledger.EndAsync(Id);
-            }
-        }
-        catch
-        {
-            EvidenceWriteFailed = true;
-            throw;
-        }
     }
 
     private async Task ObserveRunnerAsync(Task runner)
@@ -295,7 +202,6 @@ public sealed class RunInstance : IAsyncDisposable
         await runner.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         if (runner.IsFaulted || (runner.IsCanceled && !_cts.IsCancellationRequested))
         {
-            EvidenceWriteFailed = IsExperiment;
             _logger.LogError(runner.Exception, "实例 {RunId} 推进失败，自动停止", Id);
             await StopAsync();
         }
@@ -338,11 +244,7 @@ public sealed class RunInstance : IAsyncDisposable
                 {
                     await adapter.StartAsync(Context, _cts.Token);
                     Modbus = adapter;
-                    // 撤销激活只关监听，不回拨仿真。重连沿用这条时钟，重跑须先停止再领取。
-                    if (IsExperiment && _runnerTask is null)
-                    {
-                        StartClock();
-                    }
+                    // 撤销激活只关监听，不回拨仿真。重连沿用这条时钟。
                     return true;
                 }
                 catch (SocketException exception)
@@ -462,12 +364,6 @@ public sealed class RunInstance : IAsyncDisposable
                 if (_runnerTask is not null)
                 {
                     await _runnerTask.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                }
-
-                // 推进任务退出前可能还在写最后一批事件。若提前关闭尝试，账本会拒绝这些迟到的写入。
-                if (_attemptRegistered)
-                {
-                    await CleanupAsync(FinishAttemptAsync);
                 }
 
                 await CleanupAsync(() => Mqtt.StopAsync(CancellationToken.None));

@@ -6,14 +6,11 @@ interface MenuItem { to: string; label: string; roles: string[] }
 
 /** 侧边栏只列当前角色可见的模块；路由守卫在后端，这里只是入口。 */
 const MENU: MenuItem[] = [
-  { to: '/lessons', label: '实验', roles: ['Student', 'Teacher', 'Admin'] },
   { to: '/runs', label: '实例', roles: ['Student', 'Teacher', 'Admin'] },
-  { to: '/templates', label: '模板', roles: ['Student', 'Teacher', 'Admin'] },
   { to: '/scenes', label: '场景', roles: ['Student', 'Teacher', 'Admin'] },
   { to: '/my-devices', label: '我的设备', roles: ['Student', 'Teacher', 'Admin'] },
   { to: '/device-library', label: '设备库', roles: ['Teacher', 'Admin'] },
   { to: '/devices', label: '设备目录', roles: ['Student', 'Teacher', 'Admin'] },
-  { to: '/class', label: '课堂', roles: ['Teacher', 'Admin'] },
   { to: '/users', label: '账号', roles: ['Admin'] },
   { to: '/audit', label: '审计', roles: ['Admin'] },
 ];

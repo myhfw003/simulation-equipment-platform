@@ -30,7 +30,7 @@ export function DeviceLibraryPage() {
   const devices = useLoad(() => api.deviceInstances({ take: 200 }));
   const pool = useLoad(api.poolDevices);
   const assignments = useLoad(api.deviceAssignments);
-  const classroom = useLoad(api.classroom);
+  const students = useLoad(api.students);
   const action = useAction();
 
   const [type, setType] = useState('');
@@ -43,7 +43,7 @@ export function DeviceLibraryPage() {
   if (!user) return null;
   if (user.role === 'Student') return null;
 
-  const students = classroom.data?.students ?? [];
+  const roster = students.data ?? [];
   const sensorTypes = (types.data ?? []).filter(item => item.category !== '过程');
 
   function toggle(id: number) {
@@ -183,7 +183,7 @@ export function DeviceLibraryPage() {
         <button disabled={action.pending} onClick={() => void action.run(removeFromPool)}>移出共享池</button>
         <select value={assignee} onChange={event => setAssignee(event.target.value)}>
           <option value="">指派给…</option>
-          {students.map(student =>
+          {roster.map(student =>
             <option key={student.userName} value={student.userName}>
               {student.displayName}（{student.userName}）
             </option>)}
@@ -201,8 +201,8 @@ export function DeviceLibraryPage() {
           设备按序列号顺序连续切分，一人一份，数量尽量均等；设备不够时排在后面的人分不到。
         </p>
         <div className="roster">
-          {students.length === 0 && <span className="muted">还没有学生账号。</span>}
-          {students.map(student =>
+          {roster.length === 0 && <span className="muted">还没有学生账号。</span>}
+          {roster.map(student =>
             <label className="mapping" key={student.userName}>
               <input type="checkbox" checked={pickedStudents.includes(student.userName)}
                 onChange={() => toggleStudent(student.userName)} />

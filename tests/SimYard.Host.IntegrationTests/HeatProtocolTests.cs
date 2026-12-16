@@ -23,7 +23,7 @@ public sealed class HeatProtocolTests
     {
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(20));
         CancellationToken token = timeout.Token;
-        BuiltScene scene = GreenhouseTemplate.CreateBuilder().Build(GreenhouseTemplate.CreateHeatLesson());
+        BuiltScene scene = GreenhouseTemplate.CreateBuilder().Build(GreenhouseTemplate.CreateHeatScene());
         await using MqttBroker broker = new(new MqttBrokerOptions { BoundAddress = IPAddress.Loopback, Port = 0 });
         await broker.StartAsync(token);
         const string runId = "heat-protocol";

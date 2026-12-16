@@ -7,7 +7,7 @@ public static partial class GreenhouseTemplate
 
     /// <summary>在 A 版接线上加入临窗温区的局部热源和近风口探头的测量中断。</summary>
     /// <remarks>本例只配置扰动与连线，不预填实验结果。复盘时刻以运行中组件实际报告的事件为准。</remarks>
-    public static SceneTemplate CreateHeatLesson(string? name = null)
+    public static SceneTemplate CreateHeatScene(string? name = null)
     {
         SceneTemplate template = CreateTeachingLesson(name ?? "温室实训：超温与测量中断");
         ComponentTemplate centre = template.Components.Single(c => c.Id == "env");
@@ -53,12 +53,4 @@ public static partial class GreenhouseTemplate
         template.Bindings.Add(new() { Component = "th2", Tag = "quality", Address = 6 });
         return template;
     }
-
-    /// <summary>检查示例快照是否保留热源、越阈和停测的结构特征，不验证接线和参数值。</summary>
-    /// <remarks>自定义场景也可复用这些组件。宿主选择实验规则应依据发布时登记的类型，不靠此检查推断。</remarks>
-    public static bool IsHeatLesson(SceneTemplate template) =>
-        template.Components.Any(c => c.Id == "window" && c.Parameters.ContainsKey("pulseWatts"))
-        && template.Components.Any(c => c.Id == "th3" && c.Parameters.ContainsKey("overheatCelsius"))
-        && template.Faults.Any(f => f.Component == "th2" && f.Tag == "temperature")
-        && template.Bindings.Any(b => b.Component == "th2" && b.Tag == "quality");
 }

@@ -1,130 +1,82 @@
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { useAuth } from '../../app/auth';
-import { useState } from 'react';
-import { Loading, Version, useAction, useLoad } from '../../components/common/feedback';
+import { Loading, useLoad } from '../../components/common/feedback';
 
 const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
-/** 工作台只回答一个问题：我现在能干什么。 */
+/**
+ * 工作台只回答一个问题：我现在能干什么。
+ *
+ * 平台是通用的虚拟设备平台：先有场景，再开实例，然后用自己的程序连上去。
+ */
 export function WorkbenchPage() {
   const { api, user } = useAuth();
-  const navigate = useNavigate();
-  const lessons = useLoad(api.lessons);
-  const runs = useLoad(api.runs);
-  const create = useAction();
-  const [practiceName, setPracticeName] = useState('温室教学箱');
-
-  // 自由练习：不挂课次，用内置场景开一个自己的实例。
-  async function openPractice() {
-    const run = await api.createRun(practiceName.trim() || '温室教学箱');
-    navigate(`/runs/${encodeURIComponent(run.id)}`);
-  }
+  const scenes = useLoad(api.scenes);
+  const runs = useLoad(() => api.runs());
 
   if (!user) return null;
   const teacher = user.role !== 'Student';
-  const mine = lessons.data ?? [];
-  const claimed = mine.filter(lesson => lesson.runId);
-  const waiting = mine.filter(lesson => !lesson.runId);
+  const mine = scenes.data ?? [];
+  const instances = (runs.data ?? []).filter(run => run.ownerId === user.userName);
 
   return <div className="columns">
     <section>
       <h1>工作台</h1>
-      {teacher
-        ? <>
-          <div className="panel">
-            <h2>下一步</h2>
-            <p className="muted">发布一份课次，学生领取后用自己的程序采集；再回到这里巡视各组状态。</p>
-            <div className="buttons">
-              <Link className="buttonLink" to="/lessons">发布实验</Link>
-              <Link className="buttonLink" to="/runs">巡视实例</Link>
-            </div>
-          </div>
-          <div className="panel">
-            <h2>最近发布</h2>
-            {!lessons.data ? <Loading {...lessons} /> : mine.length === 0
-              ? <p className="empty">还没有发布过实验。</p>
-              : <ul className="plainList">
-                {mine.slice(0, 5).map(lesson =>
-                  <li key={lesson.id}>
-                    <strong>{lesson.title}</strong>
-                    <Version hash={lesson.snapshotHash} />
-                    <time dateTime={lesson.publishedAt}>{time.format(new Date(lesson.publishedAt))}</time>
-                  </li>)}
-              </ul>}
-          </div>
-        </>
-        : <>
-          <div className="panel">
-            <h2>下一步</h2>
-            <p className="muted">领取课次后拿到接线单，用你自己的程序接 Modbus 与 MQTT。</p>
-            <div className="buttons">
-              <Link className="buttonLink" to="/lessons">我的实验</Link>
-            </div>
-          </div>
-          <div className="panel">
-            <h2>自由练习</h2>
-            <p className="muted">
-              不挂课次，用内置的《温室教学箱》开一个自己的实例：自己拿点表、自己接线采集。
-            </p>
-            <label>实例名称
-              <input value={practiceName} maxLength={64}
-                onChange={event => setPracticeName(event.target.value)}
-                aria-label="自由练习实例名称" />
-            </label>
-            {create.error && <p role="alert">{create.error}</p>}
-            <div className="buttons">
-              <button className="primary" disabled={create.pending}
-                onClick={() => void create.run(openPractice)}>
-                {create.pending ? '创建中…' : '用《温室教学箱》开一个实例'}
-              </button>
-            </div>
-          </div>
-          <div className="panel">
-            <h2>待领取</h2>
-            {waiting.length === 0
-              ? <p className="empty">暂时没有待领取的实验。老师发布后刷新即可。</p>
-              : <ul className="plainList">
-                {waiting.map(lesson =>
-                  <li key={lesson.id}>
-                    <strong>{lesson.title}</strong>
-                    <small>发布人 · {lesson.ownerId}</small>
-                  </li>)}
-              </ul>}
-          </div>
-        </>}
+      <div className="panel">
+        <h2>下一步</h2>
+        <p className="muted">
+          {teacher
+            ? '先建一个场景——定好要几种设备、各几台，再开一个实例，连接地址与点表自动生成。'
+            : '从场景里开一个属于你的实例，拿到地址与点表，用你自己的程序连上去采集。'}
+        </p>
+        <div className="buttons">
+          <Link className="buttonLink" to="/scenes">场景</Link>
+          <Link className="buttonLink" to="/runs">我的实例</Link>
+        </div>
+      </div>
 
-      {claimed.length > 0 && <div className="panel">
-        <h2>我的实例</h2>
-        <ul className="plainList">
-          {claimed.map(lesson =>
-            <li key={lesson.id}>
-              <Link to={`/runs/${lesson.runId}`}>{lesson.title}</Link>
-              <span className="state on">实例运行中</span>
-            </li>)}
-        </ul>
-      </div>}
+      <div className="panel">
+        <h2>我的场景</h2>
+        {!scenes.data ? <Loading {...scenes} /> : mine.length === 0
+          ? <p className="empty">还没有场景。先建一个：选几种设备、各要几台。</p>
+          : <ul className="plainList">
+            {mine.slice(0, 5).map(scene =>
+              <li key={scene.id}>
+                <strong>{scene.name}</strong>
+                <small className="muted">
+                  {scene.devices.reduce((sum, item) => sum + item.count, 0)} 台设备
+                </small>
+                <time dateTime={scene.updatedAt}>{time.format(new Date(scene.updatedAt))}</time>
+              </li>)}
+          </ul>}
+        <div className="buttons">
+          <Link className="buttonLink" to="/scenes">全部场景</Link>
+        </div>
+      </div>
     </section>
 
     <section>
-      <div className="sectionTitle"><h2>运行实例</h2>
-        <button className="plain" onClick={runs.reload}>刷新</button>
-      </div>
-      {!runs.data ? <Loading {...runs} /> : runs.data.length === 0
-        ? <p className="empty">当前没有运行中的实例。</p>
-        : <div className="panel list">
-          {runs.data.map(run =>
-            <div className="publication" key={run.id}>
-              <div className="row">
-                <strong>{run.name}</strong>
+      <div className="panel">
+        <h2>我的实例</h2>
+        {!runs.data ? <Loading {...runs} /> : instances.length === 0
+          ? <p className="empty">现在没有你的实例。去场景里开一个。</p>
+          : <ul className="plainList">
+            {instances.slice(0, 8).map(run =>
+              <li key={run.id}>
+                <Link to={`/runs/${encodeURIComponent(run.id)}`}>{run.name}</Link>
                 <span className={'state' + (run.state === 'Running' ? ' on' : '')}>{run.state}</span>
-                {teacher && <small>归属 · {run.ownerId}</small>}
-              </div>
-              <div className="meta">
-                <code>{run.id}</code>
-                <span>{run.modbusActivated ? 'Modbus 已激活' : 'Modbus 未激活'}</span>
-              </div>
-            </div>)}
-        </div>}
+                <small className="muted">{run.componentCount} 个组件</small>
+                <time dateTime={run.createdAt}>{time.format(new Date(run.createdAt))}</time>
+              </li>)}
+          </ul>}
+      </div>
+      {teacher && <div className="panel">
+        <h2>巡视</h2>
+        <p className="muted">教师可以查看所有实例的状态与归属，并给实例注入故障。</p>
+        <div className="buttons">
+          <Link className="buttonLink" to="/runs">全部实例</Link>
+        </div>
+      </div>}
     </section>
   </div>;
 }
