@@ -198,6 +198,18 @@ export type ConnectionGuide = {
   mqttHost: string; mqttPort: number; mqttUserName: string | null; mqttTopicPrefix: string;
   cSharp: string; python: string;
 };
+/** 实例的接入方式。 */
+export type RunAccess = {
+  runId: string; sameSubnetAllowed: boolean; hasConnectionToken: boolean;
+  connectionTokenCreatedAt: string | null; trustedCidrs: string[];
+};
+/** 签发的连接令牌。明文只显示一次。 */
+export type ConnectionToken = { runId: string; token: string; createdAt: string };
+/** 凭令牌换来的连接包：地址、站号、点表与示例代码。 */
+export type ConnectionGrant = {
+  runId: string; name: string; host: string; port: number; unitId: number;
+  groups: GuideGroup[]; cSharp: string; python: string;
+};
 
 export type FaultKind = 'offline' | 'stuck' | 'drift' | 'noise';
 export type Fault = {
@@ -240,6 +252,20 @@ export async function login(userName: string, password: string) {
   if (response.status === 401) throw new Error('用户名或密码不正确。');
   if (!response.ok) throw new Error('登录失败，请稍后重试。');
   return json<User>(response);
+}
+
+/**
+ * 凭连接令牌换准入。
+ *
+ * 不需要登录：令牌本身就是凭证。登记按来源地址生效，
+ * 所以要在将来运行 Modbus 程序的那台机器上打开这个页面。
+ */
+export async function redeemConnectionToken(token: string) {
+  const response = await request('/connections/redeem', 'POST', { token: token.trim() });
+  if (response.status === 400) throw new Error('请填写连接令牌。');
+  if (response.status === 404) throw new Error('连接令牌无效。');
+  if (!response.ok) throw new Error('兑换失败，请确认令牌后重试。');
+  return json<ConnectionGrant>(response);
 }
 
 export function createApi(expire: () => void) {
@@ -360,6 +386,14 @@ export function createApi(expire: () => void) {
     // 我自己的设备与点表。
     myDevices: () => send('/my/devices').then(json<MyDevice[]>),
     guide: (id: string) => send(run(id) + '/guide').then(json<ConnectionGuide>),
+    // 接入方式：同网段放行开关与连接令牌。
+    access: (id: string) => send(run(id) + '/access').then(json<RunAccess>),
+    setSameSubnet: (id: string, enabled: boolean) =>
+      send(run(id) + '/same-subnet', 'POST', { enabled }).then(json<RunAccess>),
+    issueConnectionToken: (id: string) =>
+      send(run(id) + '/connection-token', 'POST', {}).then(json<ConnectionToken>),
+    revokeConnectionToken: (id: string) =>
+      send(run(id) + '/connection-token', 'DELETE').then(json<RunAccess>),
     injectFault: (
       id: string, componentId: string, tagName: string, kind: FaultKind,
       magnitude: number, durationSeconds?: number) =>

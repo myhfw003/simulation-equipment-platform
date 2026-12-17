@@ -5,6 +5,7 @@ import type { Api, Connection, Run, GuideGroup } from '../../lib/api';
 import { PointSheet } from './PointSheetPanel';
 import { GuidePanel, GuideStations } from '../devices/GuidePanel';
 import { SharePanel } from '../scenes/SharePanel';
+import { AccessPanel } from './AccessPanel';
 import { Loading, useAction, useLoad } from '../../components/common/feedback';
 import { RunConsole } from './RunConsole';
 
@@ -163,6 +164,7 @@ export function InstanceDesk({ api, runId, back }: { api: Api; runId: string; ba
         stations={guide.data?.groups} />
       <PointSheet api={api} sheet={data.sheet} heat={false} />
       {guide.data && <GuidePanel guide={guide.data} />}
+      <AccessPanel api={api} runId={runId} />
       <SharePanel runId={runId} />
     </>}
   </>;

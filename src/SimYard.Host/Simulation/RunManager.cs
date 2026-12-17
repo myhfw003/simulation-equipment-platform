@@ -68,6 +68,15 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     public string ModbusPublicHost { get; init; } = "127.0.0.1";
     public string MqttPublicHost { get; init; } = "127.0.0.1";
 
+    /// <summary>
+    /// 受信任网段：这些网段里的机器算「同网段」，实例开启同网段放行后可直接连 Modbus。
+    /// </summary>
+    /// <remarks>
+    /// 网段范围由部署方决定（按对外地址自动推 /24，另可追加）。默认没有网段——
+    /// 什么都不配就等于没有同网段放行这条通道。
+    /// </remarks>
+    public TrustedNetworks Trusted { get; init; } = TrustedNetworks.Empty;
+
     /// <summary>包含尚在启动的预留名额。</summary>
     public int Count
     {
@@ -226,7 +235,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             };
 
             RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release,
-                _clock, _logger)
+                _clock, _logger, Trusted)
             {
                 DeviceGroups = deviceGroups,
                 ComponentTypes = scene.Engine.Components.ToDictionary(
@@ -292,6 +301,29 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             RunInstance? instance = _runs.GetValueOrDefault(runId);
             return instance is not null && IsPublished(instance) ? instance : null;
         }
+    }
+
+    /// <summary>
+    /// 按连接令牌找出对应的实例。
+    /// </summary>
+    /// <remarks>
+    /// 令牌是「准入证」，出示者未必是平台用户，所以要能从令牌本身定位到实例。
+    /// 实例数量有限（受端口池约束），逐个比对哈希即可。
+    /// </remarks>
+    public RunInstance? FindByConnectionToken(string token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return null;
+        }
+
+        RunInstance[] snapshot;
+        lock (_gate)
+        {
+            snapshot = _runs.Values.ToArray();
+        }
+
+        return snapshot.FirstOrDefault(run => run.VerifyConnectionToken(token));
     }
 
     public IReadOnlyList<RunInstance> ListFor(string ownerId)

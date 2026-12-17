@@ -96,6 +96,12 @@ builder.Services.AddSingleton(services =>
     {
         ModbusPublicHost = PublicHost(config, "Modbus"),
         MqttPublicHost = PublicHost(config, "Mqtt"),
+        // 受信任网段：配置里写的那些，加上对外地址所在的 /24。
+        // 网段写错要在启动时就炸，不能等到课堂上连不上才发现。
+        Trusted = TrustedNetworks.FromConfiguration(
+            (config["Modbus:TrustedCidrs"] ?? "")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            PublicHost(config, "Modbus")),
         // 课次那套用法下两个够用；改成场景与实例之后，一个使用者可能要同时开着几个场景做对比。
         MaxRunsPerUser = config.GetValue<int?>("Runs:MaxPerUser") ?? 5,
         MaxDurationMinutes = config.GetValue<int?>("Runs:MaxDurationMinutes") ?? 240,
@@ -197,6 +203,7 @@ app.MapAuthEndpoints();
 app.MapRunEndpoints();
 app.MapDeviceEndpoints();
 app.MapSceneEndpoints();
+app.MapConnectionEndpoints();
 
 app.MapHub<RunHub>("/hubs/run");
 

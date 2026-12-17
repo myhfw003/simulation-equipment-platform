@@ -3,6 +3,7 @@ import { Navigate, createBrowserRouter, useLocation } from 'react-router';
 import { useAuth } from './auth';
 import { ConsoleLayout } from './layout';
 import { LoginPage } from '../features/auth/LoginPage';
+import { RedeemPage } from '../features/connections/RedeemPage';
 import { WorkbenchPage } from '../features/home/WorkbenchPage';
 import { RunRoute } from '../features/runs/RunPage';
 import { RunsListPage } from '../features/runs/RunsListPage';
@@ -28,6 +29,8 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
+  // 接入设备：凭连接令牌换准入。不要求登录——令牌本身就是凭证。
+  { path: '/connect', element: <RedeemPage /> },
   {
     element: <RequireAuth><ConsoleLayout /></RequireAuth>,
     children: [

@@ -69,6 +69,7 @@ public sealed record SceneTemplateSummary(
 /// <param name="SimTime">当前仿真时刻。</param>
 /// <param name="ModbusActivated">Modbus 端口是否已激活。</param>
 /// <param name="AllowedIp">允许连接的来源 IP。</param>
+/// <param name="CanOperate">查看者能不能像归属者一样操作：归属者或共享实例的参与者。</param>
 public sealed record RunDetail(
     string Id,
     string Name,
@@ -80,7 +81,6 @@ public sealed record RunDetail(
     DateTimeOffset SimTime,
     bool ModbusActivated,
     string? AllowedIp,
-    /// <summary>查看者能不能像归属者一样操作：归属者或共享实例的参与者。</summary>
     bool CanOperate = false);
 
 /// <summary>Modbus 连接激活状态。</summary>
@@ -89,6 +89,52 @@ public sealed record RunDetail(
 /// <param name="Activated">是否正在监听。</param>
 /// <param name="AllowedIp">允许连接的来源 IP。</param>
 public sealed record ConnectionActivationDto(string RunId, int Port, bool Activated, string? AllowedIp);
+
+/// <summary>实例的接入方式。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="SameSubnetAllowed">是否放行受信任网段内的来源地址。</param>
+/// <param name="HasConnectionToken">是否已经签发过连接令牌。</param>
+/// <param name="ConnectionTokenCreatedAt">连接令牌的签发时刻。没有令牌时为 null。</param>
+/// <param name="TrustedCidrs">受信任网段清单，由部署方配置。</param>
+public sealed record RunAccessDto(
+    string RunId,
+    bool SameSubnetAllowed,
+    bool HasConnectionToken,
+    DateTimeOffset? ConnectionTokenCreatedAt,
+    IReadOnlyList<string> TrustedCidrs);
+
+/// <summary>签发的连接令牌。明文只显示这一次。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="Token">令牌明文。服务端只留哈希，丢了就重新签发。</param>
+/// <param name="CreatedAt">签发时刻。</param>
+public sealed record ConnectionTokenDto(string RunId, string Token, DateTimeOffset CreatedAt);
+
+/// <summary>开关同网段接入的请求。</summary>
+/// <param name="Enabled">true 表示放行受信任网段内的来源地址。</param>
+public sealed record SameSubnetRequest(bool Enabled);
+
+/// <summary>凭令牌换准入的请求。</summary>
+/// <param name="Token">连接令牌明文。</param>
+public sealed record RedeemConnectionRequest(string Token);
+
+/// <summary>凭令牌换来的连接包。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="Name">实例名称。</param>
+/// <param name="Host">Modbus 服务器地址。</param>
+/// <param name="Port">Modbus 端口。</param>
+/// <param name="UnitId">站号。</param>
+/// <param name="Groups">设备组：站号、设备与点表。</param>
+/// <param name="CSharp">C# 客户端示例。</param>
+/// <param name="Python">Python 客户端示例。</param>
+public sealed record ConnectionGrantDto(
+    string RunId,
+    string Name,
+    string Host,
+    int Port,
+    int UnitId,
+    IReadOnlyList<GuideDeviceGroup> Groups,
+    string CSharp,
+    string Python);
 
 /// <summary>点位当前值。</summary>
 /// <param name="ComponentId">组件 Id。</param>

@@ -39,6 +39,7 @@ public sealed class RunInstance : IAsyncDisposable
     private readonly Func<RunInstance, Task> _release;
     private readonly TimeProvider _clock;
     private readonly ILogger _logger;
+    private readonly TrustedNetworks _trusted;
     private int _connected;
     private volatile Task? _runnerTask;
     private volatile RunState _state = RunState.Created;
@@ -52,7 +53,8 @@ public sealed class RunInstance : IAsyncDisposable
         PortPool ports,
         Func<RunInstance, Task> release,
         TimeProvider clock,
-        ILogger logger)
+        ILogger logger,
+        TrustedNetworks trusted)
     {
         Id = id;
         Name = name;
@@ -63,6 +65,7 @@ public sealed class RunInstance : IAsyncDisposable
         _release = release;
         _clock = clock;
         _logger = logger;
+        _trusted = trusted;
         CreatedAt = clock.GetUtcNow();
         _runner = new SimulationRunner(context.Engine, clock);
     }
@@ -91,7 +94,6 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>Modbus 从站。未激活时为 null——端口分配了但不监听。</summary>
     public ModbusTcpAdapter? Modbus { get; private set; }
 
-    /// <summary>允许连接的来源 IP 名单。未激活时为空。</summary>
     /// <summary>允许连入的来源 IP。共享实例里多人各自激活，名单里会有好几个。</summary>
     public IReadOnlyList<string> AllowedIps => _allowedIps.ToArray();
 
@@ -99,6 +101,91 @@ public sealed class RunInstance : IAsyncDisposable
     public string? AllowedIp => _allowedIps.Count > 0 ? _allowedIps[^1] : null;
 
     private readonly List<string> _allowedIps = [];
+
+    /// <summary>是否放行受信任网段内的来源地址。</summary>
+    /// <remarks>
+    /// 教学场景：教师开一个实例，全班学生的程序都从各自电脑连上来，
+    /// 不必每人先在自己机器上点一次激活。开关由归属者或参与者控制。
+    /// </remarks>
+    public bool SameSubnetAllowed
+    {
+        get
+        {
+            lock (_clients)
+            {
+                return _sameSubnetAllowed;
+            }
+        }
+    }
+
+    private bool _sameSubnetAllowed;
+
+    /// <summary>是否已经签发过连接令牌。</summary>
+    public bool HasConnectionToken
+    {
+        get
+        {
+            lock (_clients)
+            {
+                return _connectionTokenHash is not null;
+            }
+        }
+    }
+
+    /// <summary>连接令牌的签发时刻。没有令牌时为 null。</summary>
+    public DateTimeOffset? ConnectionTokenCreatedAt
+    {
+        get
+        {
+            lock (_clients)
+            {
+                return _connectionTokenCreatedAt;
+            }
+        }
+    }
+
+    private string? _connectionTokenHash;
+    private DateTimeOffset? _connectionTokenCreatedAt;
+
+    /// <summary>
+    /// 签发连接令牌，返回明文。服务端只留哈希——丢了就重新签发。
+    /// </summary>
+    /// <remarks>
+    /// 令牌是「准入证」：对方拿它换一次准入，服务端把对方的来源 IP 放进名单，
+    /// 之后他那台机器就能用标准 Modbus 工具直接连。重新签发会让旧令牌失效。
+    /// </remarks>
+    public string IssueConnectionToken()
+    {
+        string token = ConnectionToken.New();
+        lock (_clients)
+        {
+            _connectionTokenHash = ConnectionToken.Hash(token);
+            _connectionTokenCreatedAt = _clock.GetUtcNow();
+        }
+
+        return token;
+    }
+
+    /// <summary>作废当前令牌。已经换到准入的来源 IP 不受影响。</summary>
+    public bool RevokeConnectionToken()
+    {
+        lock (_clients)
+        {
+            bool existed = _connectionTokenHash is not null;
+            _connectionTokenHash = null;
+            _connectionTokenCreatedAt = null;
+            return existed;
+        }
+    }
+
+    /// <summary>校验令牌是否与本实例当前签发的那个一致。</summary>
+    public bool VerifyConnectionToken(string token)
+    {
+        lock (_clients)
+        {
+            return _connectionTokenHash is not null && ConnectionToken.Matches(_connectionTokenHash, token);
+        }
+    }
 
     /// <summary>Modbus 端口是否已激活（正在监听）。</summary>
     public bool IsActivated => Modbus is not null;
@@ -241,41 +328,9 @@ public sealed class RunInstance : IAsyncDisposable
                 return true;
             }
 
-            for (int attempt = 1; ; attempt++)
-            {
-                ModbusTcpAdapter adapter = new(new ModbusTcpOptions
-                {
-                    BoundAddress = _ports.BoundAddress,
-                    UnitId = Context.ConnectionInfo.UnitId,
-                    AuthorizeClient = Admit,
-                    OnClientDisconnected = _ => Disconnected(),
-                });
-
-                try
-                {
-                    await adapter.StartAsync(Context, _cts.Token);
-                    Modbus = adapter;
-                    // 撤销激活只关监听，不回拨仿真。重连沿用这条时钟。
-                    return true;
-                }
-                catch (SocketException exception)
-                {
-                    await adapter.DisposeAsync();
-                    if (attempt >= 3 || !_ports.TryAllocate(out int next))
-                    {
-                        throw new InvalidOperationException("Modbus 端口暂时不可用，请稍后重试。", exception);
-                    }
-
-                    int previous = Port;
-                    Context.ConnectionInfo.Port = next;
-                    _ports.Release(previous);
-                }
-                catch
-                {
-                    await adapter.DisposeAsync();
-                    throw;
-                }
-            }
+            await StartListenerAsync();
+            // 撤销激活只关监听，不回拨仿真。重连沿用这条时钟。
+            return true;
         }
         finally
         {
@@ -292,12 +347,85 @@ public sealed class RunInstance : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 确保 Modbus 从站已在监听。已在监听则什么都不做。
+    /// </summary>
+    /// <remarks>
+    /// 激活之外还需要「打开端口」的场景有两个：同网段放行，以及凭连接令牌换准入。
+    /// 它们都只管准入，不该各自复制一份监听逻辑。
+    /// </remarks>
+    public async Task<bool> EnsureListeningAsync()
+    {
+        await _lifecycle.WaitAsync();
+        try
+        {
+            if (Modbus is not null)
+            {
+                return true;
+            }
+
+            if (State != RunState.Running)
+            {
+                return false;
+            }
+
+            await StartListenerAsync();
+            return true;
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    /// <summary>启动从站监听。端口被占时换一个，最多试三次。调用方须持有生命周期锁。</summary>
+    private async Task StartListenerAsync()
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            ModbusTcpAdapter adapter = new(new ModbusTcpOptions
+            {
+                BoundAddress = _ports.BoundAddress,
+                UnitId = Context.ConnectionInfo.UnitId,
+                AuthorizeClient = Admit,
+                OnClientDisconnected = _ => Disconnected(),
+            });
+
+            try
+            {
+                await adapter.StartAsync(Context, _cts.Token);
+                Modbus = adapter;
+                return;
+            }
+            catch (SocketException exception)
+            {
+                await adapter.DisposeAsync();
+                if (attempt >= 3 || !_ports.TryAllocate(out int next))
+                {
+                    throw new InvalidOperationException("Modbus 端口暂时不可用，请稍后重试。", exception);
+                }
+
+                int previous = Port;
+                Context.ConnectionInfo.Port = next;
+                _ports.Release(previous);
+            }
+            catch
+            {
+                await adapter.DisposeAsync();
+                throw;
+            }
+        }
+    }
+
     // 准入与计数不能分开，否则超时检查可能在两者之间撤销刚接入的会话。
     private bool Admit(string ipAddress)
     {
         lock (_clients)
         {
-            if (!_allowedIps.Contains(ipAddress, StringComparer.Ordinal))
+            // 三条放行通道：激活绑定的 IP、令牌换来的 IP、受信任网段。
+            bool known = _allowedIps.Contains(ipAddress, StringComparer.Ordinal);
+            bool sameSubnet = _sameSubnetAllowed && _trusted.Contains(ipAddress);
+            if (!known && !sameSubnet)
             {
                 return false;
             }
@@ -305,6 +433,57 @@ public sealed class RunInstance : IAsyncDisposable
             _connected++;
             return true;
         }
+    }
+
+    /// <summary>开关「同网段放行」。受信任网段由部署方配置，实例自己决定开不开。</summary>
+    public void SetSameSubnetAllowed(bool allowed)
+    {
+        lock (_clients)
+        {
+            _sameSubnetAllowed = allowed;
+        }
+    }
+
+    /// <summary>
+    /// 把一个来源 IP 放进准入名单。出示连接令牌换准入时走这里。
+    /// </summary>
+    public void AllowIp(string ipAddress)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ipAddress);
+        lock (_clients)
+        {
+            if (!_allowedIps.Contains(ipAddress, StringComparer.Ordinal))
+            {
+                _allowedIps.Add(ipAddress);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 凭连接令牌换准入：核对令牌，把来源 IP 放进名单，并确保从站已在监听。
+    /// </summary>
+    /// <remarks>
+    /// 顺序有意为之：先确认端口能开，再登记来源 IP。
+    /// 否则令牌会白白消耗掉——对方拿到准入却连不上，端口却已经开着了。
+    /// </remarks>
+    /// <param name="token">出示的令牌明文。</param>
+    /// <param name="ipAddress">出示者的来源地址。</param>
+    /// <returns>令牌无效或实例不可用时返回 false。</returns>
+    public async Task<bool> RedeemConnectionTokenAsync(string token, string ipAddress)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ipAddress);
+        if (!VerifyConnectionToken(token))
+        {
+            return false;
+        }
+
+        if (!await EnsureListeningAsync())
+        {
+            return false;
+        }
+
+        AllowIp(ipAddress);
+        return true;
     }
 
     private void Disconnected()

@@ -202,6 +202,7 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 | `Mqtt:Port` | 1883；0 由系统分配 |
 | `Modbus:PortStart`、`Modbus:PortEnd` | 1502–1699，含两端 |
 | `Modbus:ActivationTimeoutMinutes` | 120。未接入时从激活开始，接入过则从最后一个已准入连接断开开始 |
+| `Modbus:TrustedCidrs` | 空。追加受信任网段（逗号分隔的 CIDR，如 `172.16.90.0/24`）。另自动信任 `Modbus:PublicHost` 所在的 /24。实例开启「同网段放行」后，这些网段里的机器可直接连 Modbus |
 | `Runs:MaxPerUser`、`Runs:MaxDurationMinutes` | 每人 2 个，创建起 240 分钟到期停止；与端口空闲无关 |
 | `Classroom:NeverActivatedMinutes` | 10。实例创建后多久仍未激活就在课堂总览上提示；只影响提示，不影响运行 |
 | `Web:TrustedProxyAddresses` | 空。登记可信反向代理的 IP（逗号分隔），服务端据此还原真实来源 IP；默认只信回环 |
@@ -265,6 +266,24 @@ Vite 代理已配置 `xfwd` 带上真实客户端 IP，服务端也只对**可�
 两边配合，准入 IP 才绑得住学生机。直连服务时不认转发头，客户端自己塞的 `X-Forwarded-For` 不算数。
 
 反向代理部署时，把代理地址登记进 `Web:TrustedProxyAddresses`（逗号分隔的 IP），否则真实来源 IP 认不出来。
+
+### 学生机怎么被放行
+
+Modbus 从站只放行「准入名单」里的来源地址。名单有三条来源：
+
+| 通道 | 谁来开 | 怎么用 |
+| --- | --- | --- |
+| 激活绑定 | 归属者或参与者在自己的机器上点「激活」 | 绑的是激活者的来源 IP；同一台机器之后直接连 |
+| 同网段放行 | 实例页勾选「同网段放行」 | 受信任网段里的机器直接连，不用任何凭证 |
+| 连接令牌 | 实例页签发令牌并交给要接入的人 | 对方在**将来运行程序的那台机器**上打开 `/connect` 填令牌，服务端把该机的来源 IP 记进名单；之后用标准 Modbus 工具连 |
+
+令牌只显示一次，服务端只留哈希。它不随 Modbus 报文走（协议里没有放它的位置），
+而是用来「换准入」——换来的是那台机器的来源地址，不是一次性通行证。
+作废令牌不影响已经换到准入的机器。
+
+受信任网段的范围由部署方定：`Modbus:TrustedCidrs` 里显式写的那些，
+加上按 `Modbus:PublicHost` 自动推出来的 /24（写成主机名时给不出网段，就只有前者）。
+**实例自己决定开不开**：默认不开，否则同机房的学生能连上彼此的设备。
 
 ## 参与开发
 

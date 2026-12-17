@@ -33,6 +33,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width
 textarea { resize: vertical; }
 fieldset { border: 0; padding: 0; }
 label { display: grid; gap: 6px; font-weight: 600; }
+label.inline { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 legend { font-weight: 600; padding: 0; margin-bottom: 7px; }
 [role="alert"], .feedback, .success { margin-top: 14px; }
 .success { color: var(--accent); }

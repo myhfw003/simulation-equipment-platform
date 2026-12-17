@@ -28,6 +28,10 @@ public static class RunsApi
         group.MapGet("/{runId}/endpoints", GetEndpoints);
         group.MapGet("/{runId}/wiring", GetWiring);
         group.MapGet("/{runId}/guide", GetGuide);
+        group.MapGet("/{runId}/access", GetAccess);
+        group.MapPost("/{runId}/same-subnet", SetSameSubnet);
+        group.MapPost("/{runId}/connection-token", IssueConnectionToken);
+        group.MapDelete("/{runId}/connection-token", RevokeConnectionToken);
         group.MapPost("/{runId}/stop", Stop);
         group.MapPost("/{runId}/activate", Activate);
         group.MapPost("/{runId}/deactivate", Deactivate);
@@ -78,6 +82,129 @@ public static class RunsApi
         context.Response.Headers.CacheControl = "private, no-store";
         return Results.Ok(guides.Build(run, manager.ModbusPublicHost, manager.MqttPublicHost));
     }
+
+    /// <summary>实例的接入方式：同网段放行开关、令牌状态与受信任网段。</summary>
+    private static async Task<IResult> GetAccess(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes)
+    {
+        (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        return Results.Ok(Access(run, manager));
+    }
+
+    /// <summary>开关「同网段放行」。</summary>
+    /// <remarks>
+    /// 打开这个口子，语义上就是「同网段的学生机可以直接连上来了」，
+    /// 所以顺手把端口也打开——不然开关亮着却连不上，比不开还费解。
+    /// </remarks>
+    private static async Task<IResult> SetSameSubnet(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken,
+        SameSubnetRequest? request)
+    {
+        (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        string? actor = CurrentUserResolver.Resolve(context);
+        bool enabled = request?.Enabled ?? false;
+        run.SetSameSubnetAllowed(enabled);
+
+        if (enabled)
+        {
+            try
+            {
+                await run.EnsureListeningAsync();
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Problem(exception.Message, statusCode: StatusCodes.Status409Conflict);
+            }
+        }
+
+        await audit.RecordAsync(
+            enabled ? "run.samesubnet.enable" : "run.samesubnet.disable",
+            actor,
+            "run",
+            run.Id,
+            enabled ? "放行受信任网段" : "收回受信任网段",
+            SourceIp(context),
+            cancellationToken);
+
+        return Results.Ok(Access(run, manager));
+    }
+
+    /// <summary>签发连接令牌。明文只在这里返回一次。</summary>
+    /// <remarks>
+    /// 服务端只留哈希，所以明文丢了没法找回，只能重新签发。
+    /// 审计里只记「签发过」，不记令牌本身。
+    /// </remarks>
+    private static async Task<IResult> IssueConnectionToken(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        string? actor = CurrentUserResolver.Resolve(context);
+        string token = run.IssueConnectionToken();
+
+        await audit.RecordAsync("run.token.issue", actor, "run", run.Id,
+            "签发连接令牌", SourceIp(context), cancellationToken);
+
+        return Results.Ok(new ConnectionTokenDto(run.Id, token, run.ConnectionTokenCreatedAt!.Value));
+    }
+
+    /// <summary>作废连接令牌。已经换到准入的来源 IP 不受影响。</summary>
+    private static async Task<IResult> RevokeConnectionToken(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        string? actor = CurrentUserResolver.Resolve(context);
+        bool existed = run.RevokeConnectionToken();
+
+        await audit.RecordAsync("run.token.revoke", actor, "run", run.Id,
+            existed ? "作废连接令牌" : "本来就没有令牌", SourceIp(context), cancellationToken);
+
+        return Results.Ok(Access(run, manager));
+    }
+
+    private static RunAccessDto Access(RunInstance run, RunManager manager) => new(
+        run.Id,
+        run.SameSubnetAllowed,
+        run.HasConnectionToken,
+        run.ConnectionTokenCreatedAt,
+        manager.Trusted.Describe());
 
     /// <summary>取本人可用���实例；不可见时给出 401 / 404 / 403。</summary>
     /// <remarks>
