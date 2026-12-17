@@ -22,6 +22,9 @@ public sealed class SceneRow
     /// <summary>创建者账号 Id。</summary>
     public required string OwnerId { get; set; }
 
+    /// <summary>是否公开。公开的场景进「场景库」，人人可展开，只有作者能改。</summary>
+    public bool IsPublic { get; set; }
+
     /// <summary>过程底座类型，如 <c>GreenhouseProcess</c>。</summary>
     public required string ProcessType { get; set; }
 
@@ -85,11 +88,13 @@ public static class SceneInstanceMode
 /// <summary>场景与场景实例的持久化。只做存取，不含设备类型的知识。</summary>
 public sealed class SceneRepository(AppDbContext database)
 {
-    /// <summary>列出某人的场景。</summary>
-    public async Task<IReadOnlyList<SceneRow>> ListAsync(string ownerId, CancellationToken cancellationToken = default) =>
+    /// <summary>列出某人可见的场景：公开的场景库，加上自己私有的。</summary>
+    public async Task<IReadOnlyList<SceneRow>> ListVisibleAsync(
+        string ownerId,
+        CancellationToken cancellationToken = default) =>
         await database.Scenes
             .AsNoTracking()
-            .Where(scene => scene.OwnerId == ownerId)
+            .Where(scene => scene.IsPublic || scene.OwnerId == ownerId)
             .OrderBy(scene => scene.Id)
             .ToListAsync(cancellationToken);
 
@@ -116,6 +121,7 @@ public sealed class SceneRepository(AppDbContext database)
 
         existing.Name = scene.Name;
         existing.Description = scene.Description;
+        existing.IsPublic = scene.IsPublic;
         existing.ProcessType = scene.ProcessType;
         existing.ProcessJson = scene.ProcessJson;
         existing.DevicesJson = scene.DevicesJson;

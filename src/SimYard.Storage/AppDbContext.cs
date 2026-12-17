@@ -157,6 +157,8 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         scene.Property(item => item.DevicesJson).HasColumnType("TEXT");
         scene.Property(item => item.StartTime).HasMaxLength(16);
         scene.HasIndex(item => item.OwnerId);
+        // 公开场景进场景库：按可见性查时要走索引。
+        scene.HasIndex(item => item.IsPublic);
 
         var sceneInstance = modelBuilder.Entity<SceneInstanceRow>();
         sceneInstance.ToTable("SceneInstances");

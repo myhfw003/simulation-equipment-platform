@@ -190,6 +190,76 @@ public sealed class SceneTests : IClassFixture<TestHostFactory>
         Assert.DoesNotContain(list, item => item.Name == "缺货实例");
     }
 
+    [Fact]
+    public async Task 公开的场景进场景库_别人能展开但改不了()
+    {
+        using HttpClient author = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        string other = await _factory.ImportStudentAsync("借用场景的人");
+        using HttpClient guest = await _factory.LoginAsync(other, "student123");
+
+        using HttpResponseMessage created = await author.PostAsJsonAsync("/api/scenes", new SceneSaveRequest(
+            "公开的教学场景", "谁都能拿去用", IsPublic: true,
+            Devices: [new SceneDeviceItemDto("TemperatureProbe", 1)]));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        SceneDto? scene = await created.Content.ReadFromJsonAsync<SceneDto>();
+        Assert.NotNull(scene);
+        Assert.True(scene.IsPublic);
+
+        // 场景库里能看到。
+        List<SceneDto>? visible = await guest.GetFromJsonAsync<List<SceneDto>>("/api/scenes");
+        Assert.NotNull(visible);
+        Assert.Contains(visible, item => item.Id == scene.Id);
+
+        // 能展开成自己的实例。
+        using HttpResponseMessage instance = await guest.PostAsJsonAsync(
+            $"/api/scenes/{scene.Id}/instances", new InstantiateSceneRequest("借来的实例"));
+        Assert.Equal(HttpStatusCode.Created, instance.StatusCode);
+
+        // 但改不动：只有作者能改场景。
+        using HttpResponseMessage update = await guest.PutAsJsonAsync($"/api/scenes/{scene.Id}", new SceneSaveRequest(
+            "我要改名字", IsPublic: false,
+            Devices: [new SceneDeviceItemDto("TemperatureProbe", 9)]));
+        Assert.Equal(HttpStatusCode.NotFound, update.StatusCode);
+
+        using HttpResponseMessage remove = await guest.DeleteAsync($"/api/scenes/{scene.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, remove.StatusCode);
+
+        // 作者那边没被动过。
+        SceneDto? reread = await author.GetFromJsonAsync<SceneDto>($"/api/scenes/{scene.Id}");
+        Assert.NotNull(reread);
+        Assert.Equal("公开的教学场景", reread.Name);
+        Assert.True(reread.IsPublic);
+    }
+
+    [Fact]
+    public async Task 私有场景别人看不见_改成公开后才进场景库()
+    {
+        using HttpClient author = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        string other = await _factory.ImportStudentAsync("看不到的人");
+        using HttpClient guest = await _factory.LoginAsync(other, "student123");
+
+        using HttpResponseMessage created = await author.PostAsJsonAsync("/api/scenes", new SceneSaveRequest(
+            "先私有", Devices: [new SceneDeviceItemDto("TemperatureProbe", 1)]));
+        SceneDto? scene = await created.Content.ReadFromJsonAsync<SceneDto>();
+        Assert.NotNull(scene);
+
+        List<SceneDto>? before = await guest.GetFromJsonAsync<List<SceneDto>>("/api/scenes");
+        Assert.NotNull(before);
+        Assert.DoesNotContain(before, item => item.Id == scene.Id);
+
+        using HttpResponseMessage hidden = await guest.GetAsync($"/api/scenes/{scene.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+
+        // 改成公开。
+        using HttpResponseMessage opened = await author.PutAsJsonAsync($"/api/scenes/{scene.Id}", new SceneSaveRequest(
+            "先私有", IsPublic: true, Devices: [new SceneDeviceItemDto("TemperatureProbe", 1)]));
+        Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+
+        List<SceneDto>? after = await guest.GetFromJsonAsync<List<SceneDto>>("/api/scenes");
+        Assert.NotNull(after);
+        Assert.Contains(after, item => item.Id == scene.Id);
+    }
+
     /// <summary>开一个属于这个用例的账号。实例配额按人算，不能都挤在同一个账号上。</summary>
     private async Task<HttpClient> NewUserAsync(string displayName)
     {

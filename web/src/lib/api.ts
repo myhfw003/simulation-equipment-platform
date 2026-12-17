@@ -138,7 +138,7 @@ export type SceneDeviceItem = {
 };
 /** 场景：过程底座加若干种设备，各有不同数量。 */
 export type Scene = {
-  id: number; name: string; description: string; ownerId: string;
+  id: number; name: string; description: string; ownerId: string; isPublic: boolean;
   processType: string; processParameters: Record<string, number>;
   devices: SceneDeviceItem[]; startTime: string; stepSeconds: number;
   createdAt: string; updatedAt: string;
@@ -319,6 +319,7 @@ export function createApi(expire: () => void) {
       send('/scenes' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', {
         name: scene.name,
         description: scene.description,
+        isPublic: scene.isPublic,
         processType: scene.processType,
         processParameters: scene.processParameters,
         devices: scene.devices,

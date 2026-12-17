@@ -59,10 +59,13 @@ function ManifestEditor({ types, draft, onChange }: {
 }
 
 /** 场景卡片：清单摘要与「开一个实例」。 */
-function SceneCard({ scene, types, onOpen }: {
+function SceneCard({ scene, types, mine, onOpen, onEdit, onRemove }: {
   scene: Scene;
   types: DeviceType[];
+  mine: boolean;
   onOpen: (scene: Scene, mode: string) => void;
+  onEdit: (scene: Scene) => void;
+  onRemove: (scene: Scene) => void;
 }) {
   const [mode, setMode] = useState('Independent');
   const name = (type: string) => types.find(item => item.type === type)?.displayName ?? type;
@@ -72,6 +75,12 @@ function SceneCard({ scene, types, onOpen }: {
     <div className="sectionTitle">
       <h2>{scene.name}</h2>
       <span className="muted">{total} 台设备</span>
+    </div>
+    <div className="meta">
+      {scene.isPublic
+        ? <span className="version">场景库公开</span>
+        : <span className="muted">私有</span>}
+      {!mine && <small>作者 {scene.ownerId}</small>}
     </div>
     {scene.description && <p className="muted">{scene.description}</p>}
     <ul className="plainList">
@@ -88,6 +97,10 @@ function SceneCard({ scene, types, onOpen }: {
         <option value="Shared">共享一份（多人连同一套）</option>
       </select>
       <button className="primary" onClick={() => onOpen(scene, mode)}>开一个实例</button>
+      {mine && <>
+        <button className="plain" onClick={() => onEdit(scene)}>修改</button>
+        <button className="plain" onClick={() => onRemove(scene)}>删除</button>
+      </>}
     </div>
   </article>;
 }
@@ -99,7 +112,7 @@ function SceneCard({ scene, types, onOpen }: {
  * 再按端子表接到过程对象上，自动排好寄存器地址。
  */
 export function ScenesPage() {
-  const { api } = useAuth();
+  const { api, user } = useAuth();
   const navigate = useNavigate();
   const scenes = useLoad(api.scenes);
   const types = useLoad(api.deviceTypes);
@@ -108,18 +121,22 @@ export function ScenesPage() {
   // 编辑中的场景：0 表示新建，其余是场景 Id。
   const [editingId, setEditingId] = useState(0);
   const [editing, setEditing] = useState(false);
+  const [isPublic, setIsPublic] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [draft, setDraft] = useState<Draft[]>([]);
   const [notice, setNotice] = useState('');
 
   const catalog = types.data ?? [];
+  const mine = (scenes.data ?? []).filter(scene => scene.ownerId === user?.userName);
+  const others = (scenes.data ?? []).filter(scene => scene.ownerId !== user?.userName);
 
   function startNew() {
     setEditingId(0);
     setEditing(true);
     setName('');
     setDescription('');
+    setIsPublic(false);
     setDraft([{ type: '', count: 1, source: 'Generated' }]);
   }
 
@@ -128,6 +145,7 @@ export function ScenesPage() {
     setEditing(true);
     setName(scene.name);
     setDescription(scene.description);
+    setIsPublic(scene.isPublic);
     setDraft(scene.devices.map(item => ({
       type: item.type, count: item.count, source: item.source ?? 'Generated',
     })));
@@ -139,7 +157,7 @@ export function ScenesPage() {
       .filter(item => item.type && item.count > 0)
       .map(item => ({ type: item.type, count: item.count, source: item.source ?? 'Generated' }));
     if (!devices.length) throw new Error('场景里至少要有一种设备。');
-    await api.saveScene({ name, description, devices }, editingId || undefined);
+    await api.saveScene({ name, description, devices, isPublic }, editingId || undefined);
     setEditing(false);
     setNotice('场景已保存。开一个实例就能连上去。');
     scenes.reload();
@@ -181,6 +199,11 @@ export function ScenesPage() {
         <label>用途说明
           <input value={description} onChange={event => setDescription(event.target.value)} />
         </label>
+        <label className="inline">
+          <input type="checkbox" checked={isPublic}
+            onChange={event => setIsPublic(event.target.checked)} />
+          公开到场景库（人人可展开，只有你能改）
+        </label>
         <div>
           <h3>设备清单</h3>
           <ManifestEditor types={catalog} draft={draft} onChange={setDraft} />
@@ -195,15 +218,28 @@ export function ScenesPage() {
 
     {!scenes.data ? <Loading {...scenes} /> : scenes.data.length === 0
       ? <p className="empty">还没有场景。先建一个：选几种设备、各要几台。</p>
-      : <div className="cards">
-        {scenes.data.map(scene =>
-          <SceneCard key={scene.id} scene={scene} types={catalog}
-            onOpen={(target, mode) => void action.run(() => open(target, mode))} />)}
-        {scenes.data.map(scene =>
-          <div className="buttons" key={'edit-' + scene.id}>
-            <button className="plain" onClick={() => startEdit(scene)}>修改</button>
-            <button className="plain" onClick={() => void action.run(() => remove(scene))}>删除</button>
-          </div>)}
+      : <div className="stack">
+        {mine.length > 0 && <>
+          <h2 className="groupTitle">我的场景</h2>
+          <div className="cards">
+            {mine.map(scene =>
+              <SceneCard key={scene.id} scene={scene} types={catalog} mine
+                onOpen={(target, mode) => void action.run(() => open(target, mode))}
+                onEdit={startEdit}
+                onRemove={target => void action.run(() => remove(target))} />)}
+          </div>
+        </>}
+        {others.length > 0 && <>
+          <h2 className="groupTitle">场景库</h2>
+          <p className="muted">别人公开的场景：可以直接开实例，不能改。</p>
+          <div className="cards">
+            {others.map(scene =>
+              <SceneCard key={scene.id} scene={scene} types={catalog} mine={false}
+                onOpen={(target, mode) => void action.run(() => open(target, mode))}
+                onEdit={startEdit}
+                onRemove={target => void action.run(() => remove(target))} />)}
+          </div>
+        </>}
       </div>}
   </section>;
 }

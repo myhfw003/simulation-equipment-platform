@@ -28,6 +28,7 @@ public sealed record SceneDeviceItemDto(
 /// <param name="Name">场景名称。</param>
 /// <param name="Description">用途说明。</param>
 /// <param name="OwnerId">创建者登录名。</param>
+/// <param name="IsPublic">是否公开。公开场景进场景库，人人可展开，只有作者能改。</param>
 /// <param name="ProcessType">过程底座类型。</param>
 /// <param name="ProcessParameters">过程参数覆盖。</param>
 /// <param name="Devices">设备清单。</param>
@@ -40,6 +41,7 @@ public sealed record SceneDto(
     string Name,
     string Description,
     string OwnerId,
+    bool IsPublic,
     string ProcessType,
     IReadOnlyDictionary<string, double> ProcessParameters,
     IReadOnlyList<SceneDeviceItemDto> Devices,
@@ -51,6 +53,7 @@ public sealed record SceneDto(
 /// <summary>保存场景的请求。</summary>
 /// <param name="Name">场景名称。</param>
 /// <param name="Description">用途说明。</param>
+/// <param name="IsPublic">是否公开到场景库。</param>
 /// <param name="ProcessType">过程底座类型，留空用默认温室。</param>
 /// <param name="ProcessParameters">过程参数覆盖。</param>
 /// <param name="Devices">设备清单。</param>
@@ -59,6 +62,7 @@ public sealed record SceneDto(
 public sealed record SceneSaveRequest(
     string Name,
     string? Description = null,
+    bool? IsPublic = null,
     string? ProcessType = null,
     IReadOnlyDictionary<string, double>? ProcessParameters = null,
     IReadOnlyList<SceneDeviceItemDto>? Devices = null,

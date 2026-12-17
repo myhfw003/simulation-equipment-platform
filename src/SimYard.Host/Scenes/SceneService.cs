@@ -41,17 +41,17 @@ public sealed class SceneService(
     /// <summary>可用的过程底座。</summary>
     public static IReadOnlyList<string> ProcessTypes { get; } = ["GreenhouseProcess"];
 
-    /// <summary>列出某人的场景。</summary>
+    /// <summary>列出可见的场景：公开的场景库，加上自己私有的。</summary>
     public async Task<IReadOnlyList<SceneDto>> ListAsync(string ownerId, CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<SceneRow> rows = await repository.ListAsync(ownerId, cancellationToken);
+        IReadOnlyList<SceneRow> rows = await repository.ListVisibleAsync(ownerId, cancellationToken);
         return rows.Select(ToDto).ToList();
     }
 
-    /// <summary>按 Id 读场景。只允许读自己的。</summary>
+    /// <summary>按 Id 读场景。公开的场景谁都能读。</summary>
     public async Task<SceneDto> GetAsync(int id, string ownerId, CancellationToken cancellationToken = default)
     {
-        SceneRow row = await FindOwnAsync(id, ownerId, cancellationToken);
+        SceneRow row = await FindVisibleAsync(id, ownerId, cancellationToken);
         return ToDto(row);
     }
 
@@ -87,6 +87,7 @@ public sealed class SceneService(
                 Name = request.Name.Trim(),
                 Description = request.Description?.Trim() ?? string.Empty,
                 OwnerId = ownerId,
+                IsPublic = request.IsPublic ?? false,
                 ProcessType = processType,
                 ProcessJson = JsonSerializer.Serialize(request.ProcessParameters ?? Empty, JsonOptions),
                 DevicesJson = JsonSerializer.Serialize(items, JsonOptions),
@@ -99,9 +100,14 @@ public sealed class SceneService(
         }
         else
         {
+            // 只有作者能改：公开场景别人可以拿去用，但改不动。
             row = await FindOwnAsync(id.Value, ownerId, cancellationToken);
             row.Name = request.Name.Trim();
             row.Description = request.Description?.Trim() ?? string.Empty;
+            if (request.IsPublic is not null)
+            {
+                row.IsPublic = request.IsPublic.Value;
+            }
             row.ProcessType = processType;
             row.ProcessJson = JsonSerializer.Serialize(request.ProcessParameters ?? Empty, JsonOptions);
             row.DevicesJson = JsonSerializer.Serialize(items, JsonOptions);
@@ -135,7 +141,8 @@ public sealed class SceneService(
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
-        SceneRow scene = await FindOwnAsync(sceneId, ownerId, cancellationToken);
+        // 展开公开的场景不需要是它的作者：场景库的意义就在这儿。
+        SceneRow scene = await FindVisibleAsync(sceneId, ownerId, cancellationToken);
 
         string mode = string.IsNullOrWhiteSpace(request.Mode)
             ? SceneInstanceMode.Independent
@@ -313,6 +320,19 @@ public sealed class SceneService(
         return result;
     }
 
+    /// <summary>找场景：公开的谁都看得见，私有的只有作者。</summary>
+    private async Task<SceneRow> FindVisibleAsync(int id, string ownerId, CancellationToken cancellationToken)
+    {
+        SceneRow row = await repository.FindAsync(id, cancellationToken)
+            ?? throw new SceneNotFoundException("没有这个场景。");
+        if (!row.IsPublic && !row.OwnerId.Equals(ownerId, StringComparison.Ordinal))
+        {
+            throw new SceneNotFoundException("没有这个场景。");
+        }
+
+        return row;
+    }
+
     private async Task<SceneRow> FindOwnAsync(int id, string ownerId, CancellationToken cancellationToken)
     {
         SceneRow row = await repository.FindAsync(id, cancellationToken)
@@ -356,6 +376,7 @@ public sealed class SceneService(
         row.Name,
         row.Description,
         row.OwnerId,
+        row.IsPublic,
         row.ProcessType,
         DeserializeParameters(row.ProcessJson),
         DeserializeItems(row.DevicesJson),
