@@ -36,6 +36,9 @@ appsettings.Local.json
 .DS_Store
 Thumbs.db
 
+# 发布产物拷贝到项目目录下的前端静态文件
+src/SimYard.Host/wwwroot/
+
 # 本地数据库文件
 *.db
 *.db-shm
