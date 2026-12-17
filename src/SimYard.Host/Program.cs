@@ -56,6 +56,11 @@ builder.Services
 
 builder.Services.AddAuthorization();
 
+// 读请求体时不区分大小写：前端发 camelCase，.NET 客户端默认发 PascalCase，
+// 两种都得能绑上，否则 Mode 之类的可选参数会静默变成默认值。
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.PropertyNameCaseInsensitive = true);
+
 builder.Services.AddSignalR();
 builder.Services.AddEndpointsApiExplorer();
 
@@ -91,7 +96,8 @@ builder.Services.AddSingleton(services =>
     {
         ModbusPublicHost = PublicHost(config, "Modbus"),
         MqttPublicHost = PublicHost(config, "Mqtt"),
-        MaxRunsPerUser = config.GetValue<int?>("Runs:MaxPerUser") ?? 2,
+        // 课次那套用法下两个够用；改成场景与实例之后，一个使用者可能要同时开着几个场景做对比。
+        MaxRunsPerUser = config.GetValue<int?>("Runs:MaxPerUser") ?? 5,
         MaxDurationMinutes = config.GetValue<int?>("Runs:MaxDurationMinutes") ?? 240,
         ActivationTimeoutMinutes = config.GetValue<int?>("Modbus:ActivationTimeoutMinutes") ?? 120,
         ActivationCheckSeconds = config.GetValue<int?>("Modbus:ActivationCheckSeconds") ?? 30,

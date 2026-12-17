@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using SimYard.Host.Contracts;
 using SimYard.Host.Scenes;
@@ -28,6 +29,13 @@ public static class ScenesApi
         var instances = app.MapGroup("/api/scene-instances");
         instances.MapGet("/", ListInstancesAsync).RequireAuthorization();
         instances.MapGet("/{id:int}", GetInstanceAsync).RequireAuthorization();
+
+        // 共享实例：创建者发邀请码，别人凭码加入。参与者与创建者同权。
+        instances.MapPost("/{id:int}/invite", InviteAsync).RequireAuthorization();
+        instances.MapPost("/{id:int}/join", JoinAsync).RequireAuthorization();
+        // 只凭邀请码加入：用户不必先知道实例号。
+        instances.MapPost("/join", JoinByCodeAsync).RequireAuthorization();
+        instances.MapGet("/{id:int}/participants", ListParticipantsAsync).RequireAuthorization();
     }
 
     /// <summary>可用的过程底座。</summary>
@@ -157,10 +165,16 @@ public static class ScenesApi
             return Results.Unauthorized();
         }
 
+        // 请求体可能没有，也可能是分块传输（此时 ContentLength 为 null）。
+        // 所以直接尝试读，读不出来就用默认值。
         InstantiateSceneRequest? request = null;
-        if (context.Request.ContentLength is > 0)
+        try
         {
             request = await context.Request.ReadFromJsonAsync<InstantiateSceneRequest>(cancellationToken);
+        }
+        catch (JsonException)
+        {
+            request = null;
         }
 
         try
@@ -211,6 +225,129 @@ public static class ScenesApi
         try
         {
             return Results.Ok(await scenes.GetInstanceAsync(id, owner, cancellationToken));
+        }
+        catch (SceneNotFoundException error)
+        {
+            return Results.NotFound(error.Message);
+        }
+    }
+
+    /// <summary>生成共享实例的邀请码。只有创建者能发。</summary>
+    private static async Task<IResult> InviteAsync(
+        int id,
+        HttpContext context,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        try
+        {
+            SceneInviteDto invite = await scenes.InviteAsync(owner, id, cancellationToken);
+            await audit.RecordAsync("scene.invite", owner, "scene-instance", id.ToString(),
+                "生成共享实例邀请码", SourceIp(context), cancellationToken);
+            return Results.Ok(invite);
+        }
+        catch (SceneNotFoundException error)
+        {
+            return Results.NotFound(error.Message);
+        }
+        catch (SceneException error)
+        {
+            return Results.BadRequest(error.Message);
+        }
+    }
+
+    /// <summary>凭邀请码加入共享实例。</summary>
+    private static async Task<IResult> JoinAsync(
+        int id,
+        HttpContext context,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? user = CurrentUserResolver.Resolve(context);
+        if (user is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        SceneJoinRequest? request = await context.Request.ReadFromJsonAsync<SceneJoinRequest>(cancellationToken);
+        if (request is null || string.IsNullOrWhiteSpace(request.Code))
+        {
+            return Results.BadRequest("请填写邀请码。");
+        }
+
+        try
+        {
+            SceneInstanceDto instance = await scenes.JoinAsync(user, id, request.Code, cancellationToken);
+            await audit.RecordAsync("scene.join", user, "scene-instance", id.ToString(),
+                "加入共享实例", SourceIp(context), cancellationToken);
+            return Results.Ok(instance);
+        }
+        catch (SceneNotFoundException error)
+        {
+            return Results.NotFound(error.Message);
+        }
+        catch (SceneException error)
+        {
+            return Results.BadRequest(error.Message);
+        }
+    }
+
+    /// <summary>凭邀请码加入共享实例，不用先知道实例号。</summary>
+    private static async Task<IResult> JoinByCodeAsync(
+        HttpContext context,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? user = CurrentUserResolver.Resolve(context);
+        if (user is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        SceneJoinRequest? request = await context.Request.ReadFromJsonAsync<SceneJoinRequest>(cancellationToken);
+        if (request is null || string.IsNullOrWhiteSpace(request.Code))
+        {
+            return Results.BadRequest("请填写邀请码。");
+        }
+
+        try
+        {
+            SceneInstanceDto instance = await scenes.JoinByCodeAsync(user, request.Code, cancellationToken);
+            await audit.RecordAsync("scene.join", user, "scene-instance", instance.Id.ToString(),
+                "凭邀请码加入共享实例", SourceIp(context), cancellationToken);
+            return Results.Ok(instance);
+        }
+        catch (SceneException error)
+        {
+            return Results.BadRequest(error.Message);
+        }
+    }
+
+    /// <summary>列出共享实例的参与者。</summary>
+    private static async Task<IResult> ListParticipantsAsync(
+        int id,
+        HttpContext context,
+        SceneService scenes,
+        CancellationToken cancellationToken)
+    {
+        string? user = CurrentUserResolver.Resolve(context);
+        if (user is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        try
+        {
+            return Results.Ok(await scenes.ListParticipantsAsync(id, user, cancellationToken));
         }
         catch (SceneNotFoundException error)
         {

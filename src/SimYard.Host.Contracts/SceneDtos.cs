@@ -81,6 +81,21 @@ public sealed record InstantiateSceneRequest(string? Name = null, string? Mode =
 public sealed record SceneInstanceDeviceDto(
     string SerialNumber, string Type, string DisplayName);
 
+/// <summary>共享实例的参与者。</summary>
+/// <param name="UserName">登录名。</param>
+/// <param name="DisplayName">显示名。</param>
+public sealed record SceneParticipantDto(string UserName, string DisplayName);
+
+/// <summary>生成邀请码的结果。邀请码明文只在这一次返回。</summary>
+/// <param name="InstanceId">场景实例 Id。</param>
+/// <param name="Code">邀请码。</param>
+/// <param name="ParticipantCount">当前参与者人数。</param>
+public sealed record SceneInviteDto(int InstanceId, string Code, int ParticipantCount);
+
+/// <summary>凭邀请码加入共享实例。</summary>
+/// <param name="Code">邀请码。</param>
+public sealed record SceneJoinRequest(string Code);
+
 /// <summary>一次展开的场景实例。</summary>
 /// <param name="Id">实例 Id。</param>
 /// <param name="SceneId">来源场景 Id。</param>
@@ -89,6 +104,7 @@ public sealed record SceneInstanceDeviceDto(
 /// <param name="Mode">使用方式。</param>
 /// <param name="RunId">运行实例 Id。</param>
 /// <param name="Devices">展开出来的设备。</param>
+/// <param name="Participants">共享实例的参与者。</param>
 /// <param name="Running">运行实例是否还在跑。</param>
 /// <param name="CreatedAt">创建时间。</param>
 public sealed record SceneInstanceDto(
@@ -99,5 +115,6 @@ public sealed record SceneInstanceDto(
     string Mode,
     string RunId,
     IReadOnlyList<SceneInstanceDeviceDto> Devices,
+    IReadOnlyList<SceneParticipantDto> Participants,
     bool Running,
     DateTimeOffset CreatedAt);

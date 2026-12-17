@@ -79,7 +79,9 @@ public sealed record RunDetail(
     double StepSeconds,
     DateTimeOffset SimTime,
     bool ModbusActivated,
-    string? AllowedIp);
+    string? AllowedIp,
+    /// <summary>查看者能不能像归属者一样操作：归属者或共享实例的参与者。</summary>
+    bool CanOperate = false);
 
 /// <summary>Modbus 连接激活状态。</summary>
 /// <param name="RunId">实例 Id。</param>

@@ -215,6 +215,10 @@ namespace SimYard.Storage.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("InviteCodeHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Mode")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -228,6 +232,10 @@ namespace SimYard.Storage.Migrations
                     b.Property<string>("OwnerId")
                         .IsRequired()
                         .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ParticipantsJson")
+                        .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.Property<string>("RunId")

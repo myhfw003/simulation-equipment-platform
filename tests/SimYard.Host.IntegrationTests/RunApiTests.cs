@@ -104,15 +104,18 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         var userName = await _factory.ImportStudentAsync();
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var first = await client.PostAsJsonAsync("/api/runs", new { name = "1" });
-        var second = await client.PostAsJsonAsync("/api/runs", new { name = "2" });
-        var third = await client.PostAsJsonAsync("/api/runs", new { name = "3" });
+        // 配额是固定的（见 TestHostFactory），多开一个就该被挡下。
+        HttpResponseMessage[] created = new HttpResponseMessage[TestHostFactory.MaxRunsPerUser];
+        for (int index = 0; index < created.Length; index++)
+        {
+            created[index] = await client.PostAsJsonAsync("/api/runs", new { name = $"{index + 1}" });
+            Assert.Equal(HttpStatusCode.Created, created[index].StatusCode);
+        }
 
-        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
-        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, third.StatusCode);
+        using HttpResponseMessage over = await client.PostAsJsonAsync("/api/runs", new { name = "超了" });
+        Assert.Equal(HttpStatusCode.Conflict, over.StatusCode);
 
-        foreach (var response in new[] { first, second })
+        foreach (var response in created)
         {
             var detail = await response.Content.ReadFromJsonAsync<RunDetail>();
             Assert.NotNull(detail);
@@ -150,11 +153,11 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         using HttpClient client = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
         PortPool ports = _factory.Services.GetRequiredService<PortPool>();
         int before = ports.UsedCount;
-        HttpResponseMessage[] results = await Task.WhenAll(Enumerable.Range(0, 4)
+        HttpResponseMessage[] results = await Task.WhenAll(Enumerable.Range(0, TestHostFactory.MaxRunsPerUser + 2)
             .Select(index => client.PostAsJsonAsync("/api/runs", new { name = $"并行{index}" })));
-        Assert.Equal(2, results.Count(result => result.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(TestHostFactory.MaxRunsPerUser, results.Count(result => result.StatusCode == HttpStatusCode.Created));
         Assert.Equal(2, results.Count(result => result.StatusCode == HttpStatusCode.Conflict));
-        Assert.Equal(before + 2, ports.UsedCount);
+        Assert.Equal(before + TestHostFactory.MaxRunsPerUser, ports.UsedCount);
 
         foreach (HttpResponseMessage response in results.Where(result => result.IsSuccessStatusCode))
         {

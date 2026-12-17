@@ -45,6 +45,8 @@ export type Run = {
   id: string; ownerId: string; name: string; state: string; createdAt: string;
   componentCount: number; stepSeconds: number; simTime: string;
   modbusActivated: boolean; allowedIp: string | null;
+  // 查看者能不能像归属者一样操作：归属者或共享实例的参与者。
+  canOperate?: boolean;
 };
 export type Endpoints = {
   host: string; port: number; unitId: number; mqttHost: string; mqttPort: number;
@@ -145,10 +147,16 @@ export type Scene = {
 };
 /** 场景实例里的一台设备。 */
 export type SceneInstanceDevice = { serialNumber: string; type: string; displayName: string };
+/** 共享实例的参与者。 */
+export type SceneParticipant = { userName: string; displayName: string };
+/** 生成邀请码的结果。邀请码明文只给这一次。 */
+export type SceneInvite = { instanceId: number; code: string; participantCount: number };
 /** 一次展开的场景实例。 */
 export type SceneInstance = {
   id: number; sceneId: number; name: string; ownerId: string; mode: string;
-  runId: string; devices: SceneInstanceDevice[]; running: boolean; createdAt: string;
+  runId: string; devices: SceneInstanceDevice[];
+  participants: SceneParticipant[];
+  running: boolean; createdAt: string;
 };
 /** 批量铺开的结果：一个学生分到了什么。 */
 export type DeviceDistributeItem = {
@@ -330,6 +338,13 @@ export function createApi(expire: () => void) {
     instantiateScene: (id: number, name?: string, mode?: string) =>
       send('/scenes/' + id + '/instances', 'POST', { name, mode }).then(json<SceneInstance>),
     sceneInstances: () => send('/scene-instances').then(json<SceneInstance[]>),
+    // 共享实例：生成邀请码、凭码加入、看参与者。
+    inviteSceneInstance: (id: number) =>
+      send('/scene-instances/' + id + '/invite', 'POST', {}).then(json<SceneInvite>),
+    joinSceneInstance: (code: string) =>
+      send('/scene-instances/join', 'POST', { code }).then(json<SceneInstance>),
+    sceneParticipants: (id: number) =>
+      send('/scene-instances/' + id + '/participants').then(json<SceneParticipant[]>),
     // 按学生名单批量铺开：设备按顺序连续切分，每人一份。
     distributeDevices: (instanceIds: number[], assignees: string[]) =>
       send('/devices/distribute', 'POST', { instanceIds, assignees })

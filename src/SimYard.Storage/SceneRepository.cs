@@ -71,6 +71,12 @@ public sealed class SceneInstanceRow
     /// <summary>设备清单 JSON：序列号、类型、显示名。</summary>
     public string DevicesJson { get; set; } = "[]";
 
+    /// <summary>参与者登录名 JSON 数组。共享实例的同伙：与创建者同权。</summary>
+    public string ParticipantsJson { get; set; } = "[]";
+
+    /// <summary>邀请码哈希。邀请码本身只在生成时给创建者看一次，库里只留哈希。</summary>
+    public string? InviteCodeHash { get; set; }
+
     /// <summary>创建时间。</summary>
     public DateTimeOffset CreatedAt { get; set; }
 }
@@ -156,17 +162,42 @@ public sealed class SceneRepository(AppDbContext database)
         return instance;
     }
 
-    /// <summary>列出某人的场景实例。</summary>
-    public async Task<IReadOnlyList<SceneInstanceRow>> ListInstancesAsync(
-        string ownerId,
+    /// <summary>列出全部场景实例。可见性（归属者或参与者）由服务层判断。</summary>
+    public async Task<IReadOnlyList<SceneInstanceRow>> ListAllInstancesAsync(
         CancellationToken cancellationToken = default) =>
         await database.SceneInstances
             .AsNoTracking()
-            .Where(instance => instance.OwnerId == ownerId)
             .OrderBy(instance => instance.Id)
             .ToListAsync(cancellationToken);
 
     /// <summary>按 Id 查找场景实例。</summary>
     public Task<SceneInstanceRow?> FindInstanceAsync(int id, CancellationToken cancellationToken = default) =>
         database.SceneInstances.FirstOrDefaultAsync(instance => instance.Id == id, cancellationToken);
+
+    /// <summary>列出全部共享实例。按邀请码加入时要一个个比对。</summary>
+    public async Task<IReadOnlyList<SceneInstanceRow>> ListSharedAsync(CancellationToken cancellationToken = default) =>
+        await database.SceneInstances
+            .AsNoTracking()
+            .Where(instance => instance.Mode == SceneInstanceMode.Shared)
+            .OrderBy(instance => instance.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>按运行实例 Id 查找场景实例。</summary>
+    public Task<SceneInstanceRow?> FindInstanceByRunAsync(string runId, CancellationToken cancellationToken = default) =>
+        database.SceneInstances.FirstOrDefaultAsync(instance => instance.RunId == runId, cancellationToken);
+
+    /// <summary>写入参与者名单与邀请码哈希。</summary>
+    public async Task SaveInstanceAsync(SceneInstanceRow instance, CancellationToken cancellationToken = default)
+    {
+        SceneInstanceRow? existing = await database.SceneInstances
+            .FirstOrDefaultAsync(item => item.Id == instance.Id, cancellationToken);
+        if (existing is null)
+        {
+            return;
+        }
+
+        existing.ParticipantsJson = instance.ParticipantsJson;
+        existing.InviteCodeHash = instance.InviteCodeHash;
+        await database.SaveChangesAsync(cancellationToken);
+    }
 }

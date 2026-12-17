@@ -15,6 +15,9 @@ public class TestHostFactory : WebApplicationFactory<Program>
     /// <summary>初始管理员密码。</summary>
     public const string AdminPassword = "测试管理员口令-2026";
 
+    /// <summary>每个用户同时可开的运行实例数。测试里固定住，免得默认值一改配额用例就失效。</summary>
+    public const int MaxRunsPerUser = 5;
+
     private readonly string _databasePath =
         Path.Combine(Path.GetTempPath(), $"simyard-test-{Guid.NewGuid():N}.db");
 
@@ -67,6 +70,8 @@ public class TestHostFactory : WebApplicationFactory<Program>
                 ["Modbus:PortEnd"] = (_modbusPortStart + 99).ToString(),
                 ["Modbus:ActivationTimeoutMinutes"] = ActivationTimeoutMinutes.ToString(),
                 ["Modbus:ActivationCheckSeconds"] = "1",
+                // 固定每人同时可开的实例数，配额相关的测试才不受默认值变动影响。
+                ["Runs:MaxPerUser"] = MaxRunsPerUser.ToString(),
             });
         });
     }

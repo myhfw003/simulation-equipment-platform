@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { Api, Connection, Run, GuideGroup } from '../../lib/api';
 import { PointSheet } from './PointSheetPanel';
 import { GuidePanel, GuideStations } from '../devices/GuidePanel';
+import { SharePanel } from '../scenes/SharePanel';
 import { Loading, useAction, useLoad } from '../../components/common/feedback';
 import { RunConsole } from './RunConsole';
 
@@ -162,6 +163,7 @@ export function InstanceDesk({ api, runId, back }: { api: Api; runId: string; ba
         stations={guide.data?.groups} />
       <PointSheet api={api} sheet={data.sheet} heat={false} />
       {guide.data && <GuidePanel guide={guide.data} />}
+      <SharePanel runId={runId} />
     </>}
   </>;
 }
@@ -179,7 +181,8 @@ export function RunRoute() {
   if (!user) return null;
   if (!detail.data) return <Loading {...detail} />;
 
-  const owned = detail.data.ownerId === user.userName;
+  // 归属者或共享实例的参与者都按「自己人」处理：能拿凭据、点表、写入与时钟。
+  const owned = detail.data.ownerId === user.userName || detail.data.canOperate === true;
 
   // 归属者拿到端点、凭据与点表；巡视别人的实例只给控制台：
   // 点位可看、故障可注入，别的都不给。

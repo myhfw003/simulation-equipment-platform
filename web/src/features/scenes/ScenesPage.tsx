@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { useAuth } from '../../app/auth';
 import { Loading, useAction, useLoad } from '../../components/common/feedback';
 import type { DeviceType, Scene, SceneDeviceItem } from '../../lib/api';
+import { JoinPanel } from './SharePanel';
 
 /** 清单里的一行：一种设备，有几台，从哪儿来。 */
 interface Draft {
@@ -215,6 +216,8 @@ export function ScenesPage() {
         </div>
       </div>
     </div>}
+
+    <JoinPanel />
 
     {!scenes.data ? <Loading {...scenes} /> : scenes.data.length === 0
       ? <p className="empty">还没有场景。先建一个：选几种设备、各要几台。</p>

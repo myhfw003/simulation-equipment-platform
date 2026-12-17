@@ -31,7 +31,8 @@ public sealed class SceneService(
     SceneRepository repository,
     DeviceRepository devices,
     DeviceLibraryService library,
-    RunManager manager)
+    RunManager manager,
+    AccountService accounts)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -237,7 +238,127 @@ public sealed class SceneService(
             CreatedAt = DateTimeOffset.UtcNow,
         }, cancellationToken);
 
-        return ToInstanceDto(instance, true);
+        return await ToInstanceDtoAsync(instance, true, cancellationToken);
+    }
+
+    /// <summary>
+    /// 生成或轮换共享实例的邀请码。
+    /// </summary>
+    /// <remarks>
+    /// 邀请码明文只在这一次返回，库里只留哈希——丢了就重新生成一个。
+    /// </remarks>
+    public async Task<SceneInviteDto> InviteAsync(
+        string ownerId,
+        int instanceId,
+        CancellationToken cancellationToken = default)
+    {
+        SceneInstanceRow row = await FindOwnInstanceAsync(instanceId, ownerId, cancellationToken);
+        if (row.Mode != SceneInstanceMode.Shared)
+        {
+            throw new SceneException("只有共享实例才需要邀请码。");
+        }
+
+        string code = NewInviteCode();
+        row.InviteCodeHash = HashCode(code);
+        await repository.SaveInstanceAsync(row, cancellationToken);
+        return new SceneInviteDto(row.Id, code, DeserializeParticipants(row.ParticipantsJson).Count);
+    }
+
+    /// <summary>凭邀请码加入共享实例。</summary>
+    public async Task<SceneInstanceDto> JoinAsync(
+        string userName,
+        int instanceId,
+        string code,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userName);
+        SceneInstanceRow row = await repository.FindInstanceAsync(instanceId, cancellationToken)
+            ?? throw new SceneNotFoundException("没有这个场景实例。");
+        if (row.Mode != SceneInstanceMode.Shared)
+        {
+            throw new SceneException("这个实例不是共享的。");
+        }
+
+        if (!row.OwnerId.Equals(userName, StringComparison.Ordinal))
+        {
+            if (string.IsNullOrWhiteSpace(row.InviteCodeHash)
+                || !string.Equals(HashCode(code.Trim()), row.InviteCodeHash, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new SceneException("邀请码不对。");
+            }
+
+            List<string> participants = DeserializeParticipants(row.ParticipantsJson);
+            if (!participants.Contains(userName, StringComparer.Ordinal))
+            {
+                participants.Add(userName);
+                row.ParticipantsJson = JsonSerializer.Serialize(participants, JsonOptions);
+                await repository.SaveInstanceAsync(row, cancellationToken);
+            }
+        }
+
+        return await ToInstanceDtoAsync(row, manager.Find(row.RunId) is not null, cancellationToken);
+    }
+
+    /// <summary>只凭邀请码加入共享实例。用户不必先知道实例号。</summary>
+    public async Task<SceneInstanceDto> JoinByCodeAsync(
+        string userName,
+        string code,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userName);
+        string trimmed = code.Trim();
+        if (trimmed.Length == 0)
+        {
+            throw new SceneException("请填写邀请码。");
+        }
+
+        string hash = HashCode(trimmed);
+        IReadOnlyList<SceneInstanceRow> shared = await repository.ListSharedAsync(cancellationToken);
+        SceneInstanceRow? match = shared.FirstOrDefault(instance =>
+            !string.IsNullOrEmpty(instance.InviteCodeHash)
+            && string.Equals(instance.InviteCodeHash, hash, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+        {
+            throw new SceneException("邀请码不对。");
+        }
+
+        return await JoinAsync(userName, match.Id, trimmed, cancellationToken);
+    }
+
+    /// <summary>列出共享实例的参与者。</summary>
+    public async Task<IReadOnlyList<SceneParticipantDto>> ListParticipantsAsync(
+        int instanceId,
+        string userName,
+        CancellationToken cancellationToken = default)
+    {
+        SceneInstanceRow row = await repository.FindInstanceAsync(instanceId, cancellationToken)
+            ?? throw new SceneNotFoundException("没有这个场景实例。");
+        if (!row.OwnerId.Equals(userName, StringComparison.Ordinal) && !IsParticipant(row, userName))
+        {
+            throw new SceneNotFoundException("没有这个场景实例。");
+        }
+
+        return await DescribeParticipantsAsync(row, cancellationToken);
+    }
+
+    /// <summary>
+    /// 这个人是不是这个运行实例的参与者。
+    /// </summary>
+    /// <remarks>
+    /// 运行实例的接口要判「归属者或参与者」，参与者名单在数据库里，所以要查一次。
+    /// </remarks>
+    public async Task<bool> IsParticipantAsync(
+        string runId,
+        string userName,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(runId) || string.IsNullOrWhiteSpace(userName))
+        {
+            return false;
+        }
+
+        SceneInstanceRow? row = await repository.FindInstanceByRunAsync(runId, cancellationToken);
+        return row is not null && IsParticipant(row, userName);
     }
 
     /// <summary>列出某人的场景实例。</summary>
@@ -245,8 +366,20 @@ public sealed class SceneService(
         string ownerId,
         CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<SceneInstanceRow> rows = await repository.ListInstancesAsync(ownerId, cancellationToken);
-        return rows.Select(row => ToInstanceDto(row, manager.Find(row.RunId) is not null)).ToList();
+        IReadOnlyList<SceneInstanceRow> rows = await repository.ListAllInstancesAsync(cancellationToken);
+        List<SceneInstanceDto> result = [];
+        foreach (SceneInstanceRow row in rows)
+        {
+            // 归属者与参与者都能看见这个实例。
+            if (!row.OwnerId.Equals(ownerId, StringComparison.Ordinal) && !IsParticipant(row, ownerId))
+            {
+                continue;
+            }
+
+            result.Add(await ToInstanceDtoAsync(row, manager.Find(row.RunId) is not null, cancellationToken));
+        }
+
+        return result;
     }
 
     /// <summary>按 Id 读场景实例。只允许读自己的。</summary>
@@ -262,7 +395,7 @@ public sealed class SceneService(
             throw new SceneNotFoundException("这个场景实例不属于你。");
         }
 
-        return ToInstanceDto(row, manager.Find(row.RunId) is not null);
+        return await ToInstanceDtoAsync(row, manager.Find(row.RunId) is not null, cancellationToken);
     }
 
     /// <summary>场景的过程底座：温室骨架，加上场景里覆盖的过程参数与起始时刻。</summary>
@@ -345,6 +478,71 @@ public sealed class SceneService(
         return row;
     }
 
+    /// <summary>找场景实例，并确认是归属者自己的。</summary>
+    private async Task<SceneInstanceRow> FindOwnInstanceAsync(
+        int id,
+        string ownerId,
+        CancellationToken cancellationToken)
+    {
+        SceneInstanceRow row = await repository.FindInstanceAsync(id, cancellationToken)
+            ?? throw new SceneNotFoundException("没有这个场景实例。");
+        if (!row.OwnerId.Equals(ownerId, StringComparison.Ordinal))
+        {
+            throw new SceneNotFoundException("没有这个场景实例。");
+        }
+
+        return row;
+    }
+
+    private static bool IsParticipant(SceneInstanceRow row, string userName) =>
+        DeserializeParticipants(row.ParticipantsJson).Contains(userName, StringComparer.Ordinal);
+
+    private static List<string> DeserializeParticipants(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(json, JsonOptions) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>把登录名翻成显示名，认不出的人就还用登录名。</summary>
+    private async Task<IReadOnlyList<SceneParticipantDto>> DescribeParticipantsAsync(
+        SceneInstanceRow row,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<UserAccount> users = await accounts.ListAsync(cancellationToken);
+        Dictionary<string, string> names = users.ToDictionary(
+            user => user.UserName, user => user.DisplayName, StringComparer.Ordinal);
+        return DeserializeParticipants(row.ParticipantsJson)
+            .Select(name => new SceneParticipantDto(name, names.GetValueOrDefault(name, name)))
+            .ToList();
+    }
+
+    /// <summary>邀请码：去掉容易看错的字符，十位够用又不好猜。</summary>
+    private static string NewInviteCode()
+    {
+        const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        Span<char> code = stackalloc char[10];
+        for (int index = 0; index < code.Length; index++)
+        {
+            code[index] = Alphabet[System.Security.Cryptography.RandomNumberGenerator.GetInt32(Alphabet.Length)];
+        }
+
+        return new string(code);
+    }
+
+    /// <summary>邀请码只存哈希。</summary>
+    private static string HashCode(string code)
+    {
+        byte[] hash = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(code.Trim()));
+        return Convert.ToHexString(hash);
+    }
+
     private static IReadOnlyList<SceneDeviceItemDto> DeserializeItems(string json)
     {
         try
@@ -385,19 +583,27 @@ public sealed class SceneService(
         row.CreatedAt,
         row.UpdatedAt);
 
-    private static SceneInstanceDto ToInstanceDto(SceneInstanceRow row, bool running)
+    private async Task<SceneInstanceDto> ToInstanceDtoAsync(
+        SceneInstanceRow row,
+        bool running,
+        CancellationToken cancellationToken)
     {
-        List<SceneInstanceDeviceDto> devices = [];
+        IReadOnlyList<SceneParticipantDto> participants =
+            await DescribeParticipantsAsync(row, cancellationToken);
+        return new SceneInstanceDto(
+            row.Id, row.SceneId, row.Name, row.OwnerId, row.Mode, row.RunId,
+            DeserializeDevices(row.DevicesJson), participants, running, row.CreatedAt);
+    }
+
+    private static IReadOnlyList<SceneInstanceDeviceDto> DeserializeDevices(string json)
+    {
         try
         {
-            devices = JsonSerializer.Deserialize<List<SceneInstanceDeviceDto>>(row.DevicesJson, JsonOptions) ?? [];
+            return JsonSerializer.Deserialize<List<SceneInstanceDeviceDto>>(json, JsonOptions) ?? [];
         }
         catch (JsonException)
         {
-            devices = [];
+            return [];
         }
-
-        return new SceneInstanceDto(
-            row.Id, row.SceneId, row.Name, row.OwnerId, row.Mode, row.RunId, devices, running, row.CreatedAt);
     }
 }

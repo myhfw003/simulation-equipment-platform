@@ -318,7 +318,10 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     }
 
     /// <summary>只有实际停止的调用返回 Stopped；其余调用不重复归还租约。</summary>
-    public async Task<StopOutcome> StopAsync(string ownerId, string runId)
+    /// <param name="ownerId">发起停止的人。</param>
+    /// <param name="runId">运行实例 Id。</param>
+    /// <param name="participant">发起停止的是共享实例的参与者。参与者与创建者同权。</param>
+    public async Task<StopOutcome> StopAsync(string ownerId, string runId, bool participant = false)
     {
         RunInstance? instance;
         lock (_gate)
@@ -340,7 +343,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             }
         }
 
-        if (!instance.OwnerId.Equals(ownerId, StringComparison.Ordinal))
+        if (!instance.OwnerId.Equals(ownerId, StringComparison.Ordinal) && !participant)
         {
             return StopOutcome.NotOwned;
         }

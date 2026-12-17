@@ -4,6 +4,7 @@ using SimYard.Core.Engine;
 using SimYard.Host.Contracts;
 using SimYard.Host.Simulation;
 using SimYard.Host.Devices;
+using SimYard.Host.Scenes;
 using SimYard.Protocols.Abstractions;
 using SimYard.Storage;
 using SimYard.Scenes;
@@ -50,10 +51,11 @@ public static class RunsApi
     /// 只给归属者：里面有 MQTT 用户名。示例代码里不含口令，
     /// 口令仍从连接信息接口单独取。
     /// </remarks>
-    private static IResult GetGuide(
+    private static async Task<IResult> GetGuide(
         string runId,
         HttpContext context,
         RunManager manager,
+        SceneService scenes,
         ConnectionGuideService guides)
     {
         string? owner = CurrentUserResolver.Resolve(context);
@@ -68,7 +70,7 @@ public static class RunsApi
             return Results.NotFound();
         }
 
-        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        if (!await MayUseAsync(scenes, run, owner))
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
@@ -77,9 +79,16 @@ public static class RunsApi
         return Results.Ok(guides.Build(run, manager.ModbusPublicHost, manager.MqttPublicHost));
     }
 
-    /// <summary>取本人实例；不可见时给出 401 / 404 / 403。</summary>
-    private static (RunInstance? Run, IResult? Failure) OwnedRun(
-        HttpContext context, RunManager manager, string runId)
+    /// <summary>取本人可用���实例；不可见时给出 401 / 404 / 403。</summary>
+    /// <remarks>
+    /// 「本人可用」= 归属者，或共享实例的参与者。参与者与创建者同权：
+    /// 凭据、接线单、写入与时钟都拿得到。教师巡视仍只到状态层，不到凭据层。
+    /// </remarks>
+    private static async Task<(RunInstance? Run, IResult? Failure)> OwnedRunAsync(
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        string runId)
     {
         string? owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
@@ -93,13 +102,26 @@ public static class RunsApi
             return (null, Results.NotFound());
         }
 
-        // 连接凭据与接线单只给归属者：教师巡视只到状态层，不到凭据层。
-        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        if (!await MayUseAsync(scenes, run, owner))
         {
             return (null, Results.StatusCode(StatusCodes.Status403Forbidden));
         }
 
         return (run, null);
+    }
+
+    /// <summary>归属者，或者共享实例的参与者。</summary>
+    private static async Task<bool> MayUseAsync(
+        SceneService scenes,
+        RunInstance run,
+        string userName)
+    {
+        if (run.OwnerId.Equals(userName, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return await scenes.IsParticipantAsync(run.Id, userName);
     }
 
     private static ClockDto Clock(RunInstance run) => new(
@@ -119,7 +141,11 @@ public static class RunsApi
     /// 给学生实例注入故障也要先知道组件与点名。这仍然只到只读层：
     /// 写入、时钟、凭据与接线单仍归归属者。
     /// </remarks>
-    private static IResult GetSnapshot(string runId, HttpContext context, RunManager manager)
+    private static async Task<IResult> GetSnapshot(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes)
     {
         string? owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
@@ -134,7 +160,7 @@ public static class RunsApi
         }
 
         bool mayViewAll = CurrentUserResolver.Role(context) is { } role && LessonAccess.CanViewAllInstances(role);
-        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal) && !mayViewAll)
+        if (!await MayUseAsync(scenes, run, owner) && !mayViewAll)
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
@@ -143,9 +169,10 @@ public static class RunsApi
         return Results.Ok(RunSnapshots.Build(run));
     }
 
-    private static IResult Pause(string runId, HttpContext context, RunManager manager, AuditService audit)
+    private static async Task<IResult> Pause(
+        string runId, HttpContext context, RunManager manager, SceneService scenes, AuditService audit)
     {
-        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
         if (run is null)
         {
             return failure!;
@@ -158,9 +185,10 @@ public static class RunsApi
         return Results.Ok(Clock(run));
     }
 
-    private static IResult Resume(string runId, HttpContext context, RunManager manager, AuditService audit)
+    private static async Task<IResult> Resume(
+        string runId, HttpContext context, RunManager manager, SceneService scenes, AuditService audit)
     {
-        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
         if (run is null)
         {
             return failure!;
@@ -173,9 +201,14 @@ public static class RunsApi
     }
 
     private static async Task<IResult> Step(
-        string runId, HttpContext context, RunManager manager, AuditService audit, StepRequest? request)
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        AuditService audit,
+        StepRequest? request)
     {
-        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
         if (run is null)
         {
             return failure!;
@@ -200,10 +233,15 @@ public static class RunsApi
         return Results.Ok(Clock(run));
     }
 
-    private static IResult SetSpeed(
-        string runId, HttpContext context, RunManager manager, AuditService audit, SpeedRequest? request)
+    private static async Task<IResult> SetSpeed(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        AuditService audit,
+        SpeedRequest? request)
     {
-        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
         if (run is null)
         {
             return failure!;
@@ -221,15 +259,16 @@ public static class RunsApi
         return Results.Ok(Clock(run));
     }
 
-    private static IResult WriteTag(
+    private static async Task<IResult> WriteTag(
         string runId,
         string componentId,
         string tagName,
         HttpContext context,
         RunManager manager,
+        SceneService scenes,
         WriteTagRequest? request)
     {
-        (RunInstance? run, IResult? failure) = OwnedRun(context, manager, runId);
+        (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
         if (run is null)
         {
             return failure!;
@@ -449,7 +488,11 @@ public static class RunsApi
         }
     }
 
-    private static IResult List(HttpContext context, RunManager manager)
+    private static async Task<IResult> List(
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        CancellationToken cancellationToken)
     {
         var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
@@ -457,9 +500,29 @@ public static class RunsApi
             return Results.Unauthorized();
         }
 
-        // 学生只看自己的实例；教师与管理员巡视全部实例，可用 owner 参数按归属筛选。
+        // 学生看自己的实例，加上自己参与了的共享实例；教师与管理员巡视全部实例，
+        // 可用 owner 参数按归属筛选。
         bool mayViewAll = CurrentUserResolver.Role(context) is { } role && LessonAccess.CanViewAllInstances(role);
         IReadOnlyList<RunInstance> runs = mayViewAll ? manager.ListAll() : manager.ListFor(owner);
+        if (!mayViewAll)
+        {
+            // 参与者也要看得见共享实例：它不是他开的，但他在里面。
+            IReadOnlyList<SceneInstanceDto> instances = await scenes.ListInstancesAsync(owner, cancellationToken);
+            foreach (SceneInstanceDto instance in instances)
+            {
+                if (instance.OwnerId.Equals(owner, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                RunInstance? shared = manager.Find(instance.RunId);
+                if (shared is not null && runs.All(run => !run.Id.Equals(shared.Id, StringComparison.Ordinal)))
+                {
+                    runs = [.. runs, shared];
+                }
+            }
+        }
+
         if (mayViewAll)
         {
             string? ownerFilter = context.Request.Query["owner"].FirstOrDefault();
@@ -469,10 +532,20 @@ public static class RunsApi
             }
         }
 
-        return Results.Ok(runs.Select(ToDetail));
+        List<RunDetail> details = [];
+        foreach (RunInstance run in runs)
+        {
+            details.Add(ToDetail(run, await MayUseAsync(scenes, run, owner)));
+        }
+
+        return Results.Ok(details);
     }
 
-    private static IResult Get(string runId, HttpContext context, RunManager manager)
+    private static async Task<IResult> Get(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes)
     {
         var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
@@ -488,18 +561,19 @@ public static class RunsApi
 
         // 教师与管理员可查看他人实例的状态，用于巡视与排障；凭据与接线单仍只给归属者。
         bool mayViewAll = CurrentUserResolver.Role(context) is { } role && LessonAccess.CanViewAllInstances(role);
-        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal) && !mayViewAll)
+        if (!await MayUseAsync(scenes, run, owner) && !mayViewAll)
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
-        return Results.Ok(ToDetail(run));
+        return Results.Ok(ToDetail(run, await MayUseAsync(scenes, run, owner)));
     }
 
-    private static IResult GetConnectionInfo(
+    private static async Task<IResult> GetConnectionInfo(
         string runId,
         HttpContext context,
-        RunManager manager)
+        RunManager manager,
+        SceneService scenes)
     {
         var owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
@@ -513,7 +587,7 @@ public static class RunsApi
             return Results.NotFound();
         }
 
-        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        if (!await MayUseAsync(scenes, run, owner))
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
@@ -536,7 +610,11 @@ public static class RunsApi
     /// 只给地址与端口，不给凭据。界面展示接线单时用这个接口，
     /// 免得为了显示一行地址就把口令也取回浏览器。
     /// </summary>
-    private static IResult GetEndpoints(string runId, HttpContext context, RunManager manager)
+    private static async Task<IResult> GetEndpoints(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes)
     {
         string? owner = CurrentUserResolver.Resolve(context);
         if (owner is null)
@@ -550,7 +628,7 @@ public static class RunsApi
             return Results.NotFound();
         }
 
-        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        if (!await MayUseAsync(scenes, run, owner))
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
@@ -562,7 +640,12 @@ public static class RunsApi
             manager.MqttPublicHost, info.MqttPort, info.MqttTopicPrefix));
     }
 
-    private static IResult GetWiring(string runId, string? format, HttpContext context, RunManager manager)
+    private static async Task<IResult> GetWiring(
+        string runId,
+        string? format,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes)
     {
         string? user = CurrentUserResolver.Resolve(context);
         if (user is null)
@@ -576,7 +659,7 @@ public static class RunsApi
             return Results.NotFound();
         }
 
-        if (!LessonAccess.CanReadWiring(user, run.OwnerId))
+        if (!await MayUseAsync(scenes, run, user))
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
@@ -595,6 +678,7 @@ public static class RunsApi
         string runId,
         HttpContext context,
         RunManager manager,
+        SceneService scenes,
         AuditService audit,
         CancellationToken cancellationToken)
     {
@@ -605,7 +689,9 @@ public static class RunsApi
         }
 
         RunInstance? instance = manager.Find(runId);
-        StopOutcome outcome = await manager.StopAsync(owner, runId);
+        // 参与者与创建者同权：共享实例里谁都能收摊。
+        bool participant = instance is not null && await scenes.IsParticipantAsync(runId, owner);
+        StopOutcome outcome = await manager.StopAsync(owner, runId, participant);
         switch (outcome)
         {
             case StopOutcome.NotOwned:
@@ -655,6 +741,7 @@ public static class RunsApi
         string runId,
         HttpContext context,
         RunManager manager,
+        SceneService scenes,
         AuditService audit,
         CancellationToken cancellationToken)
     {
@@ -670,7 +757,7 @@ public static class RunsApi
             return Results.NotFound();
         }
 
-        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        if (!await MayUseAsync(scenes, run, owner))
         {
             await audit.RecordAsync("run.activate.denied", owner, "run", runId, null, SourceIp(context), cancellationToken);
             return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -709,6 +796,7 @@ public static class RunsApi
         string runId,
         HttpContext context,
         RunManager manager,
+        SceneService scenes,
         AuditService audit,
         CancellationToken cancellationToken)
     {
@@ -724,7 +812,7 @@ public static class RunsApi
             return Results.NotFound();
         }
 
-        if (!run.OwnerId.Equals(owner, StringComparison.Ordinal))
+        if (!await MayUseAsync(scenes, run, owner))
         {
             await audit.RecordAsync("run.deactivate.denied", owner, "run", runId, null, SourceIp(context), cancellationToken);
             return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -749,7 +837,7 @@ public static class RunsApi
         return address?.IsIPv4MappedToIPv6 == true ? address.MapToIPv4().ToString() : address?.ToString() ?? "127.0.0.1";
     }
 
-    private static RunDetail ToDetail(RunInstance run) => new(
+    private static RunDetail ToDetail(RunInstance run, bool canOperate = false) => new(
         run.Id,
         run.Name,
         run.State.ToString(),
@@ -759,6 +847,7 @@ public static class RunsApi
         run.Engine.StepSeconds,
         run.Engine.SimTime,
         run.IsActivated,
-        run.AllowedIp);
+        run.AllowedIp,
+        canOperate);
 
 }

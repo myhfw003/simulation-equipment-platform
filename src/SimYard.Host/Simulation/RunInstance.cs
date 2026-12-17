@@ -91,8 +91,14 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>Modbus 从站。未激活时为 null——端口分配了但不监听。</summary>
     public ModbusTcpAdapter? Modbus { get; private set; }
 
-    /// <summary>允许连接的来源 IP。未激活时为 null。</summary>
-    public string? AllowedIp { get; private set; }
+    /// <summary>允许连接的来源 IP 名单。未激活时为空。</summary>
+    /// <summary>允许连入的来源 IP。共享实例里多人各自激活，名单里会有好几个。</summary>
+    public IReadOnlyList<string> AllowedIps => _allowedIps.ToArray();
+
+    /// <summary>最近一次激活绑定的 IP，只用于界面展示。</summary>
+    public string? AllowedIp => _allowedIps.Count > 0 ? _allowedIps[^1] : null;
+
+    private readonly List<string> _allowedIps = [];
 
     /// <summary>Modbus 端口是否已激活（正在监听）。</summary>
     public bool IsActivated => Modbus is not null;
@@ -221,7 +227,12 @@ public sealed class RunInstance : IAsyncDisposable
 
             lock (_clients)
             {
-                AllowedIp = ipAddress;
+                // 名单而不是单个 IP：共享实例里参与者来自不同机器，谁激活谁加进来。
+                if (!_allowedIps.Contains(ipAddress, StringComparer.Ordinal))
+                {
+                    _allowedIps.Add(ipAddress);
+                }
+
                 LastConnectionAt = _clock.GetUtcNow();
             }
 
@@ -272,7 +283,7 @@ public sealed class RunInstance : IAsyncDisposable
             {
                 lock (_clients)
                 {
-                    AllowedIp = null;
+                    _allowedIps.Clear();
                     LastConnectionAt = null;
                 }
             }
@@ -286,7 +297,7 @@ public sealed class RunInstance : IAsyncDisposable
     {
         lock (_clients)
         {
-            if (!ipAddress.Equals(AllowedIp, StringComparison.Ordinal))
+            if (!_allowedIps.Contains(ipAddress, StringComparer.Ordinal))
             {
                 return false;
             }
@@ -300,7 +311,7 @@ public sealed class RunInstance : IAsyncDisposable
     {
         lock (_clients)
         {
-            if (--_connected == 0 && AllowedIp is not null)
+            if (--_connected == 0 && _allowedIps.Count > 0)
             {
                 LastConnectionAt = _clock.GetUtcNow();
             }
@@ -335,7 +346,7 @@ public sealed class RunInstance : IAsyncDisposable
                 return false;
             }
 
-            AllowedIp = null;
+            _allowedIps.Clear();
             LastConnectionAt = null;
             LastDeactivatedAt = _clock.GetUtcNow();
             Modbus = null;

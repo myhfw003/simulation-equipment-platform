@@ -168,6 +168,8 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         sceneInstance.Property(item => item.Mode).HasMaxLength(16);
         sceneInstance.Property(item => item.RunId).HasMaxLength(64);
         sceneInstance.Property(item => item.DevicesJson).HasColumnType("TEXT");
+        sceneInstance.Property(item => item.ParticipantsJson).HasColumnType("TEXT");
+        sceneInstance.Property(item => item.InviteCodeHash).HasMaxLength(64);
         sceneInstance.HasIndex(item => item.OwnerId);
     }
 }

@@ -14,10 +14,13 @@ export function RunsListPage() {
   const [owner, setOwner] = useState('');
   const load = useLoad(() => api.runs(owner || undefined));
   const runs = useLoad(api.runs);
+  // 共享实例：参与者不是归属者，但照样要能进去。
+  const instances = useLoad(api.sceneInstances);
 
   if (!user) return null;
   const teacher = user.role !== 'Student';
   const owners = [...new Set((runs.data ?? []).map(run => run.ownerId))];
+  const sharedRunIds = new Set((instances.data ?? []).map(instance => instance.runId));
 
   return <section>
     <div className="sectionTitle">
@@ -51,7 +54,7 @@ export function RunsListPage() {
               <span>{run.modbusActivated ? 'Modbus 已激活' : 'Modbus 未激活'}</span>
               <time dateTime={run.createdAt}>{time.format(new Date(run.createdAt))}</time>
             </div>
-            {run.ownerId === user.userName
+            {run.ownerId === user.userName || sharedRunIds.has(run.id)
               ? <div className="buttons"><Link className="buttonLink" to={`/runs/${encodeURIComponent(run.id)}`}>打开接线单</Link></div>
               : teacher && <div className="buttons">
                 <Link className="buttonLink" to={`/runs/${encodeURIComponent(run.id)}`}>查看控制台</Link>
