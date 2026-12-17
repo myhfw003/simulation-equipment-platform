@@ -200,13 +200,18 @@ public static class RunsApi
         return Results.Ok(Clock(run));
     }
 
+    /// <summary>单步推进。请求体可选：带 <c>{steps}</c> 就按指定步数走，不带就走一步。</summary>
+    /// <remarks>
+    /// 请求体在这里手动读，不用模型绑定：一旦声明了体参数，最小 API 会按 Content-Type
+    /// 匹配路由——不带 Content-Type 的 POST 直接判为路由不匹配（404），
+    /// 与文档里「{steps} 可选」对不上。
+    /// </remarks>
     private static async Task<IResult> Step(
         string runId,
         HttpContext context,
         RunManager manager,
         SceneService scenes,
-        AuditService audit,
-        StepRequest? request)
+        AuditService audit)
     {
         (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
         if (run is null)
@@ -214,7 +219,23 @@ public static class RunsApi
             return failure!;
         }
 
-        int steps = request?.Steps ?? 1;
+        int steps = 1;
+        if (HasBody(context.Request))
+        {
+            try
+            {
+                StepRequest? request = await context.Request
+                    .ReadFromJsonAsync<StepRequest>(context.RequestAborted);
+                steps = request?.Steps ?? 1;
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    detail: "请求体格式不对，应当是 {steps} 的 JSON。");
+            }
+        }
+
         if (steps is < 1 or > 1000)
         {
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "单步步数需在 1~1000 之间。");
@@ -232,6 +253,10 @@ public static class RunsApi
             context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
         return Results.Ok(Clock(run));
     }
+
+    // 有请求体才去读它。空请求体读出来是空串，交给 JSON 解析只会得到一个没意义的错误。
+    private static bool HasBody(HttpRequest request) =>
+        request.ContentLength is > 0 || request.Headers.ContainsKey("Transfer-Encoding");
 
     private static async Task<IResult> SetSpeed(
         string runId,
