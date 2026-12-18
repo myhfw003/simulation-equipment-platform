@@ -217,3 +217,29 @@ public sealed record SceneInstanceDto(
     DateTimeOffset CreatedAt,
     IReadOnlyList<SceneInstanceDeviceDetailDto> Detail,
     bool DetailRetained);
+
+/// <summary>场景导出的一个场景：字段与保存请求同形，可直接 POST 回 /api/scenes 导入。</summary>
+public sealed record SceneExportItem(
+    string Name,
+    string Description,
+    bool IsPublic,
+    string ProcessType,
+    IReadOnlyDictionary<string, double> ProcessParameters,
+    IReadOnlyList<SceneDeviceItemDto> Devices,
+    string StartTime,
+    double StepSeconds,
+    SceneOutdoorDto Outdoor,
+    IReadOnlyList<SceneFaultDto> Faults);
+
+/// <summary>场景模板导出（备份用）。不含实例、账号与凭据。</summary>
+/// <param name="SchemaVersion">导出格式版本。</param>
+/// <param name="ExportedAt">导出时间（UTC）。</param>
+/// <param name="Scenes">全部场景，含私有场景。</param>
+public sealed record SceneExport(
+    int SchemaVersion,
+    DateTimeOffset ExportedAt,
+    IReadOnlyList<SceneExportItem> Scenes)
+{
+    /// <summary>当前导出格式版本。</summary>
+    public const int CurrentSchemaVersion = 1;
+}

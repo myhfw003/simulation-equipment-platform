@@ -40,6 +40,7 @@
 | [首课实训](docs/10-首课实训.md) | 教师发课、学生接线及验收步骤 |
 | [设备扩展与多点采集验收](docs/11-温室采集验收.md) | 重组设备、注册新模型、复核实验、复跑百点和千点回环 |
 | [场景模型](docs/14-场景模型.md) | 平台主线：场景、设备清单、展开流程、地址与站号规则 |
+| [备份与恢复](docs/16-备份与恢复.md) | SQLite / PostgreSQL 备份命令、场景模板导出与导回、不备清单 |
 
 ## 开发环境
 
@@ -196,6 +197,7 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 | 选择模板 | `POST /api/runs` 可传数字 `sceneTemplateId`，省略则用内置温室。模板校验失败返回 400，配额或端口池耗尽返回 409 |
 | 查询与撤销 | `GET /api/runs` 列出本人实例；`POST /api/runs/{id}/deactivate` 撤销激活 |
 | 审计 | 管理员 `GET /api/admin/audit`，可按 `action`（前缀）、`actor`、`from`、`to` 过滤，用 `limit` 与 `offset` 分页；返回 `{ items, total, limit, offset }`。管理操作日志不等于协议逐条读写日志 |
+| 场景导出 | 管理员 `GET /api/scenes/export`，导出全部场景（含私有）模板；命令见[备份与恢复](docs/16-备份与恢复.md) |
 | 账号处置 | 管理员 `POST /api/admin/users/{userName}/disable` 与 `/enable` 停用与启用账号（不能停用自己），`POST /api/admin/users/{userName}/reset-password` 重置口令，请求体 `{"newPassword": "至少 12 位"}`。停用与改密都会让旧会话在下一次请求时失效 |
 
 ### 服务配置

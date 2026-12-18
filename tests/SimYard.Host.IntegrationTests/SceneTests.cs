@@ -301,6 +301,66 @@ public sealed class SceneTests : IClassFixture<TestHostFactory>
     }
 
     /// <summary>开一个属于这个用例的账号。实例配额按人算，不能都挤在同一个账号上。</summary>
+    [Fact]
+    public async Task 管理员可导出全部场景_导出结果可原样导入()
+    {
+        using HttpClient admin = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        string studentName = await _factory.ImportStudentAsync("有私有场景的学生");
+        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
+        string teacherName = await _factory.ImportUserAsync("不能导出的老师", "teacher123", "teacher");
+        using HttpClient teacher = await _factory.LoginAsync(teacherName, "teacher123");
+
+        using HttpResponseMessage created = await student.PostAsJsonAsync("/api/scenes", new SceneSaveRequest(
+            "私有备份场景",
+            "只属于这个学生",
+            IsPublic: false,
+            Devices: [new SceneDeviceItemDto("Fan", 1)],
+            Faults: [new SceneFaultDto(0, 0, "speedActual", "stuck", StartSeconds: 5, EndSeconds: 15)]));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        // 学生与教师都不能导出。
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.GetAsync("/api/scenes/export")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await teacher.GetAsync("/api/scenes/export")).StatusCode);
+
+        using HttpResponseMessage exported = await admin.GetAsync("/api/scenes/export");
+        Assert.Equal(HttpStatusCode.OK, exported.StatusCode);
+        SceneExport? export = await exported.Content.ReadFromJsonAsync<SceneExport>();
+        Assert.NotNull(export);
+        Assert.Equal(SceneExport.CurrentSchemaVersion, export.SchemaVersion);
+        SceneExportItem? item = Assert.Single(export.Scenes, scene => scene.Name == "私有备份场景");
+        Assert.False(item.IsPublic);
+        Assert.Equal("Fan", item.Devices[0].Type);
+        Assert.Equal("stuck", item.Faults[0].Kind);
+        // 导出里不带账号与凭据字段（口令、用户名只在审计与账号表，不在这里）。
+        string raw = await exported.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("password", raw, StringComparison.OrdinalIgnoreCase);
+
+        // 导入：取导出项，去掉同名的那个学生场景（已存在则改名保存），这里直接以管理员身份另存。
+        SceneSaveRequest request = new(
+            item.Name + "（导入）", item.Description, item.IsPublic, item.ProcessType,
+            item.ProcessParameters, item.Devices, item.StartTime, item.StepSeconds, item.Outdoor, item.Faults);
+        using HttpResponseMessage imported = await admin.PostAsJsonAsync("/api/scenes", request);
+        Assert.Equal(HttpStatusCode.Created, imported.StatusCode);
+        SceneDto? reimported = await imported.Content.ReadFromJsonAsync<SceneDto>();
+        Assert.NotNull(reimported);
+        Assert.Equal(item.Devices.Count, reimported.Devices.Count);
+        Assert.Equal(item.Faults.Count, reimported.Faults.Count);
+
+        // 导出记了审计。
+        using HttpResponseMessage audit = await admin.GetAsync("/api/admin/audit?action=scene.export");
+        Assert.Equal(HttpStatusCode.OK, audit.StatusCode);
+        AuditPageDto? page = await audit.Content.ReadFromJsonAsync<AuditPageDto>();
+        Assert.NotNull(page);
+        Assert.Contains(page.Items, entry => entry.Action == "scene.export");
+
+        // 收尾：删掉本次导入的场景。导出项没有 Id，用列表找到它。
+        using HttpResponseMessage list = await admin.GetAsync("/api/scenes");
+        List<SceneDto>? scenes = await list.Content.ReadFromJsonAsync<List<SceneDto>>();
+        SceneDto? extra = scenes?.SingleOrDefault(scene => scene.Id == reimported.Id);
+        Assert.NotNull(extra);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/scenes/{extra.Id}")).StatusCode);
+    }
+
     private async Task<HttpClient> NewUserAsync(string displayName)
     {
         string userName = await _factory.ImportStudentAsync(displayName);

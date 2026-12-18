@@ -116,6 +116,13 @@ public sealed class SceneRepository(AppDbContext database)
             .OrderBy(scene => scene.Id)
             .ToListAsync(cancellationToken);
 
+    /// <summary>列出全部场景（含私有），备份导出用。</summary>
+    public async Task<IReadOnlyList<SceneRow>> ListAllAsync(CancellationToken cancellationToken = default) =>
+        await database.Scenes
+            .AsNoTracking()
+            .OrderBy(scene => scene.Id)
+            .ToListAsync(cancellationToken);
+
     /// <summary>按 Id 查找场景。</summary>
     public Task<SceneRow?> FindAsync(int id, CancellationToken cancellationToken = default) =>
         database.Scenes.FirstOrDefaultAsync(scene => scene.Id == id, cancellationToken);

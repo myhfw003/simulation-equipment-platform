@@ -25,6 +25,8 @@ public static class ScenesApi
         group.MapPost("/", SaveAsync).RequireAuthorization();
         group.MapPut("/{id:int}", SaveAsync).RequireAuthorization();
         group.MapDelete("/{id:int}", DeleteAsync).RequireAuthorization();
+        // 备份导出：全部场景（含私有）的模板，管理员可调。
+        group.MapGet("/export", ExportAsync).RequireAuthorization();
 
         // 展开成实例：生成设备、接线、排地址、起仿真。
         group.MapPost("/{id:int}/instances", InstantiateAsync).RequireAuthorization();
@@ -170,6 +172,33 @@ public static class ScenesApi
         {
             return Results.BadRequest(error.Message);
         }
+    }
+
+    /// <summary>
+    /// 备份导出：全部场景（含私有）的模板，管理员可调。不含运行实例、账号与凭据。
+    /// </summary>
+    private static async Task<IResult> ExportAsync(
+        HttpContext context,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? user = CurrentUserResolver.Resolve(context);
+        if (user is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (CurrentUserResolver.Role(context) != UserRole.Admin)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        SceneExport export = await scenes.ExportAsync(cancellationToken);
+        await audit.RecordAsync("scene.export", user, "scene", "all", $"导出 {export.Scenes.Count} 个场景",
+            SourceIp(context), cancellationToken);
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(export);
     }
 
     private static async Task<IResult> DeleteAsync(

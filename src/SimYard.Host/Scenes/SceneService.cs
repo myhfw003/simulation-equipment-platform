@@ -56,6 +56,31 @@ public sealed class SceneService(
         return ToDto(row);
     }
 
+    /// <summary>
+    /// 导出全部场景（含私有），供备份与迁移。返回的每项与 <see cref="SceneSaveRequest"/> 同形，
+    /// 去掉 Id / OwnerId / 时间戳这些由服务端决定的字段，导入时直接提交即可。
+    /// </summary>
+    public async Task<SceneExport> ExportAsync(CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<SceneRow> rows = await repository.ListAllAsync(cancellationToken);
+        List<SceneExportItem> scenes = rows.Select(row =>
+        {
+            SceneDto dto = ToDto(row);
+            return new SceneExportItem(
+                dto.Name,
+                dto.Description,
+                dto.IsPublic,
+                dto.ProcessType,
+                dto.ProcessParameters,
+                dto.Devices,
+                dto.StartTime,
+                dto.StepSeconds,
+                dto.Outdoor,
+                dto.Faults);
+        }).ToList();
+        return new SceneExport(SceneExport.CurrentSchemaVersion, DateTimeOffset.UtcNow, scenes);
+    }
+
     /// <summary>保存场景：id 为空是新建，否则改。</summary>
     public async Task<SceneDto> SaveAsync(
         string ownerId,
