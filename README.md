@@ -42,6 +42,7 @@
 | [场景模型](docs/14-场景模型.md) | 平台主线：场景、设备清单、展开流程、地址与站号规则 |
 | [备份与恢复](docs/16-备份与恢复.md) | SQLite / PostgreSQL 备份命令、场景模板导出与导回、不备清单 |
 | [连接与点表](docs/17-连接与点表.md) | 从场景到实例的连接步骤、Modbus 地址与换算、MQTT 主题与报文、点表排法 |
+| [部署说明](docs/18-部署说明.md) | Docker Compose 与原生 + systemd 两条路径、配置项、防火墙、升级回滚、常见问题 |
 
 ## 开发环境
 
@@ -223,7 +224,7 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 
 ## 部署
 
-目标 Debian 12 及以上。下面是部署步骤，尚非干净机器验收报告。HTTP、Modbus、MQTT 示例只用于受控网络，不要直接暴露到公网。共享出口、反向代理或容器转发可能改变服务端看到的来源 IP；若不能区分学生，不能把 IP 限制当作人员隔离。
+目标 Debian 12 及以上。下面是部署步骤，尚非干净机器验收报告；更完整的路径（含 systemd 单元、配置项、防火墙、升级回滚）见[部署说明](docs/18-部署说明.md)。HTTP、Modbus、MQTT 示例只用于受控网络，不要直接暴露到公网。共享出口、反向代理或容器转发可能改变服务端看到的来源 IP；若不能区分学生，不能把 IP 限制当作人员隔离。
 
 **Docker Compose**：在 `deploy/` 中仅首次从 `.env.example` 创建私有 `.env`，分别填写强随机的 `POSTGRES_PASSWORD` 和 `ADMIN_PASSWORD`。两项在 Compose 配置解析时均必填，勿提交该文件。确认目标数据卷后执行：
 

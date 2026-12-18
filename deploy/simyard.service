@@ -1,0 +1,37 @@
+# SimYard 原生部署的 systemd 单元（Debian 12 / 13）。
+# 安装路径假设为 /opt/simyard，配置在 /etc/simyard/simyard.env，数据库在 /var/lib/simyard/data。
+# 步骤见 docs/18-部署说明.md。
+[Unit]
+Description=SimYard virtual equipment simulation host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=simyard
+Group=simyard
+WorkingDirectory=/opt/simyard
+EnvironmentFile=/etc/simyard/simyard.env
+ExecStart=/usr/bin/dotnet /opt/simyard/SimYard.Host.dll
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# 持久目录：SQLite 库与运行时文件都在这里，非 root 用户可写。
+StateDirectory=simyard
+StateDirectoryMode=0750
+# 站点前端静态文件（wwwroot 随发布包放在 /opt/simyard 下，只读即可）。
+ReadOnlyPaths=/opt/simyard
+# 进程只需访问自己的状态目录、系统证书与协议端口的网络能力。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target
