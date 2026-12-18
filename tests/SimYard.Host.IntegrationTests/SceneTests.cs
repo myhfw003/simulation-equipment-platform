@@ -89,6 +89,46 @@ public sealed class SceneTests : IClassFixture<TestHostFactory>
     }
 
     [Fact]
+    public async Task 展开后的地址按清单顺序排_与需求规格的默认点表一致()
+    {
+        using HttpClient user = await NewUserAsync("清单序甲");
+        SceneDto scene = await CreateSceneAsync(user, "清单顺序场景", [
+            new SceneDeviceItemDto("TempHumiditySensor", 1),
+            new SceneDeviceItemDto("Fan", 1),
+            new SceneDeviceItemDto("LightSensor", 1),
+            new SceneDeviceItemDto("Co2Sensor", 1),
+        ]);
+
+        using HttpResponseMessage response = await user.PostAsJsonAsync(
+            $"/api/scenes/{scene.Id}/instances", new InstantiateSceneRequest("清单序实例"));
+        SceneInstanceDto? instance = await response.Content.ReadFromJsonAsync<SceneInstanceDto>();
+        Assert.NotNull(instance);
+
+        using HttpResponseMessage guide = await user.GetAsync($"/api/runs/{instance.RunId}/guide");
+        ConnectionGuide? connection = await guide.Content.ReadFromJsonAsync<ConnectionGuide>();
+        Assert.NotNull(connection);
+        GuideDeviceGroup group = Assert.Single(connection.Groups);
+
+        // 地址按清单顺序排：清单第一台是温湿度，它拿 40001、40002。
+        // 序列号带型号前缀，按字母序排会把 CO₂ 排到最前面，与默认点表对不上。
+        Assert.Equal(40001, AddressOf(group, "th", "temperature"));
+        Assert.Equal(40002, AddressOf(group, "th", "humidity"));
+        Assert.Equal(40003, AddressOf(group, "fan", "speedSetpoint"));
+        Assert.Equal(40004, AddressOf(group, "fan", "speedActual"));
+        Assert.Equal(40005, AddressOf(group, "ls", "light"));
+        Assert.Equal(40007, AddressOf(group, "co2", "co2"));
+
+        // 风机的启停是布尔点位，进线圈区，从 00001 起。
+        GuidePoint run = group.Points.Single(point => point.ComponentId == "fan" && point.TagName == "run");
+        Assert.Equal("coil", run.Area, ignoreCase: true);
+        Assert.Equal(1, run.DisplayAddress);
+    }
+
+    /// <summary>点表里某个组件某个点位的显示地址。</summary>
+    private static int AddressOf(GuideDeviceGroup group, string componentId, string tagName) =>
+        group.Points.Single(point => point.ComponentId == componentId && point.TagName == tagName).DisplayAddress;
+
+    [Fact]
     public async Task 别人的场景读不到也改不了()
     {
         using HttpClient owner = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);

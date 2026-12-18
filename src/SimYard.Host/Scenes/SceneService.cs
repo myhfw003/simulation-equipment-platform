@@ -200,7 +200,8 @@ public sealed class SceneService(
             }
 
             created.AddRange(groupDevices);
-            IReadOnlyList<DeviceAssemblyItem> items = DeviceGroupService.ToItemsByShortName(groupDevices, typeCounters);
+            IReadOnlyList<DeviceAssemblyItem> items = DeviceGroupService.ToItemsByShortName(
+                groupDevices, typeCounters, groupIndex);
             for (int index = 0; index < items.Count; index++)
             {
                 componentIds[(groupIndex, index)] = items[index].ComponentId;

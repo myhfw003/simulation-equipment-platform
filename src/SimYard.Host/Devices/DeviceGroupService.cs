@@ -1,6 +1,7 @@
 using SimYard.Core;
 using SimYard.Host.Contracts;
 using SimYard.Host.Devices;
+using SimYard.Host.Scenes;
 using SimYard.Scenes;
 using SimYard.Storage;
 
@@ -108,27 +109,31 @@ public sealed class DeviceGroupService(DeviceAssignmentRepository assignments)
     /// <summary>
     /// 把设备母本转成装配输入，组件 Id 用类型短名加序号：th、th2、th3。
     /// </summary>
-    /// <param name="devices">设备母本。</param>
+    /// <param name="devices">设备母本，顺序即场景清单里的顺序。</param>
     /// <param name="typeCounters">
     /// 各类型已用到的序号，按短名计。同一个场景里同类型的设备连续编号，
     /// 所以组件 Id 一眼能看出是第几台。
     /// </param>
+    /// <param name="groupIndex">在场景清单里是第几组（从 0 起）。</param>
     /// <remarks>
     /// 组件 Id 会出现在点表与 MQTT 主题里，<c>p003</c> 这种流水号谁也读不出来，
     /// <c>th2</c> 一眼就知道是第二支温湿度变送器。
     /// </remarks>
     public static IReadOnlyList<DeviceAssemblyItem> ToItemsByShortName(
         IReadOnlyList<DeviceInstanceRow> devices,
-        Dictionary<string, int> typeCounters)
+        Dictionary<string, int> typeCounters,
+        int groupIndex)
     {
         List<DeviceAssemblyItem> items = [];
-        foreach (DeviceInstanceRow row in devices)
+        for (int manifestIndex = 0; manifestIndex < devices.Count; manifestIndex++)
         {
+            DeviceInstanceRow row = devices[manifestIndex];
             DeviceTypeDescriptor? type = DeviceLibraryService.FindType(row.Type);
             if (type is null)
             {
-                // 类型已下线：设备还在，但没法实例化。跳过它，不让整组装配失败。
-                continue;
+                // 类型下线了：场景清单里的设备展开不了。跳过它会让组内序号错位，
+                // 后面的剧本故障会落到别的设备上，所以直接报出来让人改场景。
+                throw new SceneException($"设备类型 {row.Type} 已下线，这个场景展开不了。");
             }
 
             string shortName = string.IsNullOrWhiteSpace(type.ShortName) ? type.Type : type.ShortName;
@@ -139,8 +144,9 @@ public sealed class DeviceGroupService(DeviceAssignmentRepository assignments)
             {
                 ComponentId = index == 1 ? shortName : $"{shortName}{index}",
                 Type = row.Type,
-                // 排序键用序列号：设备的身份，与数据库顺序无关，地址才可重算。
-                SortKey = row.SerialNumber,
+                // 排序键用清单位置：组序号 + 组内序号。地址因此按清单顺序排，
+                // 与需求规格的默认点表一致；且与数据库顺序无关，可重算。
+                SortKey = ManifestSortKey(groupIndex, manifestIndex),
                 SerialNumber = row.SerialNumber,
                 Parameters = DeviceLibraryService.ParseParameters(row.ParametersJson),
                 Tags = type.Tags,
@@ -149,6 +155,16 @@ public sealed class DeviceGroupService(DeviceAssignmentRepository assignments)
 
         return items;
     }
+
+    /// <summary>
+    /// 清单位置转排序键。定长分段，序数比较即是清单顺序。
+    /// </summary>
+    /// <remarks>
+    /// 不用序列号排序：序列号带型号前缀，跨类型比的是型号字母序，
+    /// 清单里先写的温湿度会排到 CO₂ 后面去，与需求规格 §7.4 的默认点表对不上。
+    /// </remarks>
+    public static string ManifestSortKey(int groupIndex, int manifestIndex) =>
+        $"{groupIndex:D3}:{manifestIndex:D4}";
 
     /// <summary>设备母本转成设备组的公共视图。</summary>
     public static DeviceSummary ToSummary(DeviceInstanceRow row, bool assignedToOwner) => new(
