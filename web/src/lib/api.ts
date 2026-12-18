@@ -86,6 +86,23 @@ export type Wiring = {
   rows: Point[];
 };
 
+/** 协议调试：Modbus 读取预览里解码出来的一行。 */
+export type ModbusPreviewValue = {
+  componentId: string; tagName: string; displayAddress: number; dataType: string; unit: string;
+  rawValue: number; value: number; wordCount: number; byteOrder: string;
+};
+/** 协议调试：预览一帧 Modbus 读取的结果。 */
+export type ModbusPreview = {
+  ok: boolean; error: string | null; functionCode: number; unitId: number;
+  startAddress: number; quantity: number; tx: string; rx: string;
+  words: number[]; values: ModbusPreviewValue[];
+};
+/** 协议调试：一台设备的 MQTT 主题与当前遥测载荷样例。 */
+export type MqttSample = {
+  componentId: string; groupId: number; writable: boolean;
+  telemetryTopic: string; commandTopic: string | null; statusTopic: string; payload: string;
+};
+
 // 设备类型元数据：由后端提供，前端不硬编码设备清单。
 export type DevicePort = { name: string; direction: 'In' | 'Out'; kind: string };
 export type DeviceTag = {
@@ -365,6 +382,11 @@ export function createApi(expire: () => void) {
         .then(json<{ runId: string; port: number; activated: boolean; allowedIp: string | null }>),
     stop: (id: string) => send(run(id) + '/stop', 'POST'),
     wiring: (id: string) => send(run(id) + '/wiring').then(json<Wiring>),
+    // 协议调试：预览一帧读取（不改任何点位），与一台设备的 MQTT 遥测样例。
+    previewModbusRead: (id: string, area: 'holding' | 'coil', startAddress: number, quantity: number) =>
+      send(run(id) + '/debug/modbus-read', 'POST', { area, startAddress, quantity }).then(json<ModbusPreview>),
+    mqttSample: (id: string, device: string) =>
+      send(run(id) + '/debug/mqtt-sample?device=' + encodeURIComponent(device)).then(json<MqttSample>),
     snapshot: (id: string) => send(run(id) + '/snapshot').then(json<Snapshot>),
     pause: (id: string) => send(run(id) + '/pause', 'POST').then(json<Clock>),
     resume: (id: string) => send(run(id) + '/resume', 'POST').then(json<Clock>),

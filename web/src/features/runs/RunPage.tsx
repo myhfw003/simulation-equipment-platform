@@ -10,6 +10,7 @@ import { Loading, useAction, useLoad } from '../../components/common/feedback';
 import { Tabs } from '../../components/common/ui';
 import { RunConsole } from './RunConsole';
 import { DevicesPanel, FaultsPanel } from './InstancePanels';
+import { ProtocolPanel } from './ProtocolPanel';
 
 function Endpoint({ host, port }: { host: string; port: number }) {
   const [status, setStatus] = useState('');
@@ -146,12 +147,13 @@ function RunAccess({ api, runId, data, heat, pending, confirm, onToggle, station
 }
 
 /** 实例页的标签。顺序按「先看什么后看什么」排。 */
-type DeskTab = 'console' | 'wiring' | 'access' | 'devices' | 'faults' | 'share';
+type DeskTab = 'console' | 'wiring' | 'access' | 'protocol' | 'devices' | 'faults' | 'share';
 
 const DESK_TABS: { key: DeskTab; label: string }[] = [
   { key: 'console', label: '控制台' },
   { key: 'wiring', label: '连接与接线' },
   { key: 'access', label: '接入方式' },
+  { key: 'protocol', label: '协议调试' },
   { key: 'devices', label: '设备档案' },
   { key: 'faults', label: '故障规则' },
   { key: 'share', label: '共享成员' },
@@ -225,6 +227,7 @@ export function InstanceDesk({ api, runId, back }: { api: Api; runId: string; ba
           {guide.data && <GuidePanel guide={guide.data} />}
         </>}
         {tab === 'access' && <AccessPanel api={api} runId={runId} />}
+        {tab === 'protocol' && <ProtocolPanel api={api} runId={runId} wiring={data.sheet} />}
         {tab === 'devices' && <DevicesPanel api={api} runId={runId} />}
         {tab === 'faults' && <FaultsPanel api={api} runId={runId} />}
         {tab === 'share' && <SharePanel runId={runId} />}
