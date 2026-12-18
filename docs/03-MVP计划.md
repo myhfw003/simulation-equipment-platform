@@ -142,7 +142,7 @@
 | --- | --- |
 | Debian + Docker Compose 部署（多架构镜像 + PostgreSQL）；原生部署走 systemd | 两条部署路径各一份文档 |
 | 文档：快速开始、连接方式、点表说明、设备行为说明、部署说明 | `docs/` + README |
-| 示例客户端：C#（Modbus + MQTT）、Python（pymodbus）、Node-RED 流 | `samples/` |
+| 示例客户端：C#（Modbus + MQTT）、Python（pymodbus）、Node-RED 流 | `samples/`：C#（`samples/csharp-modbus/`，NModbus4 + MQTTnet）与 Python（pymodbus、paho-mqtt）已就位并在 CI 里编译 / 单测；Node-RED 流未做 |
 | Modbus 互操作矩阵实测（Modbus Poll / pymodbus / NModbus 客户端） | 测试报告 |
 | 备份命令文档化（`pg_dump` + 场景模板导出） | [备份与恢复](./16-备份与恢复.md)；场景模板导出接口 `GET /api/scenes/export`（管理员） | **已写**（2026-12-18），恢复演练待做 |
 | 点位历史环形缓冲（每实例 30 分钟、1 秒精度）与曲线回看 / 导出 | 从 M2 移出的候选项，需重新估时 |

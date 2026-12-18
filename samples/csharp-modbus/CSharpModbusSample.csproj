@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SimYard.Samples.CSharpModbus</RootNamespace>
+    <AssemblyName>SimYard.Sample.CSharpModbus</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 与平台「互操作测试」用的是同一客户端库族：NModbus4（MIT）与 MQTTnet（MIT）。 -->
+    <PackageReference Include="NModbus4" />
+    <PackageReference Include="MQTTnet" />
+  </ItemGroup>
+</Project>
