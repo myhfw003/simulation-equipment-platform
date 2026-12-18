@@ -63,10 +63,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: 安装 pymodbus
-        run: pip install pymodbus==3.16.3
+      - name: 安装示例依赖
+        run: pip install pymodbus==3.16.3 paho-mqtt==2.1.0
       - name: 运行示例单测
-        run: python -m unittest discover -s samples/python-pymodbus -t samples/python-pymodbus
+        run: |
+          python -m unittest discover -s samples/python-pymodbus -t samples/python-pymodbus
+          python -m unittest discover -s samples/python-paho -t samples/python-paho
 
   docker:
     name: 镜像构建
