@@ -116,9 +116,19 @@ src/
 tests/                            单元测试、互操作测试、集成测试
 web/                              React + TypeScript 前端
 samples/                          学生侧示例客户端
+scripts/                          仓库维护脚本（依赖许可证检查）
 deploy/                           Dockerfile 与 docker-compose
 docs/                             需求、架构、计划
 ```
+
+依赖许可证检查（CI 的 `licenses` 作业也跑这一条）：
+
+```bash
+dotnet restore SimYard.slnx
+python3 scripts/check_licenses.py
+```
+
+脚本读各项目的 `obj/project.assets.json` 与 NuGet 缓存里的 `.nuspec`，以及 `web/package-lock.json`，逐包列出许可证并对照允许清单（MIT / ISC / BSD / Apache-2.0 / PostgreSQL 等）。新增依赖后先跑它，不在清单里的会在 CI 失败。
 
 ## 运行实例 API
 

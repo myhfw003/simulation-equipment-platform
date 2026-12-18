@@ -70,6 +70,19 @@ jobs:
           python -m unittest discover -s samples/python-pymodbus -t samples/python-pymodbus
           python -m unittest discover -s samples/python-paho -t samples/python-paho
 
+  licenses:
+    name: 依赖许可证检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: 还原宿主依赖
+        run: dotnet restore SimYard.slnx
+      - name: 检查许可证清单
+        run: python3 scripts/check_licenses.py
+
   docker:
     name: 镜像构建
     runs-on: ubuntu-latest
