@@ -3,6 +3,7 @@ import type { Api, FaultKind, SnapshotTag } from '../../lib/api';
 import { SEMANTIC_LABEL, label } from '../../lib/labels';
 import { useAuth } from '../../app/auth';
 import { useAction, useLoad } from '../../components/common/feedback';
+import { GaugeCard, QualityMark } from '../../components/common/ui';
 import { TrendPanel, type TrendSample } from './TrendPanel';
 import { useRunStream } from './useRunStream';
 
@@ -171,6 +172,8 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
 
   const components = snapshot?.components ?? [];
   const tags = snapshot?.tags ?? [];
+  // 量程卡只给测量值：给定值没有「在量程里的位置」这回事。
+  const measurements = tags.filter(tag => tag.semantic === 'Measurement');
   const byComponent = new Map<string, SnapshotTag[]>();
   for (const tag of tags) {
     const list = byComponent.get(tag.componentId) ?? [];
@@ -179,6 +182,24 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
   }
 
   return <div className="console">
+    {measurements.length > 0 && <div className="panel">
+      <div className="sectionTitle">
+        <h2>读数</h2>
+        <span className="muted">{measurements.length} 个测量点</span>
+      </div>
+      <div className="gauge-grid">
+        {measurements.map(tag => <GaugeCard
+          key={tag.componentId + '.' + tag.tagName}
+          label={tag.displayName}
+          value={format(tag.value)}
+          unit={tag.unit}
+          min={tag.min}
+          max={tag.max}
+          quality={tag.quality}
+          flags={tag.quality === 'Good' ? undefined : <QualityMark quality={tag.quality} />} />)}
+      </div>
+    </div>}
+
     {canInject && <FaultPanel api={api} runId={runId} tags={tags} />}
 
     {canControl ? <div className="panel">

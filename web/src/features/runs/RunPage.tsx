@@ -7,7 +7,9 @@ import { GuidePanel, GuideStations } from '../devices/GuidePanel';
 import { SharePanel } from '../scenes/SharePanel';
 import { AccessPanel } from './AccessPanel';
 import { Loading, useAction, useLoad } from '../../components/common/feedback';
+import { Tabs } from '../../components/common/ui';
 import { RunConsole } from './RunConsole';
+import { DevicesPanel, FaultsPanel } from './InstancePanels';
 
 function Endpoint({ host, port }: { host: string; port: number }) {
   const [status, setStatus] = useState('');
@@ -107,6 +109,18 @@ function RunAccess({ api, runId, data, heat, pending, confirm, onToggle, station
   </div>;
 }
 
+/** 实例页的标签。顺序按「先看什么后看什么」排。 */
+type DeskTab = 'console' | 'wiring' | 'access' | 'devices' | 'faults' | 'share';
+
+const DESK_TABS: { key: DeskTab; label: string }[] = [
+  { key: 'console', label: '控制台' },
+  { key: 'wiring', label: '连接与接线' },
+  { key: 'access', label: '接入方式' },
+  { key: 'devices', label: '设备档案' },
+  { key: 'faults', label: '故障规则' },
+  { key: 'share', label: '共享成员' },
+];
+
 /**
  * 实例页：端点、凭据、点表与连接指南。
  *
@@ -122,6 +136,7 @@ export function InstanceDesk({ api, runId, back }: { api: Api; runId: string; ba
     return { run, sheet, host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix };
   });
   const [confirm, setConfirm] = useState(false);
+  const [tab, setTab] = useState<DeskTab>('console');
   const data = desk.data;
   // 连接指南单独取：取不到也不该把整张点表拖垮。
   const guide = useLoad(() => api.guide(runId));
@@ -159,13 +174,21 @@ export function InstanceDesk({ api, runId, back }: { api: Api; runId: string; ba
     </div>
     {action.error && <p role="alert">{action.error}</p>}
     {!data ? <Loading {...desk} /> : <>
-      <RunAccess api={api} runId={runId} data={data} heat={false}
-        pending={action.pending} confirm={confirm} onToggle={toggle}
-        stations={guide.data?.groups} />
-      <PointSheet api={api} sheet={data.sheet} heat={false} />
-      {guide.data && <GuidePanel guide={guide.data} />}
-      <AccessPanel api={api} runId={runId} />
-      <SharePanel runId={runId} />
+      <Tabs tabs={DESK_TABS} active={tab} onChange={setTab} />
+      <div className="tab-body">
+        {tab === 'console' && <RunConsole api={api} runId={runId} />}
+        {tab === 'wiring' && <>
+          <RunAccess api={api} runId={runId} data={data} heat={false}
+            pending={action.pending} confirm={confirm} onToggle={toggle}
+            stations={guide.data?.groups} />
+          <PointSheet api={api} sheet={data.sheet} heat={false} />
+          {guide.data && <GuidePanel guide={guide.data} />}
+        </>}
+        {tab === 'access' && <AccessPanel api={api} runId={runId} />}
+        {tab === 'devices' && <DevicesPanel api={api} runId={runId} />}
+        {tab === 'faults' && <FaultsPanel api={api} runId={runId} />}
+        {tab === 'share' && <SharePanel runId={runId} />}
+      </div>
     </>}
   </>;
 }
@@ -189,15 +212,17 @@ export function RunRoute() {
   // 归属者拿到端点、凭据与点表；巡视别人的实例只给控制台：
   // 点位可看、故障可注入，别的都不给。
   return <>
-    <RunConsole api={api} runId={runId} />
     {owned
       ? <InstanceDesk api={api} runId={runId} back={() => navigate('/runs')} />
-      : <div className="panel">
-        <h2>巡视视图</h2>
-        <p className="muted">
-          这是 {detail.data.ownerId} 的实例。可以看点位、注入故障；
-          连接凭据、时钟与写入仍只对归属者开放。
-        </p>
-      </div>}
+      : <>
+        <RunConsole api={api} runId={runId} />
+        <div className="panel">
+          <h2>巡视视图</h2>
+          <p className="muted">
+            这是 {detail.data.ownerId} 的实例。可以看点位、注入故障；
+            连接凭据、时钟与写入仍只对归属者开放。
+          </p>
+        </div>
+      </>}
   </>;
 }

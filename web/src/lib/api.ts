@@ -137,6 +137,19 @@ export type SceneDeviceItem = {
   type: string; count: number; parameters?: Record<string, number>;
   // 来源：Generated 现场生成，Stock 取自设备库存并继承其个体特征。
   source?: string;
+  // 逐台参数覆盖：下标对应组内第几台（从 0 起）。null 表示这一台不覆盖。
+  perDevice?: (Record<string, number> | null)[];
+  // 逐台显示名：下标对应组内第几台（从 0 起）。
+  displayNames?: (string | null)[];
+};
+/** 场景的室外条件。 */
+export type SceneOutdoor = {
+  mode: string; temperature: number; light: number; humidity: number; co2: number;
+};
+/** 剧本故障：引用「第几组第几台」的哪个点位。 */
+export type SceneFault = {
+  groupIndex: number; deviceIndex: number; tagName: string; kind: string;
+  startSeconds: number; endSeconds: number | null; magnitude: number; note: string | null;
 };
 /** 场景：过程底座加若干种设备，各有不同数量。 */
 export type Scene = {
@@ -144,6 +157,7 @@ export type Scene = {
   processType: string; processParameters: Record<string, number>;
   devices: SceneDeviceItem[]; startTime: string; stepSeconds: number;
   createdAt: string; updatedAt: string;
+  outdoor: SceneOutdoor; faults: SceneFault[];
 };
 /** 场景实例里的一台设备。 */
 export type SceneInstanceDevice = { serialNumber: string; type: string; displayName: string };
@@ -151,12 +165,24 @@ export type SceneInstanceDevice = { serialNumber: string; type: string; displayN
 export type SceneParticipant = { userName: string; displayName: string };
 /** 生成邀请码的结果。邀请码明文只给这一次。 */
 export type SceneInvite = { instanceId: number; code: string; participantCount: number };
+/** 展开明细里的一台设备占的地址段。 */
+export type SceneAddressSegment = { area: string; displayAddress: number; wordCount: number };
+/** 展开明细里的一台设备：展开那一刻的快照。 */
+export type SceneInstanceDeviceDetail = {
+  serialNumber: string; type: string; displayName: string; componentId: string;
+  manufacturer: string; model: string; unitId: number;
+  addressSegments: SceneAddressSegment[];
+  calibration: Record<string, number>; parameters: Record<string, number>;
+};
 /** 一次展开的场景实例。 */
 export type SceneInstance = {
   id: number; sceneId: number; name: string; ownerId: string; mode: string;
   runId: string; devices: SceneInstanceDevice[];
   participants: SceneParticipant[];
   running: boolean; createdAt: string;
+  // 展开明细：设备实例与地址段。没保留时为空。
+  detail: SceneInstanceDeviceDetail[];
+  detailRetained: boolean;
 };
 /** 批量铺开的结果：一个学生分到了什么。 */
 export type DeviceDistributeItem = {
@@ -202,6 +228,23 @@ export type ConnectionGuide = {
 export type RunAccess = {
   runId: string; sameSubnetAllowed: boolean; hasConnectionToken: boolean;
   connectionTokenCreatedAt: string | null; trustedCidrs: string[];
+  // 实例是否允许写入。关掉时是只读工位。
+  writeEnabled: boolean;
+};
+/** 实例里的一台设备：设备档案，不是实时读数。 */
+export type RunDevice = {
+  componentId: string; serialNumber: string; type: string;
+  displayName: string; manufacturer: string; model: string;
+};
+/** 过程底座的一个可调参数。 */
+export type ProcessParameter = {
+  name: string; displayName: string; kind: string; unit: string;
+  defaultNumber: number | null; defaultText: string | null;
+  min: number | null; max: number | null; options: string[]; description: string;
+};
+/** 过程底座的元数据。 */
+export type ProcessType = {
+  type: string; displayName: string; category: string; parameters: ProcessParameter[];
 };
 /** 签发的连接令牌。明文只显示一次。 */
 export type ConnectionToken = { runId: string; token: string; createdAt: string };
@@ -359,8 +402,10 @@ export function createApi(expire: () => void) {
         stepSeconds: scene.stepSeconds,
       }).then(json<Scene>),
     deleteScene: (id: number) => send('/scenes/' + id, 'DELETE'),
-    instantiateScene: (id: number, name?: string, mode?: string) =>
-      send('/scenes/' + id + '/instances', 'POST', { name, mode }).then(json<SceneInstance>),
+    instantiateScene: (id: number, name?: string, mode?: string, persist = true) =>
+      send('/scenes/' + id + '/instances', 'POST', { name, mode, persist }).then(json<SceneInstance>),
+    // 过程底座的参数元数据：参数表单照它生成，不在前端硬编码一份。
+    processType: (type: string) => send('/process-types/' + encodeURIComponent(type)).then(json<ProcessType>),
     sceneInstances: () => send('/scene-instances').then(json<SceneInstance[]>),
     // 共享实例：生成邀请码、凭码加入、看参与者。
     inviteSceneInstance: (id: number) =>
@@ -384,6 +429,13 @@ export function createApi(expire: () => void) {
     // 我自己的设备与点表。
     myDevices: () => send('/my/devices').then(json<MyDevice[]>),
     guide: (id: string) => send(run(id) + '/guide').then(json<ConnectionGuide>),
+    // 设备档案：教师巡视时看得到每个点位背后是哪台设备。
+    runDevices: (id: string) => send(run(id) + '/devices').then(json<RunDevice[]>),
+    // 故障真值：只给教师与管理员，学生拿不到（403）。
+    runFaults: (id: string) => send(run(id) + '/faults').then(json<Fault[]>),
+    // 实例级写开关：关掉后整个实例是只读工位。
+    setWriteEnabled: (id: string, enabled: boolean) =>
+      send(run(id) + '/write-enabled', 'POST', { enabled }).then(json<RunAccess>),
     // 接入方式：同网段放行开关与连接令牌。
     access: (id: string) => send(run(id) + '/access').then(json<RunAccess>),
     setSameSubnet: (id: string, enabled: boolean) =>

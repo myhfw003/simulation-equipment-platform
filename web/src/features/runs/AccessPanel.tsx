@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAction, useLoad } from '../../components/common/feedback';
+import { Switch } from '../../components/common/ui';
 import type { Api, RunAccess } from '../../lib/api';
 
 /**
@@ -19,10 +20,13 @@ export function AccessPanel({ api, runId }: { api: Api; runId: string }) {
   // 服务端认完再由接口结果说了算。失败时回落成服务端的值。
   const [access, setAccess] = useState<RunAccess>();
   const [optimistic, setOptimistic] = useState<boolean>();
+  const [writeOptimistic, setWriteOptimistic] = useState<boolean>();
   const [token, setToken] = useState('');
 
   const data = access ?? loaded.data;
   const sameSubnet = optimistic ?? data?.sameSubnetAllowed ?? false;
+  // 写开关默认开着：学生程序要能控执行器。只读工位是教师演示时手动切过去的。
+  const writeEnabled = writeOptimistic ?? data?.writeEnabled ?? true;
 
   async function toggleSameSubnet(enabled: boolean) {
     setOptimistic(enabled);
@@ -30,6 +34,15 @@ export function AccessPanel({ api, runId }: { api: Api; runId: string }) {
       setAccess(await api.setSameSubnet(runId, enabled));
     } finally {
       setOptimistic(undefined);
+    }
+  }
+
+  async function toggleWrite(enabled: boolean) {
+    setWriteOptimistic(enabled);
+    try {
+      setAccess(await api.setWriteEnabled(runId, enabled));
+    } finally {
+      setWriteOptimistic(undefined);
     }
   }
 
@@ -53,6 +66,15 @@ export function AccessPanel({ api, runId }: { api: Api; runId: string }) {
       两条通道并行：同网段的机器直接连；不在同网段的，出示一次连接令牌，
       服务端把这台机器的来源地址记进准入名单，之后照常用 Modbus 工具连。
     </p>
+    <div className="row">
+      <Switch checked={writeEnabled} disabled={action.pending}
+        onChange={enabled => void action.run(() => toggleWrite(enabled))}>
+        允许写入
+      </Switch>
+      <small className="muted">
+        关掉后这个实例是只读工位：Modbus 拒写、MQTT 命令主题拒发。适合多组学生同看一份设备。
+      </small>
+    </div>
     <div className="row">
       <label className="inline">
         <input type="checkbox" checked={sameSubnet} disabled={action.pending}
