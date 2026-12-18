@@ -11,10 +11,18 @@ namespace SimYard.Host.Devices;
 /// <param name="Type">设备类型名。</param>
 /// <param name="Count">数量。</param>
 /// <param name="Parameters">该类型的参数覆盖，应用于这一项的全部设备。</param>
+/// <param name="PerDevice">
+/// 逐台参数覆盖：下标对应组内第几台（从 0 起），覆盖同级的整项覆盖。
+/// </param>
+/// <param name="DisplayNames">
+/// 逐台显示名：下标对应组内第几台（从 0 起）。留空用类型显示名。
+/// </param>
 public sealed record DeviceBatchItem(
     string Type,
     int Count,
-    IReadOnlyDictionary<string, double>? Parameters = null);
+    IReadOnlyDictionary<string, double>? Parameters = null,
+    IReadOnlyList<IReadOnlyDictionary<string, double>?>? PerDevice = null,
+    IReadOnlyList<string?>? DisplayNames = null);
 
 /// <summary>设备库操作失败。消息直接面向使用者。</summary>
 public sealed class DeviceLibraryException(string message) : Exception(message);
@@ -107,6 +115,7 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
             for (int index = 0; index < item.Count; index++)
             {
                 Dictionary<string, double> parameters = Defaults(type);
+                HashSet<string> explicitNames = new(StringComparer.Ordinal);
                 foreach ((string name, double value) in item.Parameters ?? EmptyParameters)
                 {
                     if (!parameters.ContainsKey(name))
@@ -116,15 +125,38 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
                     }
 
                     parameters[name] = value;
+                    explicitNames.Add(name);
+                }
+
+                // 逐台覆盖：同型号的设备可以有各自的校准与采样参数。
+                if (item.PerDevice is { Count: > 0 } perDevice && index < perDevice.Count)
+                {
+                    foreach ((string name, double value) in perDevice[index] ?? EmptyParameters)
+                    {
+                        if (!parameters.ContainsKey(name))
+                        {
+                            throw new DeviceLibraryException(
+                                $"{type.DisplayName} 没有参数 {name}，无法逐台覆盖。");
+                        }
+
+                        parameters[name] = value;
+                        explicitNames.Add(name);
+                    }
                 }
 
                 // 校准偏差逐点位派生：不同点位的单位不同，不能合成一个标量。
+                // 教师明确给了这一台的校准，就用它，不抽随机偏差——随机偏差是给没指定的那几台的。
                 Dictionary<string, double> calibration = [];
                 foreach (DeviceCalibrationDescriptor entry in type.Calibrations)
                 {
                     double value = entry.StdDev > 0
                         ? Math.Clamp(random.NextGaussian(entry.StdDev), -entry.Limit, entry.Limit)
                         : 0;
+                    if (explicitNames.Contains(entry.ParameterName))
+                    {
+                        value = parameters[entry.ParameterName];
+                    }
+
                     calibration[entry.PointName] = value;
                     parameters[entry.ParameterName] = value;
                 }
@@ -153,7 +185,8 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
                 };
 
                 rows.Add(row);
-                displayBases[row] = type.DisplayName;
+                // 逐台显示名：留空就用类型显示名。
+                displayBases[row] = DisplayNameFor(item.DisplayNames, index) ?? type.DisplayName;
             }
         }
 
@@ -194,11 +227,13 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
     /// <param name="ownerId">副本的归属账号。</param>
     /// <param name="type">设备类型名。</param>
     /// <param name="count">要复制几台。</param>
+    /// <param name="displayNames">逐台显示名：下标对应第几台（从 0 起）。留空用类型显示名。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     public async Task<IReadOnlyList<DeviceInstanceRow>> CreateFromStockAsync(
         string ownerId,
         string type,
         int count,
+        IReadOnlyList<string?>? displayNames = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
@@ -243,7 +278,8 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
                 CreatedAt = now,
             };
             rows.Add(row);
-            displayBases[row] = source.DisplayName;
+            // 副本的名字用类型显示名加新序列号：母本的名字里带着母本的号。
+            displayBases[row] = DisplayNameFor(displayNames, rows.Count - 1) ?? descriptor.DisplayName;
         }
 
         await using IDbContextTransaction transaction = await database.Database.BeginTransactionAsync(cancellationToken);
@@ -298,6 +334,18 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
             cancellationToken: cancellationToken);
 
         return created[0];
+    }
+
+    /// <summary>逐台显示名。越界或留空都算没有。</summary>
+    private static string? DisplayNameFor(IReadOnlyList<string?>? names, int index)
+    {
+        if (names is null || index >= names.Count)
+        {
+            return null;
+        }
+
+        string? name = names[index];
+        return string.IsNullOrWhiteSpace(name) ? null : name.Trim();
     }
 
     /// <summary>读出设备实例存的参数覆盖。</summary>

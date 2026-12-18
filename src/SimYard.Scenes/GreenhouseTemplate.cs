@@ -31,6 +31,7 @@ public static partial class GreenhouseTemplate
             }, new DeviceTypeSpec
             {
                 DisplayName = "温室过程",
+                ShortName = "env",
                 Category = "过程",
                 Manufacturer = "",
                 Model = "",
@@ -47,6 +48,7 @@ public static partial class GreenhouseTemplate
         builder.Register("TemperatureProbe", BuildProbe, new DeviceTypeSpec
         {
             DisplayName = "温度探头",
+            ShortName = "tp",
             Category = "传感器",
             // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
             Wires =
@@ -89,6 +91,7 @@ public static partial class GreenhouseTemplate
             }, new DeviceTypeSpec
             {
                 DisplayName = "温湿度变送器",
+                ShortName = "th",
                 Category = "传感器",
                 // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
                 Wires =
@@ -126,6 +129,7 @@ public static partial class GreenhouseTemplate
             }, new DeviceTypeSpec
             {
                 DisplayName = "光照传感器",
+                ShortName = "ls",
                 Category = "传感器",
                 // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
                 Wires =
@@ -158,6 +162,7 @@ public static partial class GreenhouseTemplate
             }, new DeviceTypeSpec
             {
                 DisplayName = "二氧化碳传感器",
+                ShortName = "co2",
                 Category = "传感器",
                 // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
                 Wires =
@@ -184,6 +189,7 @@ public static partial class GreenhouseTemplate
         }, new DeviceTypeSpec
         {
             DisplayName = "风机",
+            ShortName = "fan",
             Category = "执行器",
             // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
             Wires =
@@ -206,6 +212,7 @@ public static partial class GreenhouseTemplate
             }, new DeviceTypeSpec
         {
             DisplayName = "加热器",
+            ShortName = "ht",
             Category = "执行器",
             // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
             Wires =
@@ -227,6 +234,7 @@ public static partial class GreenhouseTemplate
         }, new DeviceTypeSpec
         {
             DisplayName = "遮阳帘",
+            ShortName = "sh",
             Category = "执行器",
             // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
             Wires =
@@ -245,6 +253,7 @@ public static partial class GreenhouseTemplate
             new DeviceTypeSpec
             {
                 DisplayName = "喷淋阀",
+                ShortName = "sv",
                 Category = "执行器",
                 // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
                 Wires =
@@ -262,6 +271,7 @@ public static partial class GreenhouseTemplate
         }, new DeviceTypeSpec
         {
             DisplayName = "补光灯",
+            ShortName = "gl",
             Category = "执行器",
             // 接线端子：对端是过程对象或另一种设备，方向由端口自身声明决定。
             Wires =

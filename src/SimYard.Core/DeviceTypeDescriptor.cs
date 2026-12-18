@@ -26,6 +26,9 @@ public sealed record DeviceTypeDescriptor(
     /// <summary>校准入口。空集合的默认值不能写成位置参数：<c>[]</c> 不是编译期常量。</summary>
     public IReadOnlyList<DeviceCalibrationDescriptor> Calibrations { get; init; } = [];
 
+    /// <summary>短名。场景展开时用它派生组件 Id。</summary>
+    public string ShortName { get; init; } = string.Empty;
+
     /// <summary>接线端子。</summary>
     public IReadOnlyList<DeviceWireDescriptor> Wires { get; init; } = [];
 }

@@ -34,6 +34,12 @@ public sealed class SceneRow
     /// <summary>设备清单 JSON：类型 × 数量 × 参数覆盖。</summary>
     public string DevicesJson { get; set; } = "[]";
 
+    /// <summary>室外条件 JSON。</summary>
+    public string OutdoorJson { get; set; } = "{}";
+
+    /// <summary>剧本故障 JSON：引用「第几组第几台」。</summary>
+    public string FaultsJson { get; set; } = "[]";
+
     /// <summary>仿真起始时刻，格式 <c>HH:mm:ss</c>。</summary>
     public string StartTime { get; set; } = "08:00:00";
 
@@ -70,6 +76,12 @@ public sealed class SceneInstanceRow
 
     /// <summary>设备清单 JSON：序列号、类型、显示名。</summary>
     public string DevicesJson { get; set; } = "[]";
+
+    /// <summary>是否保留展开明细。明细是展开那一刻的快照，场景之后怎么改都不影响它。</summary>
+    public bool PersistExpansion { get; set; } = true;
+
+    /// <summary>展开明细 JSON：每台设备一行，含它占的地址段。</summary>
+    public string ExpansionJson { get; set; } = "[]";
 
     /// <summary>参与者登录名 JSON 数组。共享实例的同伙：与创建者同权。</summary>
     public string ParticipantsJson { get; set; } = "[]";
@@ -131,6 +143,8 @@ public sealed class SceneRepository(AppDbContext database)
         existing.ProcessType = scene.ProcessType;
         existing.ProcessJson = scene.ProcessJson;
         existing.DevicesJson = scene.DevicesJson;
+        existing.OutdoorJson = scene.OutdoorJson;
+        existing.FaultsJson = scene.FaultsJson;
         existing.StartTime = scene.StartTime;
         existing.StepSeconds = scene.StepSeconds;
         existing.UpdatedAt = scene.UpdatedAt;

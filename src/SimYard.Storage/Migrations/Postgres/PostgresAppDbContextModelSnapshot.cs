@@ -230,6 +230,10 @@ namespace SimYard.Storage.Migrations.Postgres
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ExpansionJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("InviteCodeHash")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -252,6 +256,9 @@ namespace SimYard.Storage.Migrations.Postgres
                     b.Property<string>("ParticipantsJson")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("PersistExpansion")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("RunId")
                         .IsRequired()
@@ -288,6 +295,10 @@ namespace SimYard.Storage.Migrations.Postgres
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("FaultsJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("IsPublic")
                         .HasColumnType("boolean");
 
@@ -295,6 +306,10 @@ namespace SimYard.Storage.Migrations.Postgres
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<string>("OutdoorJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("OwnerId")
                         .IsRequired()

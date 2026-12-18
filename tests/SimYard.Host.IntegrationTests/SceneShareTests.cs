@@ -53,7 +53,7 @@ public sealed class SceneShareTests : IClassFixture<TestHostFactory>
 
         // 也能写执行器：风机转速给定。
         using HttpResponseMessage write = await guest.PostAsJsonAsync(
-            $"/api/runs/{instance.RunId}/tags/p000/speedSetpoint/write", new { value = 42 });
+            $"/api/runs/{instance.RunId}/tags/fan/speedSetpoint/write", new { value = 42 });
         Assert.Equal(HttpStatusCode.OK, write.StatusCode);
     }
 

@@ -20,6 +20,12 @@ public sealed class DeviceTypeSpec
     /// <summary>分类：传感器 / 执行器 / 过程 / 其他。界面按它分组。</summary>
     public string Category { get; init; } = "其他";
 
+    /// <summary>
+    /// 短名。场景展开时用它派生组件 Id（<c>th</c>、<c>th2</c>），
+    /// 组件 Id 会出现在点表与 MQTT 主题里，要短、要认得出。
+    /// </summary>
+    public string ShortName { get; init; } = string.Empty;
+
     /// <summary>厂商。设备档案的一部分，空表示通用型设备。</summary>
     public string Manufacturer { get; init; } = string.Empty;
 

@@ -83,6 +83,7 @@ public sealed class SceneBuilder
             {
                 Calibrations = spec?.Calibrations ?? [],
                 Wires = spec?.Wires ?? [],
+                ShortName = spec?.ShortName ?? string.Empty,
             });
         }
 

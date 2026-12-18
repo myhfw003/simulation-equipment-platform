@@ -78,6 +78,10 @@ public sealed class SceneService(
         }
 
         IReadOnlyList<SceneDeviceItemDto> items = Normalize(request.Devices ?? []);
+        SceneOutdoorDto outdoor = NormalizeOutdoor(request.Outdoor);
+        // 剧本故障引用「第几组第几台」，所以要对着设备清单校验：引用错了当场拦下，
+        // 免得展开时才炸。
+        IReadOnlyList<SceneFaultDto> faults = NormalizeFaults(request.Faults ?? [], items);
         DateTimeOffset now = DateTimeOffset.UtcNow;
 
         SceneRow row;
@@ -92,6 +96,8 @@ public sealed class SceneService(
                 ProcessType = processType,
                 ProcessJson = JsonSerializer.Serialize(request.ProcessParameters ?? Empty, JsonOptions),
                 DevicesJson = JsonSerializer.Serialize(items, JsonOptions),
+                OutdoorJson = JsonSerializer.Serialize(outdoor, JsonOptions),
+                FaultsJson = JsonSerializer.Serialize(faults, JsonOptions),
                 StartTime = request.StartTime?.Trim() ?? "08:00:00",
                 StepSeconds = request.StepSeconds is > 0 ? request.StepSeconds.Value : 0.1,
                 CreatedAt = now,
@@ -112,6 +118,8 @@ public sealed class SceneService(
             row.ProcessType = processType;
             row.ProcessJson = JsonSerializer.Serialize(request.ProcessParameters ?? Empty, JsonOptions);
             row.DevicesJson = JsonSerializer.Serialize(items, JsonOptions);
+            row.OutdoorJson = JsonSerializer.Serialize(outdoor, JsonOptions);
+            row.FaultsJson = JsonSerializer.Serialize(faults, JsonOptions);
             row.StartTime = request.StartTime?.Trim() ?? row.StartTime;
             row.StepSeconds = request.StepSeconds is > 0 ? request.StepSeconds.Value : row.StepSeconds;
             row.UpdatedAt = now;
@@ -133,7 +141,7 @@ public sealed class SceneService(
     /// </summary>
     /// <param name="ownerId">使用者登录名。</param>
     /// <param name="sceneId">场景 Id。</param>
-    /// <param name="request">实例名称与使用方式。</param>
+    /// <param name="request">实例名称、使用方式与是否保留展开明细。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     public async Task<SceneInstanceDto> InstantiateAsync(
         string ownerId,
@@ -153,32 +161,54 @@ public sealed class SceneService(
             throw new SceneException("使用方式只能是独立副本或共享一份。");
         }
 
-        IReadOnlyList<SceneDeviceItemDto> manifest = DeserializeItems(scene.DevicesJson);
+        // 共享实例一律保留展开明细：参与者要照着明细接线，少了就得重新展开。
+        bool persist = request.Persist || mode == SceneInstanceMode.Shared;
 
-        // 设备按清单生成：现场生成的按类型派生个体特征，取自库存的照抄母本的个体特征。
+        IReadOnlyList<SceneDeviceItemDto> manifest = DeserializeItems(scene.DevicesJson);
+        IReadOnlyList<SceneFaultDto> faults = DeserializeFaults(scene.FaultsJson);
+
+        // 逐组展开设备，并记住「第几组第几台」到组件 Id 的对应：剧本故障靠它落到具体设备上。
+        Dictionary<(int Group, int Device), string> componentIds = [];
+        Dictionary<string, int> typeCounters = [];
         List<DeviceInstanceRow> created = [];
-        foreach (SceneDeviceItemDto item in manifest)
+        List<DeviceAssemblyItem> assembly = [];
+
+        for (int groupIndex = 0; groupIndex < manifest.Count; groupIndex++)
         {
+            SceneDeviceItemDto item = manifest[groupIndex];
+            IReadOnlyList<DeviceInstanceRow> groupDevices;
             try
             {
                 if (item.Source == SceneDeviceSource.Stock)
                 {
-                    created.AddRange(await library.CreateFromStockAsync(
-                        ownerId, item.Type, item.Count, cancellationToken));
-                    continue;
+                    // 取自库存：个体特征照抄母本，逐台参数覆盖不适用（母本的特征就是它的特征）。
+                    groupDevices = await library.CreateFromStockAsync(
+                        ownerId, item.Type, item.Count, item.DisplayNames, cancellationToken);
                 }
-
-                created.AddRange(await library.CreateBatchAsync(
-                    ownerId,
-                    [new DeviceBatchItem(item.Type, item.Count, item.Parameters)],
-                    cancellationToken: cancellationToken));
+                else
+                {
+                    groupDevices = await library.CreateBatchAsync(
+                        ownerId,
+                        [new DeviceBatchItem(item.Type, item.Count, item.Parameters, item.PerDevice, item.DisplayNames)],
+                        cancellationToken: cancellationToken);
+                }
             }
             catch (DeviceLibraryException error)
             {
                 // 缺货、类型不对这类问题要说得让人能改，而不是甩一个内部异常。
                 throw new SceneException(error.Message);
             }
+
+            created.AddRange(groupDevices);
+            IReadOnlyList<DeviceAssemblyItem> items = DeviceGroupService.ToItemsByShortName(groupDevices, typeCounters);
+            for (int index = 0; index < items.Count; index++)
+            {
+                componentIds[(groupIndex, index)] = items[index].ComponentId;
+            }
+
+            assembly.AddRange(items);
         }
+
         await devices.MarkStateAsync(
             created.Select(row => row.Id).ToList(),
             DeviceInstanceState.Assigned,
@@ -186,10 +216,28 @@ public sealed class SceneService(
 
         // 过程底座 + 设备清单。执行器也在清单里，由端子表自动接到过程对象上。
         DeviceSceneSpec spec = BuildSpec(scene);
-        IReadOnlyList<DeviceAssemblyItem> assembly = DeviceGroupService.ToItems(created, "p");
         DeviceGroupInput group = new(DeviceGroupService.PersonalUnitId, true, assembly);
         AssembledScene assembled = DeviceSceneAssembler.Assemble(
             spec, [group], DeviceLibraryService.Types);
+
+        // 剧本故障落到具体设备上：场景里写的是「第几组第几台」，这里换成组件 Id。
+        foreach (SceneFaultDto fault in faults)
+        {
+            if (!componentIds.TryGetValue((fault.GroupIndex, fault.DeviceIndex), out string? componentId))
+            {
+                continue;
+            }
+
+            assembled.Template.Faults.Add(new FaultTemplate
+            {
+                Component = componentId,
+                Tag = fault.TagName,
+                Kind = fault.Kind,
+                StartSeconds = fault.StartSeconds,
+                EndSeconds = fault.EndSeconds,
+                Magnitude = fault.Magnitude,
+            });
+        }
 
         List<ModbusPartition> partitions = assembled.Groups
             .Select(item => new ModbusPartition
@@ -224,6 +272,8 @@ public sealed class SceneService(
             ownerId, name, assembled.Template, partitions, [new RunDeviceGroup(
                 DeviceGroupService.PersonalUnitId, true, runDevices)], cancellationToken);
 
+        IReadOnlyList<SceneInstanceDeviceDetailDto> detail = BuildDetail(assembly, assembled.Groups, bySerial);
+
         SceneInstanceRow instance = await repository.AddInstanceAsync(new SceneInstanceRow
         {
             SceneId = scene.Id,
@@ -235,6 +285,8 @@ public sealed class SceneService(
                 created.Select(row => new SceneInstanceDeviceDto(
                     row.SerialNumber, row.Type, row.DisplayName)).ToList(),
                 JsonOptions),
+            PersistExpansion = persist,
+            ExpansionJson = persist ? JsonSerializer.Serialize(detail, JsonOptions) : "[]",
             CreatedAt = DateTimeOffset.UtcNow,
         }, cancellationToken);
 
@@ -382,7 +434,7 @@ public sealed class SceneService(
         return result;
     }
 
-    /// <summary>按 Id 读场景实例。只允许读自己的。</summary>
+    /// <summary>按 Id 读场景实例。归属者与参与者都能读。</summary>
     public async Task<SceneInstanceDto> GetInstanceAsync(
         int id,
         string ownerId,
@@ -390,7 +442,7 @@ public sealed class SceneService(
     {
         SceneInstanceRow row = await repository.FindInstanceAsync(id, cancellationToken)
             ?? throw new SceneNotFoundException("没有这个场景实例。");
-        if (!row.OwnerId.Equals(ownerId, StringComparison.Ordinal))
+        if (!row.OwnerId.Equals(ownerId, StringComparison.Ordinal) && !IsParticipant(row, ownerId))
         {
             throw new SceneNotFoundException("这个场景实例不属于你。");
         }
@@ -398,7 +450,7 @@ public sealed class SceneService(
         return await ToInstanceDtoAsync(row, manager.Find(row.RunId) is not null, cancellationToken);
     }
 
-    /// <summary>场景的过程底座：温室骨架，加上场景里覆盖的过程参数与起始时刻。</summary>
+    /// <summary>场景的过程底座：温室骨架，加上场景里覆盖的过程参数、室外条件与起始时刻。</summary>
     private static DeviceSceneSpec BuildSpec(SceneRow scene)
     {
         DeviceSceneSpec spec = GreenhouseDeviceScene.Create(scene.Name);
@@ -415,13 +467,103 @@ public sealed class SceneService(
             Name = scene.Name,
             StepSeconds = scene.StepSeconds,
             StartTime = scene.StartTime,
-            Outdoor = spec.Outdoor,
+            Outdoor = ToOutdoor(spec.Outdoor, DeserializeOutdoor(scene.OutdoorJson)),
             ProcessType = scene.ProcessType,
             ProcessParameters = parameters,
             // 执行器由场景的设备清单给出，过程底座不再自带，避免同一台设备出现两次。
             Actuators = [],
         };
     }
+
+    /// <summary>
+    /// 展开明细：每台设备在这次展开里的样子。
+    /// </summary>
+    /// <remarks>
+    /// 明细按快照存：场景之后怎么改都不影响这里。学生照着明细接线，
+    /// 教师照着明细讲地址，两边看到的是同一份。
+    /// </remarks>
+    private static IReadOnlyList<SceneInstanceDeviceDetailDto> BuildDetail(
+        IReadOnlyList<DeviceAssemblyItem> assembly,
+        IReadOnlyList<AssembledDeviceGroup> groups,
+        IReadOnlyDictionary<string, DeviceInstanceRow> bySerial)
+    {
+        List<SceneInstanceDeviceDetailDto> detail = [];
+        foreach (DeviceAssemblyItem item in assembly)
+        {
+            AssembledDeviceGroup? group = groups.FirstOrDefault(candidate =>
+                candidate.ComponentIds.Contains(item.ComponentId, StringComparer.Ordinal));
+            if (group is null)
+            {
+                continue;
+            }
+
+            bySerial.TryGetValue(item.SerialNumber, out DeviceInstanceRow? row);
+            detail.Add(new SceneInstanceDeviceDetailDto(
+                item.SerialNumber,
+                item.Type,
+                row?.DisplayName ?? item.ComponentId,
+                item.ComponentId,
+                row?.Manufacturer ?? string.Empty,
+                row?.Model ?? string.Empty,
+                group.UnitId,
+                SegmentsFor(item, group.Bindings),
+                DeviceLibraryService.ParseCalibration(row?.CalibrationJson),
+                item.Parameters));
+        }
+
+        return detail;
+    }
+
+    /// <summary>一台设备占的地址段：按区分组，同一区里地址连续。</summary>
+    private static IReadOnlyList<SceneAddressSegmentDto> SegmentsFor(
+        DeviceAssemblyItem item,
+        IReadOnlyList<RegisterBinding> bindings)
+    {
+        List<RegisterBinding> own = bindings
+            .Where(binding => binding.ComponentId == item.ComponentId)
+            .ToList();
+        if (own.Count == 0)
+        {
+            return [];
+        }
+
+        List<SceneAddressSegmentDto> segments = [];
+        foreach (IGrouping<RegisterArea, RegisterBinding> area in own.GroupBy(binding => binding.Area))
+        {
+            List<RegisterBinding> ordered = area.OrderBy(binding => binding.StartAddress).ToList();
+            int width = WidthOf(ordered[^1], item.Tags);
+            int span = ordered[^1].StartAddress - ordered[0].StartAddress + width;
+            segments.Add(new SceneAddressSegmentDto(
+                AreaName(area.Key),
+                ordered[0].DisplayAddress,
+                span));
+        }
+
+        return segments;
+    }
+
+    /// <summary>一个点位占多少字。点位定义查不到时按一个字算，不让明细整条失败。</summary>
+    private static int WidthOf(RegisterBinding binding, IReadOnlyList<DeviceTagDescriptor> tags)
+    {
+        DeviceTagDescriptor? tag = tags.FirstOrDefault(item =>
+            string.Equals(item.Name, binding.TagName, StringComparison.OrdinalIgnoreCase));
+        if (tag is null || !Enum.TryParse(tag.DataType, ignoreCase: true, out DataType dataType))
+        {
+            return 1;
+        }
+
+        return RegisterBinding.WordCount(dataType);
+    }
+
+    /// <summary>寄存器区的名字。</summary>
+    private static string AreaName(RegisterArea area) => area switch
+    {
+        RegisterArea.Coil => "coil",
+        RegisterArea.DiscreteInput => "discrete",
+        RegisterArea.InputRegister => "input",
+        RegisterArea.HoldingRegister => "holding",
+        _ => area.ToString(),
+    };
 
     /// <summary>校验设备清单：类型要存在，数量要是正整数，总数不能超限。</summary>
     private static IReadOnlyList<SceneDeviceItemDto> Normalize(IReadOnlyList<SceneDeviceItemDto> items)
@@ -447,7 +589,113 @@ public sealed class SceneService(
                 throw new SceneException($"一个场景最多 {MaxSceneDevices} 台设备。");
             }
 
+            // 逐台覆盖与逐台名字的下标是组内第几台，多了就是写错了。
+            if (item.PerDevice is { Count: > 0 } perDevice && perDevice.Count > item.Count)
+            {
+                throw new SceneException($"{type.DisplayName} 的逐台参数给了 {perDevice.Count} 项，超过台数 {item.Count}。");
+            }
+
+            if (item.DisplayNames is { Count: > 0 } names && names.Count > item.Count)
+            {
+                throw new SceneException($"{type.DisplayName} 的逐台名字给了 {names.Count} 项，超过台数 {item.Count}。");
+            }
+
+            // 参数名要是这个类型真有的：写错了当场拦下，别等展开时才报「没有参数」。
+            foreach (IReadOnlyDictionary<string, double>? overrides in item.PerDevice ?? [])
+            {
+                foreach (string name in (overrides ?? Empty).Keys)
+                {
+                    if (!type.Parameters.Any(parameter => parameter.Name == name))
+                    {
+                        throw new SceneException($"{type.DisplayName} 没有参数 {name}。");
+                    }
+                }
+            }
+
+            foreach (string name in (item.Parameters ?? Empty).Keys)
+            {
+                if (!type.Parameters.Any(parameter => parameter.Name == name))
+                {
+                    throw new SceneException($"{type.DisplayName} 没有参数 {name}。");
+                }
+            }
+
             result.Add(item);
+        }
+
+        return result;
+    }
+
+    /// <summary>校验室外条件。</summary>
+    private static SceneOutdoorDto NormalizeOutdoor(SceneOutdoorDto? dto)
+    {
+        SceneOutdoorDto value = dto ?? new SceneOutdoorDto();
+        string mode = (value.Mode ?? string.Empty).Trim().ToLowerInvariant();
+        if (mode.Length == 0)
+        {
+            mode = SceneOutdoorMode.Constant;
+        }
+
+        if (mode is not (SceneOutdoorMode.Constant or SceneOutdoorMode.Diurnal))
+        {
+            throw new SceneException($"未知的室外模式：{value.Mode}。");
+        }
+
+        if (!double.IsFinite(value.Temperature) || !double.IsFinite(value.Light)
+            || !double.IsFinite(value.Humidity) || !double.IsFinite(value.Co2))
+        {
+            throw new SceneException("室外条件的数值不合法。");
+        }
+
+        return value with { Mode = mode };
+    }
+
+    /// <summary>
+    /// 校验剧本故障：引用要指向真实存在的设备与点位，故障种类与时间窗也要站得住。
+    /// </summary>
+    private static IReadOnlyList<SceneFaultDto> NormalizeFaults(
+        IReadOnlyList<SceneFaultDto> faults,
+        IReadOnlyList<SceneDeviceItemDto> items)
+    {
+        List<SceneFaultDto> result = [];
+        foreach (SceneFaultDto fault in faults)
+        {
+            if (fault.GroupIndex < 0 || fault.GroupIndex >= items.Count)
+            {
+                throw new SceneException($"故障引用了不存在的设备组（第 {fault.GroupIndex + 1} 组）。");
+            }
+
+            SceneDeviceItemDto item = items[fault.GroupIndex];
+            if (fault.DeviceIndex < 0 || fault.DeviceIndex >= item.Count)
+            {
+                throw new SceneException($"故障引用了不存在的设备（第 {fault.DeviceIndex + 1} 台）。");
+            }
+
+            DeviceTypeDescriptor? type = DeviceLibraryService.FindType(item.Type);
+            if (type is null || !type.Tags.Any(tag =>
+                    string.Equals(tag.Name, fault.TagName, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new SceneException($"{type?.DisplayName ?? item.Type} 没有点位 {fault.TagName}。");
+            }
+
+            if (!Enum.TryParse(fault.Kind, ignoreCase: true, out FaultKind _))
+            {
+                throw new SceneException($"未知的故障种类：{fault.Kind}。");
+            }
+
+            double end = fault.EndSeconds ?? double.MaxValue;
+            if (!double.IsFinite(fault.StartSeconds) || fault.StartSeconds < 0
+                || !double.IsFinite(end) || end < fault.StartSeconds)
+            {
+                throw new SceneException("故障的时间窗无效。");
+            }
+
+            if (!double.IsFinite(fault.Magnitude))
+            {
+                throw new SceneException("故障的幅度无效。");
+            }
+
+            result.Add(fault);
         }
 
         return result;
@@ -555,6 +803,43 @@ public sealed class SceneService(
         }
     }
 
+    private static IReadOnlyList<SceneFaultDto> DeserializeFaults(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<List<SceneFaultDto>>(json, JsonOptions) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static SceneOutdoorDto DeserializeOutdoor(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<SceneOutdoorDto>(json, JsonOptions) ?? new SceneOutdoorDto();
+        }
+        catch (JsonException)
+        {
+            return new SceneOutdoorDto();
+        }
+    }
+
+    /// <summary>场景里的室外条件盖住骨架的默认值。</summary>
+    private static OutdoorTemplate ToOutdoor(OutdoorTemplate baseline, SceneOutdoorDto value) => new()
+    {
+        Mode = value.Mode,
+        Temperature = value.Temperature,
+        Light = value.Light,
+        Humidity = value.Humidity,
+        Co2 = value.Co2,
+        MeanTemperature = baseline.MeanTemperature,
+        TemperatureAmplitude = baseline.TemperatureAmplitude,
+        PeakLight = baseline.PeakLight,
+    };
+
     private static IReadOnlyDictionary<string, double> DeserializeParameters(string json)
     {
         try
@@ -581,7 +866,9 @@ public sealed class SceneService(
         row.StartTime,
         row.StepSeconds,
         row.CreatedAt,
-        row.UpdatedAt);
+        row.UpdatedAt,
+        DeserializeOutdoor(row.OutdoorJson),
+        DeserializeFaults(row.FaultsJson));
 
     private async Task<SceneInstanceDto> ToInstanceDtoAsync(
         SceneInstanceRow row,
@@ -590,9 +877,13 @@ public sealed class SceneService(
     {
         IReadOnlyList<SceneParticipantDto> participants =
             await DescribeParticipantsAsync(row, cancellationToken);
+        IReadOnlyList<SceneInstanceDeviceDetailDto> detail = row.PersistExpansion
+            ? DeserializeDetail(row.ExpansionJson)
+            : [];
         return new SceneInstanceDto(
             row.Id, row.SceneId, row.Name, row.OwnerId, row.Mode, row.RunId,
-            DeserializeDevices(row.DevicesJson), participants, running, row.CreatedAt);
+            DeserializeDevices(row.DevicesJson), participants, running, row.CreatedAt,
+            detail, row.PersistExpansion && detail.Count > 0);
     }
 
     private static IReadOnlyList<SceneInstanceDeviceDto> DeserializeDevices(string json)
@@ -600,6 +891,18 @@ public sealed class SceneService(
         try
         {
             return JsonSerializer.Deserialize<List<SceneInstanceDeviceDto>>(json, JsonOptions) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static IReadOnlyList<SceneInstanceDeviceDetailDto> DeserializeDetail(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<List<SceneInstanceDeviceDetailDto>>(json, JsonOptions) ?? [];
         }
         catch (JsonException)
         {

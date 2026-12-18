@@ -155,6 +155,8 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         scene.Property(item => item.ProcessType).HasMaxLength(64);
         scene.Property(item => item.ProcessJson).HasColumnType("TEXT");
         scene.Property(item => item.DevicesJson).HasColumnType("TEXT");
+        scene.Property(item => item.OutdoorJson).HasColumnType("TEXT");
+        scene.Property(item => item.FaultsJson).HasColumnType("TEXT");
         scene.Property(item => item.StartTime).HasMaxLength(16);
         scene.HasIndex(item => item.OwnerId);
         // 公开场景进场景库：按可见性查时要走索引。
@@ -168,6 +170,7 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         sceneInstance.Property(item => item.Mode).HasMaxLength(16);
         sceneInstance.Property(item => item.RunId).HasMaxLength(64);
         sceneInstance.Property(item => item.DevicesJson).HasColumnType("TEXT");
+        sceneInstance.Property(item => item.ExpansionJson).HasColumnType("TEXT");
         sceneInstance.Property(item => item.ParticipantsJson).HasColumnType("TEXT");
         sceneInstance.Property(item => item.InviteCodeHash).HasMaxLength(64);
         sceneInstance.HasIndex(item => item.OwnerId);
