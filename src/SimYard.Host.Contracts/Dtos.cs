@@ -96,12 +96,67 @@ public sealed record ConnectionActivationDto(string RunId, int Port, bool Activa
 /// <param name="HasConnectionToken">是否已经签发过连接令牌。</param>
 /// <param name="ConnectionTokenCreatedAt">连接令牌的签发时刻。没有令牌时为 null。</param>
 /// <param name="TrustedCidrs">受信任网段清单，由部署方配置。</param>
+/// <param name="WriteEnabled">实例是否允许写入。关掉时是只读工位。</param>
 public sealed record RunAccessDto(
     string RunId,
     bool SameSubnetAllowed,
     bool HasConnectionToken,
     DateTimeOffset? ConnectionTokenCreatedAt,
-    IReadOnlyList<string> TrustedCidrs);
+    IReadOnlyList<string> TrustedCidrs,
+    bool WriteEnabled = true);
+
+/// <summary>开关实例写权限的请求。</summary>
+/// <param name="Enabled">true 表示允许写入。</param>
+public sealed record WriteEnabledRequest(bool Enabled);
+
+/// <summary>实例里的一台设备：设备档案，不是实时读数。</summary>
+/// <param name="ComponentId">场景内的组件 Id。</param>
+/// <param name="SerialNumber">序列号。</param>
+/// <param name="Type">设备类型名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Manufacturer">厂商。</param>
+/// <param name="Model">型号。</param>
+public sealed record RunDeviceDto(
+    string ComponentId,
+    string SerialNumber,
+    string Type,
+    string DisplayName,
+    string Manufacturer,
+    string Model);
+
+/// <summary>一个可调参数的元数据。</summary>
+/// <param name="Name">参数名。存参数用的键。</param>
+/// <param name="DisplayName">显示名。界面与文档用它。</param>
+/// <param name="Kind">参数类型：数值 <c>number</c>，枚举 <c>enum</c>。</param>
+/// <param name="Unit">单位。</param>
+/// <param name="DefaultNumber">数值参数的默认值。</param>
+/// <param name="DefaultText">枚举参数的默认选项。</param>
+/// <param name="Min">下限，null 表示不限。</param>
+/// <param name="Max">上限，null 表示不限。</param>
+/// <param name="Options">枚举可选值。</param>
+/// <param name="Description">说明。写给用这个界面的人看。</param>
+public sealed record ProcessParameterDto(
+    string Name,
+    string DisplayName,
+    string Kind,
+    string Unit,
+    double? DefaultNumber,
+    string? DefaultText,
+    double? Min,
+    double? Max,
+    IReadOnlyList<string> Options,
+    string Description);
+
+/// <summary>一个过程底座的元数据。</summary>
+/// <param name="Type">类型名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Category">分类。</param>
+/// <param name="Parameters">可调参数清单。</param>
+public sealed record ProcessTypeDto(
+    string Type,
+    string DisplayName,
+    string Category,
+    IReadOnlyList<ProcessParameterDto> Parameters);
 
 /// <summary>签发的连接令牌。明文只显示这一次。</summary>
 /// <param name="RunId">实例 Id。</param>

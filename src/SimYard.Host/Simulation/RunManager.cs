@@ -349,6 +349,50 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 实例级写开关。关掉时整个实例变只读工位：Modbus 拒写，MQTT 命令主题拒发。
+    /// </summary>
+    /// <param name="runId">运行实例 Id。</param>
+    /// <param name="enabled">true 表示允许写。</param>
+    /// <returns>实例不存在时返回 false。</returns>
+    /// <remarks>
+    /// 默认是允许写的——学生程序要能控执行器。只读工位是教师演示「多组同看一份设备、
+    /// 但谁都别动」时才用的开关，不是默认状态。
+    /// </remarks>
+    public bool SetWriteEnabled(string runId, bool enabled)
+    {
+        RunInstance? run = Find(runId);
+        if (run is null)
+        {
+            return false;
+        }
+
+        run.Context.WriteAllowed = enabled;
+
+        List<string> prefixes = [];
+        // 共享组本来就只读：命令主题一直拒发，与写开关无关。
+        foreach (RunDeviceGroup group in run.DeviceGroups.Where(group => !group.Writable))
+        {
+            prefixes.AddRange(CommandTopics(runId, group));
+        }
+
+        // 开关关掉：整实例的命令主题都拒发。
+        if (!enabled)
+        {
+            foreach (RunDeviceGroup group in run.DeviceGroups)
+            {
+                prefixes.AddRange(CommandTopics(runId, group));
+            }
+        }
+
+        _broker.SetReadOnlyPrefixes(runId, prefixes);
+        return true;
+    }
+
+    /// <summary>设备组里各设备的命令主题。</summary>
+    private static IEnumerable<string> CommandTopics(string runId, RunDeviceGroup group) =>
+        group.Devices.Select(device => $"sim/{runId}/g{group.UnitId}/{device.ComponentId}/command");
+
     /// <summary>只有实际停止的调用返回 Stopped；其余调用不重复归还租约。</summary>
     /// <param name="ownerId">发起停止的人。</param>
     /// <param name="runId">运行实例 Id。</param>

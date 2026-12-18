@@ -24,6 +24,17 @@ public interface IMqttBroker
     /// </param>
     MqttCredentials IssueCredentials(string runId, IReadOnlyList<string>? readOnlyPrefixes = null);
 
+    /// <summary>
+    /// 替换某个实例的只读主题前缀。
+    /// </summary>
+    /// <param name="runId">运行实例 Id。</param>
+    /// <param name="prefixes">新的只读主题前缀。落在这些前缀下的主题，发布一律拒绝。</param>
+    /// <remarks>
+    /// 实例级写开关切换时用：开关关掉时把该实例的命令主题加进只读清单，
+    /// 打开时再拿掉。
+    /// </remarks>
+    void SetReadOnlyPrefixes(string runId, IReadOnlyList<string> prefixes);
+
     /// <summary>回收运行实例的凭据。</summary>
     void RevokeCredentials(string runId);
 

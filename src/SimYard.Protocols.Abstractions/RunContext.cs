@@ -35,6 +35,21 @@ public sealed class RunContext
     /// <summary>对外公布的连接信息。</summary>
     public required RunConnectionInfo ConnectionInfo { get; init; }
 
+    private volatile bool _writeAllowed = true;
+
+    /// <summary>
+    /// 实例级写开关。关掉时整个实例只读：Modbus 拒写，MQTT 命令主题拒发。
+    /// </summary>
+    /// <remarks>
+    /// 只读工位是给「多组学生共看一份设备」用的：凭据照发，程序照连，
+    /// 但谁都改不动执行器。写权限不能只压在界面按钮上，要在协议层挡住。
+    /// </remarks>
+    public bool WriteAllowed
+    {
+        get => _writeAllowed;
+        set => _writeAllowed = value;
+    }
+
     /// <summary>提交一条点位写入。点位值立即生效，设备在下一个仿真步反应。</summary>
     public void EnqueueWrite(string componentId, string tagName, double value, string source) =>
         Engine.EnqueueWrite(new TagWriteCommand(componentId, tagName, value, source));

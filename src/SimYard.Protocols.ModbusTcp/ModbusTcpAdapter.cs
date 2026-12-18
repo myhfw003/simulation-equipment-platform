@@ -578,12 +578,12 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     }
 
     /// <summary>
-    /// 只读分区拒写。共享设备占用只读站号，服务端必须自己挡住写入，
-    /// 不能只靠界面不显示按钮。
+    /// 只读分区与只读实例拒写。共享设备占用只读站号，服务端必须自己挡住写入，
+    /// 不能只靠界面不显示按钮。实例级写开关关掉时同样拒写。
     /// </summary>
-    private static void RequireWritable(Partition partition)
+    private void RequireWritable(Partition partition)
     {
-        if (!partition.Writable)
+        if (!partition.Writable || !_run!.WriteAllowed)
         {
             throw new ModbusException(ModbusExceptionCode.IllegalDataAddress);
         }

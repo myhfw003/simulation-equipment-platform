@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
+using SimYard.Core;
 using SimYard.Host.Contracts;
+using SimYard.Host.Devices;
 using SimYard.Host.Scenes;
 using SimYard.Storage;
 
@@ -26,6 +28,10 @@ public static class ScenesApi
         // 展开成实例：生成设备、接线、排地址、起仿真。
         group.MapPost("/{id:int}/instances", InstantiateAsync).RequireAuthorization();
 
+        // 过程底座的参数元数据。表单照它生成，不在前端硬编码一份参数表。
+        var processTypes = app.MapGroup("/api/process-types");
+        processTypes.MapGet("/{type}", GetProcessType).RequireAuthorization();
+
         var instances = app.MapGroup("/api/scene-instances");
         instances.MapGet("/", ListInstancesAsync).RequireAuthorization();
         instances.MapGet("/{id:int}", GetInstanceAsync).RequireAuthorization();
@@ -36,6 +42,50 @@ public static class ScenesApi
         // 只凭邀请码加入：用户不必先知道实例号。
         instances.MapPost("/join", JoinByCodeAsync).RequireAuthorization();
         instances.MapGet("/{id:int}/participants", ListParticipantsAsync).RequireAuthorization();
+    }
+
+    /// <summary>
+    /// 一个过程底座的参数元数据：参数名、显示名、单位、默认值、范围与说明。
+    /// </summary>
+    /// <remarks>
+    /// 元数据由实际构建的组件推导，不是另写一份描述。
+    /// 前端照这份清单生成参数表单，设备改了参数，界面自动跟着变。
+    /// </remarks>
+    private static IResult GetProcessType(string type, HttpContext context)
+    {
+        if (CurrentUserResolver.Resolve(context) is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (!SceneService.ProcessTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
+        {
+            return Results.NotFound($"没有这个过程底座：{type}。");
+        }
+
+        DeviceTypeDescriptor? descriptor = DeviceLibraryService.FindType(type);
+        if (descriptor is null)
+        {
+            return Results.NotFound($"没有这个过程底座：{type}。");
+        }
+
+        return Results.Ok(new ProcessTypeDto(
+            descriptor.Type,
+            descriptor.DisplayName,
+            descriptor.Category,
+            descriptor.Parameters
+                .Select(parameter => new ProcessParameterDto(
+                    parameter.Name,
+                    parameter.DisplayName,
+                    parameter.Kind,
+                    parameter.Unit,
+                    parameter.DefaultNumber,
+                    parameter.DefaultText,
+                    parameter.Min,
+                    parameter.Max,
+                    parameter.Options,
+                    parameter.Description))
+                .ToList()));
     }
 
     /// <summary>可用的过程底座。</summary>

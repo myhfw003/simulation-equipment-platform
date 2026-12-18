@@ -43,6 +43,12 @@ public static class RunsApi
         group.MapPost("/{runId}/tags/{componentId}/{tagName}/write", WriteTag);
         group.MapPost("/{runId}/faults", InjectFault);
         group.MapDelete("/{runId}/faults/{componentId}/{tagName}", ClearFault);
+        // 故障真值只给教师与管理员；学生只看现象。
+        group.MapGet("/{runId}/faults", GetFaults);
+        // 实例级写开关：关掉时整个实例是只读工位。
+        group.MapPost("/{runId}/write-enabled", SetWriteEnabled);
+        // 设备档案：教师巡视时看得到每个点位背后是哪台设备。
+        group.MapGet("/{runId}/devices", GetDevices);
     }
 
     /// <summary>每个学生纳入几台共享设备。</summary>
@@ -204,7 +210,8 @@ public static class RunsApi
         run.SameSubnetAllowed,
         run.HasConnectionToken,
         run.ConnectionTokenCreatedAt,
-        manager.Trusted.Describe());
+        manager.Trusted.Describe(),
+        run.Context.WriteAllowed);
 
     /// <summary>取本人可用���实例；不可见时给出 401 / 404 / 403。</summary>
     /// <remarks>
@@ -306,7 +313,7 @@ public static class RunsApi
         }
 
         run.PauseClock();
-        _ = audit.RecordAsync("run.pause", run.OwnerId, "run", run.Id,
+        _ = audit.RecordAsync("run.pause", CurrentUserResolver.Resolve(context), "run", run.Id,
             $"仿真停在 {run.Engine.SimTime:O}", context.Connection.RemoteIpAddress?.ToString(),
             context.RequestAborted);
         return Results.Ok(Clock(run));
@@ -322,7 +329,7 @@ public static class RunsApi
         }
 
         run.ResumeClock();
-        _ = audit.RecordAsync("run.resume", run.OwnerId, "run", run.Id, null,
+        _ = audit.RecordAsync("run.resume", CurrentUserResolver.Resolve(context), "run", run.Id, null,
             context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
         return Results.Ok(Clock(run));
     }
@@ -376,7 +383,7 @@ public static class RunsApi
             await Task.Delay(10, context.RequestAborted);
         }
 
-        _ = audit.RecordAsync("run.step", run.OwnerId, "run", run.Id, $"推进 {steps} 步",
+        _ = audit.RecordAsync("run.step", CurrentUserResolver.Resolve(context), "run", run.Id, $"推进 {steps} 步",
             context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
         return Results.Ok(Clock(run));
     }
@@ -406,7 +413,7 @@ public static class RunsApi
         }
 
         run.SetClockSpeed(speed);
-        _ = audit.RecordAsync("run.speed", run.OwnerId, "run", run.Id, $"倍速 {speed}",
+        _ = audit.RecordAsync("run.speed", CurrentUserResolver.Resolve(context), "run", run.Id, $"倍速 {speed}",
             context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
         return Results.Ok(Clock(run));
     }
@@ -418,12 +425,22 @@ public static class RunsApi
         HttpContext context,
         RunManager manager,
         SceneService scenes,
-        WriteTagRequest? request)
+        AuditService audit,
+        WriteTagRequest? request,
+        CancellationToken cancellationToken)
     {
         (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
         if (run is null)
         {
             return failure!;
+        }
+
+        // 只读工位：写开关关着时谁都别改设备。
+        if (!run.Context.WriteAllowed)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                detail: "该实例当前是只读的：写开关关着，执行器不接受写入。");
         }
 
         if (request is null || !double.IsFinite(request.Value))
@@ -453,8 +470,136 @@ public static class RunsApi
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "写入被拒绝。");
         }
 
+        await audit.RecordAsync("run.tag.write", CurrentUserResolver.Resolve(context), "run", runId,
+            $"{componentId}.{tagName} 写入 {request.Value}", SourceIp(context), cancellationToken);
+
         return Results.Ok(new TagValueDto(
             componentId, tagName, request.Value, TagQuality.Good.ToString(), run.Engine.SimTime));
+    }
+
+    /// <summary>
+    /// 故障真值：故障规则清单。只给教师与管理员。
+    /// </summary>
+    /// <remarks>
+    /// 学生看不到教师什么时候动了手脚，才能练出「凭数据判断哪台设备出了问题」的能力。
+    /// 学生看到的是现象：质量戳变了、读数不更新了、趋势不对。
+    /// </remarks>
+    private static async Task<IResult> GetFaults(
+        string runId,
+        HttpContext context,
+        RunManager manager)
+    {
+        string? viewer = CurrentUserResolver.Resolve(context);
+        if (viewer is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (CurrentUserResolver.Role(context) is not { } role || !LessonAccess.CanViewAllInstances(role))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        List<FaultDto> faults = run.Engine.Faults
+            .Select(rule => new FaultDto(
+                rule.ComponentId,
+                rule.TagName,
+                rule.Kind.ToString().ToLowerInvariant(),
+                rule.StartSeconds,
+                rule.EndSeconds,
+                rule.Magnitude,
+                0))
+            .ToList();
+
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(faults);
+    }
+
+    /// <summary>
+    /// 实例级写开关。关掉时整个实例变只读工位。
+    /// </summary>
+    /// <remarks>
+    /// 只读工位是教师演示「多组学生共看一份设备、但谁都别动」用的：
+    /// 凭据照发，程序照连，但执行器不接受写入。
+    /// </remarks>
+    private static async Task<IResult> SetWriteEnabled(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken,
+        WriteEnabledRequest? request)
+    {
+        (RunInstance? run, IResult? failure) = await OwnedRunAsync(context, manager, scenes, runId);
+        if (run is null)
+        {
+            return failure!;
+        }
+
+        bool enabled = request?.Enabled ?? true;
+        manager.SetWriteEnabled(runId, enabled);
+
+        await audit.RecordAsync(
+            enabled ? "run.write.enabled" : "run.write.disabled",
+            CurrentUserResolver.Resolve(context),
+            "run",
+            runId,
+            enabled ? "允许写入" : "改为只读工位",
+            SourceIp(context),
+            cancellationToken);
+
+        return Results.Ok(Access(run, manager));
+    }
+
+    /// <summary>
+    /// 设备档案：实例里有哪些设备，各是什么型号、什么序列号。
+    /// </summary>
+    /// <remarks>
+    /// 教师巡视时要知道每个点位背后是哪台设备。归属者与参与者照常能看。
+    /// </remarks>
+    private static async Task<IResult> GetDevices(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes)
+    {
+        string? viewer = CurrentUserResolver.Resolve(context);
+        if (viewer is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        bool mayViewAll = CurrentUserResolver.Role(context) is { } role && LessonAccess.CanViewAllInstances(role);
+        if (!await MayUseAsync(scenes, run, viewer) && !mayViewAll)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        List<RunDeviceDto> devices = run.DeviceGroups
+            .SelectMany(group => group.Devices)
+            .Select(device => new RunDeviceDto(
+                device.ComponentId,
+                device.SerialNumber,
+                device.Type,
+                device.DisplayName,
+                device.Manufacturer,
+                device.Model))
+            .ToList();
+
+        return Results.Ok(devices);
     }
 
     /// <summary>

@@ -135,6 +135,26 @@ public sealed class ModbusTcpAdapterTests
     }
 
     [Fact]
+    public async Task 写开关关掉时拒写_读照常()
+    {
+        await using var fixture = new ModbusServerFixture();
+        await using var client = await fixture.ConnectAsync();
+
+        // 只读工位：写开关关着。
+        fixture.Run.WriteAllowed = false;
+
+        var pdu = await client.SendAsync(1, [0x05, 0x00, 0x00, 0xFF, 0x00]);
+
+        // 写线圈 + 异常位；错误码 0x02 是非法数据地址，与只读分区的口径一致。
+        Assert.Equal(0x85, pdu[0]);
+        Assert.Equal(0x02, pdu[1]);
+
+        // 只读工位也要能看数据：读照常。
+        var read = await client.SendAsync(1, [0x03, 0x00, 0x00, 0x00, 0x02]);
+        Assert.Equal(0x03, read[0]);
+    }
+
+    [Fact]
     public async Task 非法功能码返回异常01()
     {
         await using var fixture = new ModbusServerFixture();

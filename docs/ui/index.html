@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="SimYard 传感器虚拟仿真平台 — 配置仿真场景、开出虚拟设备实例，实时查看传感器读数与执行器状态，并用 Modbus TCP / MQTT 接入自己的采集与控制程序。">
+  <title>SimYard · 传感器虚拟仿真平台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2310161e'/%3E%3Cpath d='M16 6l9 5-9 5-9-5z' fill='none' stroke='%233cc7c1' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M7 16l9 5 9-5M7 21l9 5 9-5' fill='none' stroke='%233cc7c1' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="modalHost"></div>
+  <noscript>
+    <div style="padding:24px;color:#dbe4ee;font-family:sans-serif">SimYard 原型需要启用 JavaScript 才能运行。</div>
+  </noscript>
+
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/sim.js"></script>
+  <script src="assets/js/charts.js"></script>
+  <script src="assets/js/store.js"></script>
+  <script src="assets/js/ui.js"></script>
+  <script src="assets/js/views/shared.js"></script>
+  <script src="assets/js/views/auth.js"></script>
+  <script src="assets/js/views/home.js"></script>
+  <script src="assets/js/views/scenes.js"></script>
+  <script src="assets/js/views/sceneEditor.js"></script>
+  <script src="assets/js/views/runs.js"></script>
+  <script src="assets/js/views/devices.js"></script>
+  <script src="assets/js/views/catalog.js"></script>
+  <script src="assets/js/views/accounts.js"></script>
+  <script src="assets/js/views/audit.js"></script>
+</body>
+</html>

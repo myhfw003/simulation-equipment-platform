@@ -188,11 +188,32 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
 
         lock (_gate)
         {
-            _credentialsByUser[userName] = new CredentialEntry(runId, password, prefix, readOnlyPrefixes ?? []);
+            _credentialsByUser[userName] = new CredentialEntry(
+                runId, password, prefix, readOnlyPrefixes?.ToList() ?? []);
             _runIdByUser[userName] = runId;
         }
 
         return new MqttCredentials(userName, password, prefix);
+    }
+
+    /// <inheritdoc />
+    public void SetReadOnlyPrefixes(string runId, IReadOnlyList<string> prefixes)
+    {
+        lock (_gate)
+        {
+            foreach (CredentialEntry entry in _credentialsByUser.Values)
+            {
+                if (!entry.RunId.Equals(runId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                // 换掉整份清单：写开关切过来时，共享只读项要留着，实例自己的要跟着开关走。
+                entry.ReadOnlyPrefixes.Clear();
+                entry.ReadOnlyPrefixes.AddRange(prefixes);
+                return;
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -324,7 +345,9 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
 
         lock (_gate)
         {
-            return _credentialsByUser.TryGetValue(userName, out var entry) ? entry.ReadOnlyPrefixes : [];
+            return _credentialsByUser.TryGetValue(userName, out var entry)
+                ? entry.ReadOnlyPrefixes.ToArray()
+                : [];
         }
     }
 
@@ -390,5 +413,5 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
         string RunId,
         string Password,
         string TopicPrefix,
-        IReadOnlyList<string> ReadOnlyPrefixes);
+        List<string> ReadOnlyPrefixes);
 }
