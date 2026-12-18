@@ -1,0 +1,60 @@
+/* ==========================================================================
+   SimYard · 语义映射（第二层）与基础样式
+   --------------------------------------------------------------------------
+   这一层决定「颜色用在哪」。换主题（大屏浅色）只改这一层，
+   组件层与页面层不动。
+
+   页面自身的规则在 app.css，与本层同名时以 app.css 为准。
+   ========================================================================== */
+
+:root {
+  /* 语义映射 */
+  --bg: var(--c-bg-0);
+  --bg-2: var(--c-bg-1);
+  --surface: var(--c-surface-1);
+  --surface-2: var(--c-surface-2);
+  --line: var(--c-line-1);
+  --line-soft: var(--c-line-2);
+  --line-2: var(--c-line-3);
+  --text: var(--c-text-1);
+  --muted: var(--c-text-2);
+  --dim: var(--c-text-3);
+  --signal: var(--c-signal-500);
+  --signal-2: var(--c-signal-600);
+  --ok: var(--c-ok-500);
+  --warn: var(--c-warn-500);
+  --bad: var(--c-bad-500);
+  --violet: var(--c-violet-500);
+  --blue: var(--c-blue-500);
+
+  /* 字体与圆角 */
+  --mono: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", Consolas, "SFMono-Regular", Menlo, "Liberation Mono", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Hiragino Sans GB", sans-serif;
+  --radius: 10px;
+
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+#root { height: 100%; }
+h1, h2, h3, h4, p { margin: 0; }
+a { color: inherit; }
+button, input, select, textarea { font-family: inherit; }
+::selection { background: rgba(60, 199, 193, .28); }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 4px; }
+[hidden] { display: none !important; }
+
+* { scrollbar-width: thin; scrollbar-color: #2a3646 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2a3646; border-radius: 6px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #3a4a5e; }
