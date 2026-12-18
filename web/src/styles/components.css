@@ -991,3 +991,18 @@ button, input, select, textarea { font-family: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* ---------- 量程卡网格与趋势曲线 ---------- */
+.gauge-grid {
+  display: grid; gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+}
+.trend { width: 100%; height: auto; }
+.trend .grid { stroke: var(--line); stroke-width: 1; }
+.trend .axis { fill: var(--muted); font-size: 11px; }
+.trend .line { fill: none; stroke: var(--signal); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+
+/* ---------- 勾选框 ---------- */
+input[type="checkbox"], input[type="radio"] {
+  accent-color: var(--signal); width: 16px; height: 16px; margin: 0 6px 0 0;
+}

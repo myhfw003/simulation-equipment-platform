@@ -235,8 +235,8 @@ export function WorkbenchPage() {
                 {teacher ? '运行平稳，没有待处理的异常。' : '开一个实例开始实验，或者去看看场景库。'}
               </div>
             </div> : <ul className="todo-list">
-              {todos.slice(0, 6).map(item =>
-                <li className={'todo ' + (item.includes('尚未激活') ? 'info' : 'warn')}>
+              {todos.slice(0, 6).map((item, index) =>
+                <li key={index} className={'todo ' + (item.includes('尚未激活') ? 'info' : 'warn')}>
                   <i className="dot" />
                   <div>{item}</div>
                 </li>)}

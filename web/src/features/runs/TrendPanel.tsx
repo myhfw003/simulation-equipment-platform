@@ -67,28 +67,32 @@ export function TrendPanel({ tags, history }: { tags: SnapshotTag[]; history: Tr
 
   const latest = history[history.length - 1];
 
-  return <div className="panel">
-    <div className="sectionTitle"><h2>趋势</h2>
-      <span className="muted">
+  return <section className="panel">
+    <div className="panel-head">
+      <h3 className="panel-title">趋势</h3>
+      <span className="sub">
         仿真 {xMin.toFixed(0)}~{xMax.toFixed(0)} 秒 · {history.length} 个采样点
       </span>
     </div>
 
-    <div className="trendPicker">
-      {measurable.map(tag => {
-        const key = keyOf(tag);
-        const on = selected.includes(key);
-        return <label key={key} className="inline">
-          <input type="checkbox" checked={on}
-            onChange={() => setSelected(previous => on
+    <div className="panel-body">
+      <div className="chips">
+        {measurable.map(tag => {
+          const key = keyOf(tag);
+          const on = selected.includes(key);
+          return <button key={key} type="button"
+            className={'chip-btn' + (on ? ' active' : '')}
+            aria-pressed={on}
+            onClick={() => setSelected(previous => on
               ? previous.filter(item => item !== key)
-              : [...previous, key])}
-            aria-label={`${tag.displayName} 曲线`} />
-          {tag.componentId}.{tag.displayName}
-        </label>;
-      })}
+              : [...previous, key])}>
+            {tag.componentId}.{tag.displayName}
+          </button>;
+        })}
+      </div>
     </div>
 
+    <div className="panel-body">
     <svg className="trend" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img"
       aria-label={`趋势曲线，${chosen.map(tag => tag.displayName).join('、')}`}>
       {[0, 0.25, 0.5, 0.75, 1].map(ratio => {
@@ -112,17 +116,18 @@ export function TrendPanel({ tags, history }: { tags: SnapshotTag[]; history: Tr
         })))} />)}
     </svg>
 
-    <div className="trendLegend">
+    <div className="legend">
       {series.map(item => {
         const point = item.points[item.points.length - 1];
         const quality = tags.find(tag => keyOf(tag) === item.key)?.quality;
-        return <span key={item.key}>
+        return <span className="legend-item" key={item.key}>
           <b>{item.tag.displayName}</b>
           {point.value.toFixed(decimals)} {item.tag.unit}
-          {quality && quality !== 'Good' && <span className="quality warn"> {quality}</span>}
+          {quality && quality !== 'Good' && <span className={'badge ' + (quality === 'Bad' ? 'bad' : 'warn')}>{quality}</span>}
         </span>;
       })}
-      <span className="muted">当前仿真时刻 {latest.elapsed.toFixed(1)} 秒</span>
+      <span className="legend-note">当前仿真时刻 {latest.elapsed.toFixed(1)} 秒</span>
     </div>
-  </div>;
+    </div>
+  </section>;
 }

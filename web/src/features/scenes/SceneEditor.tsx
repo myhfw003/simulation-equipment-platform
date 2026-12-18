@@ -302,7 +302,7 @@ function ProcessParameters({ api, type, values, onChange }: {
     </p>
     {meta.data
       ? <ParameterFields parameters={meta.data.parameters} values={values} onChange={onChange} />
-      : <p className="muted">{meta.error ?? '正在加载参数清单…'}</p>}
+      : <p className="sub">{meta.error ?? '正在加载参数清单…'}</p>}
   </>;
 }
 
@@ -374,24 +374,24 @@ function SceneForm({ api, scene, types, processTypes }: {
   }
 
   return <>
-    <div className="sectionTitle">
-      <button className="plain" onClick={() => navigate('/scenes')}>← 场景库</button>
-      <div className="buttons">
-        <button onClick={() => navigate('/scenes')}>取消</button>
-        <button className="primary" disabled={action.pending}
+    <div className="page-head">
+      <div>
+        <div className="crumb"><button className="link sub" onClick={() => navigate('/scenes')}>← 场景库</button></div>
+        <h2 className="page-title">{scene ? '修改场景' : '新建场景'}</h2>
+        <p className="page-sub">
+          场景是清单，不是实物：开实例时按清单生成设备，每台有自己的序列号与校准偏差，
+          接线与寄存器地址自动排好。清单里的一切引用都用「第几组第几台」。
+        </p>
+      </div>
+      <div className="page-actions">
+        <button className="btn ghost" onClick={() => navigate('/scenes')}>取消</button>
+        <button className="btn primary" disabled={action.pending}
           onClick={() => void action.run(save)}>
           {action.pending ? '保存中…' : scene ? '保存修改' : '创建场景'}
         </button>
       </div>
     </div>
-    <div className="intro">
-      <h1>{scene ? '修改场景' : '新建场景'}</h1>
-      <p className="muted">
-        场景是清单，不是实物：开实例时按清单生成设备，每台有自己的序列号与校准偏差，
-        接线与寄存器地址自动排好。清单里的一切引用都用「第几组第几台」。
-      </p>
-    </div>
-    {action.error && <p role="alert">{action.error}</p>}
+    {action.error && <div className="callout bad" role="alert">{action.error}</div>}
 
     <div className="editor-grid">
       <div className="od-stack" style={{ '--od-gap': '16px' } as React.CSSProperties}>

@@ -26,34 +26,45 @@ export function SharePanel({ runId }: { runId: string }) {
     setCode(result.code);
   }
 
-  return <div className="panel">
-    <h2>共享实例</h2>
-    <p className="muted">
-      这个实例是共享的：参与者与创建者同权——都能取连接信息、都能读写设备、都能停实例。
-      邀请码只显示这一次，丢了就重新生成。
-    </p>
-    <div className="meta">
-      <span>参与者 {instance.participants.length + 1} 人（含创建者）</span>
+  return <section className="panel">
+    <div className="panel-head">
+      <h3 className="panel-title">共享实例</h3>
+      <span className="sub">参与者 {instance.participants.length + 1} 人（含创建者）</span>
     </div>
-    <ul className="plainList">
-      <li><strong>{instance.ownerId}</strong><span className="muted">创建者</span></li>
-      {instance.participants.map(participant =>
-        <li key={participant.userName}>
-          <strong>{participant.displayName || participant.userName}</strong>
-          <small className="muted">{participant.userName}</small>
-        </li>)}
-    </ul>
-    {owner && <div className="buttons">
-      <button disabled={action.pending} onClick={() => void action.run(invite)}>
-        {action.pending ? '生成中…' : '生成邀请码'}
-      </button>
-    </div>}
-    {code && <div className="secret">
-      <small>邀请码：交给要加入的人</small>
-      <div><code>{code}</code></div>
-    </div>}
-    {action.error && <p role="alert">{action.error}</p>}
-  </div>;
+    <div className="panel-body">
+      <p className="page-sub">
+        这个实例是共享的：参与者与创建者同权——都能取连接信息、都能读写设备、都能停实例。
+        邀请码只显示这一次，丢了就重新生成。
+      </p>
+      <div className="roster" style={{ marginTop: 10 }}>
+        <div className="roster-row">
+          <span className="avatar sm">{(instance.ownerId || '?').slice(0, 1).toUpperCase()}</span>
+          <div className="roster-meta">
+            <b>{instance.ownerId}</b>
+            <span className="mono">创建者</span>
+          </div>
+        </div>
+        {instance.participants.map(participant =>
+          <div className="roster-row" key={participant.userName}>
+            <span className="avatar sm">{(participant.displayName || participant.userName).slice(0, 1)}</span>
+            <div className="roster-meta">
+              <b>{participant.displayName || participant.userName}</b>
+              <span className="mono">{participant.userName}</span>
+            </div>
+          </div>)}
+      </div>
+      {owner && <div className="row-actions" style={{ marginTop: 12 }}>
+        <button className="btn ghost" disabled={action.pending} onClick={() => void action.run(invite)}>
+          {action.pending ? '生成中…' : '生成邀请码'}
+        </button>
+      </div>}
+      {code && <div className="secret" style={{ marginTop: 12 }}>
+        <small>邀请码：交给要加入的人</small>
+        <div><code>{code}</code></div>
+      </div>}
+      {action.error && <div className="err-text" role="alert">{action.error}</div>}
+    </div>
+  </section>;
 }
 
 /** 用邀请码加入共享实例。加入后直接跳到实例页。 */
@@ -69,18 +80,26 @@ export function JoinPanel() {
     setJoined(instance.runId);
   }
 
-  return <div className="panel">
-    <h2>用邀请码加入共享实例</h2>
-    <p className="muted">
-      别人给你一个共享实例的邀请码，填在这里就能进去：地址、点表、凭据都跟创建者一样。
-    </p>
-    <div className="row">
-      <input value={code} aria-label="邀请码" placeholder="例如 ZNFJHC963F"
-        onChange={event => setCode(event.target.value)} />
-      <button className="primary" disabled={action.pending}
-        onClick={() => void action.run(join)}>{action.pending ? '加入中…' : '加入'}</button>
+  return <section className="panel">
+    <div className="panel-head"><h3 className="panel-title">用邀请码加入共享实例</h3></div>
+    <div className="panel-body">
+      <p className="page-sub">
+        别人给你一个共享实例的邀请码，填在这里就能进去：地址、点表、凭据都跟创建者一样。
+      </p>
+      <div className="form-grid cols-2" style={{ marginTop: 10 }}>
+        <label className="field">
+          <span className="label">邀请码</span>
+          <input className="input mono" value={code} aria-label="邀请码" placeholder="例如 ZNFJHC963F"
+            onChange={event => setCode(event.target.value)} />
+        </label>
+        <div className="field">
+          <span className="label">操作</span>
+          <button className="btn primary" disabled={action.pending}
+            onClick={() => void action.run(join)}>{action.pending ? '加入中…' : '加入'}</button>
+        </div>
+      </div>
+      {action.error && <div className="err-text" role="alert">{action.error}</div>}
+      {joined && <div className="callout ok" role="status">已加入。刷新页面就能在「实例」里看到它。</div>}
     </div>
-    {action.error && <p role="alert">{action.error}</p>}
-    {joined && <p className="success">已加入。刷新页面就能在「实例」里看到它。</p>}
-  </div>;
+  </section>;
 }

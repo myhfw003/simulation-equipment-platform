@@ -111,19 +111,21 @@ export function ScenesPage() {
   }
 
   return <section>
-    <div className="sectionTitle">
-      <h1>场景库</h1>
-      <div className="buttons">
-        <button className="plain" onClick={() => { scenes.reload(); types.reload(); }}>刷新</button>
-        <Link className="buttonLink primary" to="/scenes/new">新建场景</Link>
+    <div className="page-head">
+      <div>
+        <h2 className="page-title">场景库</h2>
+        <p className="page-sub">
+          一个场景就是「过程底座 + 室外条件 + 若干种设备，各有不同数量」。
+          场景本身不含具体设备：开实例时按清单生成，每台设备有自己的序列号与校准偏差，接线与寄存器地址自动排好。
+        </p>
+      </div>
+      <div className="page-actions">
+        <button className="btn ghost" onClick={() => { scenes.reload(); types.reload(); }}>刷新</button>
+        <Link className="btn primary" to="/scenes/new">新建场景</Link>
       </div>
     </div>
-    <p className="muted">
-      一个场景就是「过程底座 + 室外条件 + 若干种设备，各有不同数量」。
-      场景本身不含具体设备：开实例时按清单生成，每台设备有自己的序列号与校准偏差，接线与寄存器地址自动排好。
-    </p>
-    {action.error && <p role="alert">{action.error}</p>}
-    {notice && <p className="success">{notice}</p>}
+    {action.error && <div className="callout bad" role="alert">{action.error}</div>}
+    {notice && <div className="callout ok" role="status">{notice}</div>}
 
     <JoinPanel />
 

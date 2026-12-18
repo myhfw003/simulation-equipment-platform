@@ -43,16 +43,19 @@ function TagRow({ tag, api, runId, canWrite }: {
   }
 
   const quality = tag.quality === 'Good' ? '' :
-    <span className={tag.quality === 'Bad' ? 'quality bad' : 'quality warn'}>{tag.quality}</span>;
+    <span className={'badge ' + (tag.quality === 'Bad' ? 'bad' : 'warn')}>{tag.quality}</span>;
 
   return <tr>
-    <td>{tag.displayName}<small className="muted"> {tag.tagName}</small>
-      <small className="muted"> · {semanticLabel(tag.semantic)}</small></td>
+    <td>
+      <b>{tag.displayName}</b>
+      <div className="sub mono">{tag.tagName} · {semanticLabel(tag.semantic)}</div>
+    </td>
     <td className="mono">{format(tag.value)} {tag.unit}</td>
     <td>{quality}</td>
     <td>
-      {writable ? <div className="row">
+      {writable ? <div className="row-actions">
         <input
+          className="input sm-input"
           type="number"
           value={draft}
           step="any"
@@ -61,9 +64,9 @@ function TagRow({ tag, api, runId, canWrite }: {
           placeholder={format(tag.value)}
           onChange={event => setDraft(event.target.value)}
           aria-label={`写入 ${tag.displayName}`} />
-        <button onClick={() => void action.run(write)} disabled={action.pending || !draft}>写入</button>
-        {action.error && <span role="alert" className="invalid">{action.error}</span>}
-      </div> : <span className="muted">只读</span>}
+        <button className="btn ghost sm" onClick={() => void action.run(write)} disabled={action.pending || !draft}>写入</button>
+        {action.error && <span role="alert" className="err-text">{action.error}</span>}
+      </div> : <span className="sub">只读</span>}
     </td>
   </tr>;
 }
@@ -95,41 +98,47 @@ function FaultPanel({ api, runId, tags }: { api: Api; runId: string; tags: Snaps
 
   if (!measurable.length) return null;
 
-  return <div className="panel">
-    <div className="sectionTitle"><h2>故障注入</h2>
-      <span className="muted">教师现场给设备制造故障，学生据此排查</span>
+  return <section className="panel">
+    <div className="panel-head">
+      <h3 className="panel-title">故障注入</h3>
+      <span className="sub">教师现场给设备制造故障，学生据此排查</span>
     </div>
-    <div className="row">
-      <label className="inline">
-        点位
-        <select value={target} onChange={event => setTarget(event.target.value)}>
-          <option value="">选择…</option>
-          {measurable.map(tag => <option key={tag.componentId + '|' + tag.tagName} value={tag.componentId + '|' + tag.tagName}>
-            {tag.componentId}.{tag.tagName}（{tag.displayName}）
-          </option>)}
-        </select>
-      </label>
-      <label className="inline">
-        故障
-        <select value={kind} onChange={event => setKind(event.target.value as FaultKind)}>
-          {FAULTS.map(item => <option key={item.kind} value={item.kind}>{item.label}</option>)}
-        </select>
-      </label>
-      <label className="inline">
-        幅度
-        <input
-          type="number" value={magnitude} step="any" disabled={!FAULTS.find(item => item.kind === kind)?.needsMagnitude}
-          onChange={event => setMagnitude(event.target.value)} aria-label="故障幅度" />
-      </label>
-      <label className="inline">
-        持续（秒）
-        <input type="number" value={duration} step="any" onChange={event => setDuration(event.target.value)} aria-label="持续秒数" />
-      </label>
-      <button onClick={() => void action.run(inject)} disabled={action.pending || !target}>注入</button>
+    <div className="panel-body">
+      <div className="mb-form">
+        <label className="field">
+          <span className="label">点位</span>
+          <select className="select" value={target} onChange={event => setTarget(event.target.value)}>
+            <option value="">选择…</option>
+            {measurable.map(tag => <option key={tag.componentId + '|' + tag.tagName} value={tag.componentId + '|' + tag.tagName}>
+              {tag.componentId}.{tag.tagName}（{tag.displayName}）
+            </option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">故障</span>
+          <select className="select" value={kind} onChange={event => setKind(event.target.value as FaultKind)}>
+            {FAULTS.map(item => <option key={item.kind} value={item.kind}>{item.label}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">幅度</span>
+          <input className="input" type="number" value={magnitude} step="any"
+            disabled={!FAULTS.find(item => item.kind === kind)?.needsMagnitude}
+            onChange={event => setMagnitude(event.target.value)} aria-label="故障幅度" />
+        </label>
+        <label className="field">
+          <span className="label">持续（秒）</span>
+          <input className="input" type="number" value={duration} step="any"
+            onChange={event => setDuration(event.target.value)} aria-label="持续秒数" />
+        </label>
+      </div>
+      <div className="row-actions" style={{ marginTop: 12 }}>
+        <button className="btn primary" onClick={() => void action.run(inject)} disabled={action.pending || !target}>注入</button>
+        <span className="sub">{FAULTS.find(item => item.kind === kind)?.hint}</span>
+      </div>
+      {action.error && <div className="err-text" role="alert">{action.error}</div>}
     </div>
-    <p className="muted">{FAULTS.find(item => item.kind === kind)?.hint}</p>
-    {action.error && <p role="alert">{action.error}</p>}
-  </div>;
+  </section>;
 }
 
 /**
@@ -181,92 +190,108 @@ export function RunConsole({ api, runId }: { api: Api; runId: string }) {
     byComponent.set(tag.componentId, list);
   }
 
-  return <div className="console">
-    {measurements.length > 0 && <div className="panel">
-      <div className="sectionTitle">
-        <h2>读数</h2>
-        <span className="muted">{measurements.length} 个测量点</span>
+  return <div className="od-stack" style={{ '--od-gap': '16px' } as React.CSSProperties}>
+    {measurements.length > 0 && <section className="panel">
+      <div className="panel-head">
+        <h3 className="panel-title">读数</h3>
+        <span className="sub">{measurements.length} 个测量点</span>
       </div>
-      <div className="gauge-grid">
-        {measurements.map(tag => <GaugeCard
-          key={tag.componentId + '.' + tag.tagName}
-          label={tag.displayName}
-          value={format(tag.value)}
-          unit={tag.unit}
-          min={tag.min}
-          max={tag.max}
-          quality={tag.quality}
-          flags={tag.quality === 'Good' ? undefined : <QualityMark quality={tag.quality} />} />)}
+      <div className="panel-body">
+        <div className="gauge-grid">
+          {measurements.map(tag => <GaugeCard
+            key={tag.componentId + '.' + tag.tagName}
+            label={tag.displayName}
+            value={format(tag.value)}
+            unit={tag.unit}
+            min={tag.min}
+            max={tag.max}
+            quality={tag.quality}
+            flags={tag.quality === 'Good' ? undefined : <QualityMark quality={tag.quality} />} />)}
+        </div>
       </div>
-    </div>}
+    </section>}
 
     {canInject && <FaultPanel api={api} runId={runId} tags={tags} />}
 
-    {canControl ? <div className="panel">
-      <div className="sectionTitle">
-        <h2>时钟控制</h2>
-        <span className="muted">
+    {canControl ? <section className="panel">
+      <div className="panel-head">
+        <h3 className="panel-title">时钟控制</h3>
+        <span className="sub">
           {snapshot ? `仿真 ${snapshot.elapsedSeconds.toFixed(1)} 秒 · ${snapshot.simTime.slice(11, 19)}` : '读取中…'}
         </span>
       </div>
-      <div className="buttons">
-        {snapshot?.paused
-          ? <button className="primary" onClick={() => void action.run(async () => { await api.resume(runId); })}>继续</button>
-          : <button onClick={() => void action.run(async () => { await api.pause(runId); })}>暂停</button>}
-        <button
-          disabled={!snapshot?.paused}
-          title={snapshot?.paused ? undefined : '先暂停再单步'}
-          onClick={() => void action.run(async () => { await api.step(runId, 1); })}>
-          单步
-        </button>
-        <label className="inline">
-          倍速
-          <select
-            value={snapshot?.speed ?? 1}
-            onChange={event => void action.run(async () => {
-              await api.speed(runId, Number(event.target.value));
-            })}>
-            {SPEEDS.map(speed => <option key={speed} value={speed}>{speed}×</option>)}
-          </select>
-        </label>
+      <div className="panel-body">
+        <div className="row-actions">
+          {snapshot?.paused
+            ? <button className="btn primary" onClick={() => void action.run(async () => { await api.resume(runId); })}>继续</button>
+            : <button className="btn ghost" onClick={() => void action.run(async () => { await api.pause(runId); })}>暂停</button>}
+          <button className="btn ghost"
+            disabled={!snapshot?.paused}
+            title={snapshot?.paused ? undefined : '先暂停再单步'}
+            onClick={() => void action.run(async () => { await api.step(runId, 1); })}>
+            单步
+          </button>
+          <label className="inline-field">
+            <span className="label">倍速</span>
+            <select className="select" value={snapshot?.speed ?? 1}
+              onChange={event => void action.run(async () => {
+                await api.speed(runId, Number(event.target.value));
+              })}>
+              {SPEEDS.map(speed => <option key={speed} value={speed}>{speed}×</option>)}
+            </select>
+          </label>
+        </div>
+        {action.error && <div className="err-text" role="alert">{action.error}</div>}
       </div>
-      {action.error && <p role="alert">{action.error}</p>}
-    </div> : <div className="panel">
-      <div className="sectionTitle">
-        <h2>时钟</h2>
-        <span className="muted">
+    </section> : <section className="panel">
+      <div className="panel-head">
+        <h3 className="panel-title">时钟</h3>
+        <span className="sub">
           {snapshot ? `仿真 ${snapshot.elapsedSeconds.toFixed(1)} 秒 · ${snapshot.simTime.slice(11, 19)}` : '读取中…'}
         </span>
       </div>
-      <p className="muted">这是巡视视图：只能看点位与注入故障，时钟与写入仍归实例归属者。</p>
-    </div>}
+      <div className="panel-body">
+        <p className="page-sub">这是巡视视图：只能看点位与注入故障，时钟与写入仍归实例归属者。</p>
+      </div>
+    </section>}
 
     <TrendPanel tags={tags} history={history} />
 
-    <div className="panel">
-      <div className="sectionTitle"><h2>点位</h2>
-        <span className="muted">
+    <section className="panel">
+      <div className="panel-head">
+        <h3 className="panel-title">点位</h3>
+        <span className="sub">
           {stream.live ? '实时推送中' : '轮询中'}
           {stream.degraded && '（实时通道未连上：数据每秒刷新一次）'}
         </span>
       </div>
-      {error && <p role="alert">{error}</p>}
-      {!snapshot ? <p className="muted">正在读取…</p> : components.length === 0
-        ? <p className="empty">这个场景没有点位。</p>
-        : components.map(component => {
-          const list = byComponent.get(component.id) ?? [];
-          if (!list.length) return null;
-          return <div key={component.id} className="tagGroup">
-            <h3>{component.displayName}<small className="muted"> {component.id}</small></h3>
-            <table className="tags">
-              <thead><tr><th>点位</th><th>当前值</th><th>质量</th><th>操作</th></tr></thead>
-              <tbody>
-                {list.map(tag =>
-                  <TagRow key={tag.tagName} tag={tag} api={api} runId={runId} canWrite={canControl} />)}
-              </tbody>
-            </table>
-          </div>;
-        })}
-    </div>
+      {error && <div className="callout bad" role="alert">{error}</div>}
+      {!snapshot ? <div className="panel-body"><p className="sub">正在读取…</p></div>
+        : components.length === 0 ? <div className="panel-body">
+          <div className="empty sm">
+            <div className="empty-title">这个场景没有点位</div>
+          </div>
+        </div> : <div className="panel-body">
+          {components.map(component => {
+            const list = byComponent.get(component.id) ?? [];
+            if (!list.length) return null;
+            return <div key={component.id} className="scene-section" style={{ marginTop: 10 }}>
+              <div className="section-head">
+                <h4 className="section-title">{component.displayName}</h4>
+                <span className="section-sub mono">{component.id}</span>
+              </div>
+              <div className="table-wrap">
+                <table className="data">
+                  <thead><tr><th>点位</th><th>当前值</th><th>质量</th><th>操作</th></tr></thead>
+                  <tbody>
+                    {list.map(tag =>
+                      <TagRow key={tag.tagName} tag={tag} api={api} runId={runId} canWrite={canControl} />)}
+                  </tbody>
+                </table>
+              </div>
+            </div>;
+          })}
+        </div>}
+    </section>
   </div>;
 }

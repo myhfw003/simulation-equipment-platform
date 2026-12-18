@@ -23,10 +23,11 @@ function Endpoint({ host, port }: { host: string; port: number }) {
     }
   }
   return <div>
-    <div className="endpoint"><code>{address}</code>
-      <button type="button" className="plain" onClick={copy}>复制地址</button>
+    <div className="cred-v">
+      <span className="secret">{address}</span>
+      <button type="button" className="btn ghost sm" onClick={copy}>复制地址</button>
     </div>
-    {status && <small role="status">{status}</small>}
+    {status && <div className="sub" role="status">{status}</div>}
   </div>;
 }
 
@@ -56,15 +57,15 @@ function Credentials({ api, id }: { api: Api; id: string }) {
   }
 
   return <>
-    <button disabled={action.pending} onClick={reveal} aria-expanded={!!secret}>
+    <button className="btn ghost sm" disabled={action.pending} onClick={reveal} aria-expanded={!!secret}>
       {secret ? '隐藏凭据' : action.pending ? '正在获取…' : '查看凭据'}
     </button>
-    {secret && <div className="secret">
+    {secret && <div className="secret" style={{ marginTop: 10 }}>
       <small>仅本人使用，30 秒后自动隐藏</small>
       <div>用户名 <code>{secret.mqttUserName}</code></div>
       <div>密码 <code>{secret.mqttPassword}</code></div>
     </div>}
-    {action.error && <p role="alert">{action.error}</p>}
+    {action.error && <div className="err-text" role="alert">{action.error}</div>}
   </>;
 }
 
@@ -84,27 +85,62 @@ function RunAccess({ api, runId, data, heat, pending, confirm, onToggle, station
   /** 设备组分到的站号。一个实例可能同时有可写的个人站号和只读的共享站号。 */
   stations?: GuideGroup[];
 }) {
-  return <div className="protocols">
+  return <div className="detail-grid">
     <section className="panel">
-      <div className="row"><h2>Modbus TCP</h2>
-        <span className={'state' + (data.run.modbusActivated ? ' on' : '')}>
-          {data.run.modbusActivated ? '已激活' : '待激活'}
-        </span>
+      <div className="panel-head">
+        <h3 className="panel-title">Modbus TCP</h3>
+        {data.run.modbusActivated
+          ? <span className="badge ok"><i className="dot" />已激活</span>
+          : <span className="badge muted"><i className="dot" />待激活</span>}
       </div>
-      <Endpoint host={data.host} port={data.port} />
-      {stations?.length
-        ? <GuideStations groups={stations} />
-        : <p>站号 {data.unitId}</p>}
-      <p>{data.run.modbusActivated ? '绑定 IP ' + data.run.allowedIp : '激活后请从同一台电脑连接'}</p>
-      <button className={data.run.modbusActivated ? '' : 'primary'} onClick={onToggle} disabled={pending || confirm}>
-        {pending ? '处理中…' : data.run.modbusActivated ? '撤销激活' : heat ? '激活实验' : '激活 Modbus'}
-      </button>
+      <div className="panel-body">
+        <div className="creds">
+          <div className="cred">
+            <div className="cred-k"><span>服务器地址</span><em>站号 1</em></div>
+            <div className="cred-v"><Endpoint host={data.host} port={data.port} /></div>
+          </div>
+          <div className="cred">
+            <div className="cred-k"><span>站号</span><em>一个实例一个站号</em></div>
+            <div className="cred-v">
+              {stations?.length
+                ? <GuideStations groups={stations} />
+                : <span className="mono">站号 {data.unitId}</span>}
+            </div>
+          </div>
+          <div className="cred">
+            <div className="cred-k"><span>准入</span><em>只放行同来源地址</em></div>
+            <div className="cred-v">
+              <span className="sub">
+                {data.run.modbusActivated ? '绑定 IP ' + data.run.allowedIp : '激活后请从同一台电脑连接'}
+              </span>
+            </div>
+          </div>
+        </div>
+        <div className="row-actions" style={{ marginTop: 12 }}>
+          <button className={'btn ' + (data.run.modbusActivated ? 'ghost' : 'primary')}
+            onClick={onToggle} disabled={pending || confirm}>
+            {pending ? '处理中…' : data.run.modbusActivated ? '撤销激活' : heat ? '激活实验' : '激活 Modbus'}
+          </button>
+        </div>
+      </div>
     </section>
     <section className="panel">
-      <h2>MQTT</h2>
-      <Endpoint host={data.mqttHost} port={data.mqttPort} />
-      <p>主题前缀 <code>{data.mqttTopicPrefix}</code></p>
-      <Credentials api={api} id={runId} />
+      <div className="panel-head"><h3 className="panel-title">MQTT</h3></div>
+      <div className="panel-body">
+        <div className="creds">
+          <div className="cred">
+            <div className="cred-k"><span>服务器地址</span><em>主题按设备分组</em></div>
+            <div className="cred-v"><Endpoint host={data.mqttHost} port={data.mqttPort} /></div>
+          </div>
+          <div className="cred">
+            <div className="cred-k"><span>主题前缀</span><em>按实例发放</em></div>
+            <div className="cred-v"><span className="secret">{data.mqttTopicPrefix}</span></div>
+          </div>
+        </div>
+        <div className="row-actions" style={{ marginTop: 12 }}>
+          <Credentials api={api} id={runId} />
+        </div>
+      </div>
     </section>
   </div>;
 }
@@ -151,28 +187,32 @@ export function InstanceDesk({ api, runId, back }: { api: Api; runId: string; ba
   }
 
   return <>
-    <div className="sectionTitle">
-      <button className="plain" onClick={back} disabled={action.pending}>← 我的实例</button>
-      <div className="buttons">
-        <button onClick={desk.reload} disabled={action.pending}>刷新</button>
-        {!confirm && <button className="danger" disabled={action.pending} onClick={() => setConfirm(true)}>停止实例</button>}
+    <div className="page-head">
+      <div>
+        <div className="crumb"><button className="link sub" onClick={back} disabled={action.pending}>← 运行实例</button></div>
+        <h2 className="page-title">{data?.run.name ?? '实例'}</h2>
+        <p className="page-sub">
+          实例 <span className="mono">{runId}</span> · {data?.run.componentCount ?? 0} 个组件 ·
+          站号 1，地址从 40001 起连续排布
+        </p>
+      </div>
+      <div className="page-actions">
+        <button className="btn ghost" onClick={desk.reload} disabled={action.pending}>刷新</button>
+        {!confirm && <button className="btn ghost danger-text" disabled={action.pending}
+          onClick={() => setConfirm(true)}>停止实例</button>}
       </div>
     </div>
-    {confirm && <div className="warning" role="group" aria-label="确认停止">
+    {confirm && <div className="callout bad" role="group" aria-label="确认停止">
       <p>停止后当前连接将断开，仿真进度不保留。</p>
-      <div className="buttons">
-        <button autoFocus disabled={action.pending} onClick={() => setConfirm(false)}>取消</button>
-        <button className="danger" disabled={action.pending} onClick={() => action.run(async () => {
+      <div className="row-actions" style={{ marginTop: 8 }}>
+        <button className="btn ghost" autoFocus disabled={action.pending} onClick={() => setConfirm(false)}>取消</button>
+        <button className="btn danger" disabled={action.pending} onClick={() => action.run(async () => {
           await api.stop(runId);
           back();
         })}>确认停止</button>
       </div>
     </div>}
-    <div className="intro">
-      <h1>{data?.run.name ?? '实例'}</h1>
-      <div className="meta"><code>实例 {runId}</code></div>
-    </div>
-    {action.error && <p role="alert">{action.error}</p>}
+    {action.error && <div className="callout bad" role="alert">{action.error}</div>}
     {!data ? <Loading {...desk} /> : <>
       <Tabs tabs={DESK_TABS} active={tab} onChange={setTab} />
       <div className="tab-body">
@@ -216,13 +256,15 @@ export function RunRoute() {
       ? <InstanceDesk api={api} runId={runId} back={() => navigate('/runs')} />
       : <>
         <RunConsole api={api} runId={runId} />
-        <div className="panel">
-          <h2>巡视视图</h2>
-          <p className="muted">
-            这是 {detail.data.ownerId} 的实例。可以看点位、注入故障；
-            连接凭据、时钟与写入仍只对归属者开放。
-          </p>
-        </div>
+        <section className="panel">
+          <div className="panel-head"><h3 className="panel-title">巡视视图</h3></div>
+          <div className="panel-body">
+            <p className="page-sub">
+              这是 {detail.data.ownerId} 的实例。可以看点位、注入故障；
+              连接凭据、时钟与写入仍只对归属者开放。
+            </p>
+          </div>
+        </section>
       </>}
   </>;
 }

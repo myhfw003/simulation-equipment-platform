@@ -60,51 +60,66 @@ export function AccessPanel({ api, runId }: { api: Api; runId: string }) {
 
   if (!data) return null;
 
-  return <div className="panel">
-    <h2>接入方式</h2>
-    <p className="muted">
-      两条通道并行：同网段的机器直接连；不在同网段的，出示一次连接令牌，
-      服务端把这台机器的来源地址记进准入名单，之后照常用 Modbus 工具连。
-    </p>
-    <div className="row">
-      <Switch checked={writeEnabled} disabled={action.pending}
-        onChange={enabled => void action.run(() => toggleWrite(enabled))}>
-        允许写入
-      </Switch>
-      <small className="muted">
-        关掉后这个实例是只读工位：Modbus 拒写、MQTT 命令主题拒发。适合多组学生同看一份设备。
-      </small>
+  return <section className="panel">
+    <div className="panel-head"><h3 className="panel-title">接入方式</h3></div>
+    <div className="panel-body">
+      <p className="page-sub">
+        两条通道并行：同网段的机器直接连；不在同网段的，出示一次连接令牌，
+        服务端把这台机器的来源地址记进准入名单，之后照常用 Modbus 工具连。
+      </p>
+
+      <div className="ctl-rows" style={{ marginTop: 12 }}>
+        <div className="ctl-row">
+          <div className="ctl-info">
+            <b>允许写入</b>
+            <span className="sub">
+              关掉后这个实例是只读工位：Modbus 拒写、MQTT 命令主题拒发。适合多组学生同看一份设备。
+            </span>
+          </div>
+          <div className="ctl-op">
+            <Switch checked={writeEnabled} disabled={action.pending}
+              onChange={enabled => void action.run(() => toggleWrite(enabled))}>
+              {writeEnabled ? '可写' : '只读'}
+            </Switch>
+          </div>
+        </div>
+        <div className="ctl-row">
+          <div className="ctl-info">
+            <b>同网段放行</b>
+            <span className="sub">
+              {data.trustedCidrs.length
+                ? '受信任网段：' + data.trustedCidrs.join('、')
+                : '本部署没有配置受信任网段，同网段放行暂时不起作用。'}
+            </span>
+          </div>
+          <div className="ctl-op">
+            <Switch checked={sameSubnet} disabled={action.pending}
+              onChange={enabled => void action.run(() => toggleSameSubnet(enabled))}>
+              {sameSubnet ? '已放行' : '未放行'}
+            </Switch>
+          </div>
+        </div>
+      </div>
+
+      <div className="row-actions" style={{ marginTop: 12 }}>
+        <button className="btn ghost" disabled={action.pending} onClick={() => void action.run(issue)}>
+          {action.pending ? '处理中…' : data.hasConnectionToken ? '重新签发令牌' : '签发连接令牌'}
+        </button>
+        {data.hasConnectionToken &&
+          <button className="btn ghost" disabled={action.pending} onClick={() => void action.run(revoke)}>作废令牌</button>}
+      </div>
+
+      {data.hasConnectionToken && !token &&
+        <p className="sub" style={{ marginTop: 8 }}>
+          令牌已于 {new Date(data.connectionTokenCreatedAt!).toLocaleString('zh-CN')} 签发。
+          重新签发会让旧令牌失效。
+        </p>}
+      {token && <div className="secret" style={{ marginTop: 12 }}>
+        <small>连接令牌：交给要连这台设备的人</small>
+        <div><code>{token}</code></div>
+        <small>只显示这一次。对方在将来运行 Modbus 程序的那台机器上打开「接入设备」页面填它。</small>
+      </div>}
+      {action.error && <div className="err-text" role="alert">{action.error}</div>}
     </div>
-    <div className="row">
-      <label className="inline">
-        <input type="checkbox" checked={sameSubnet} disabled={action.pending}
-          onChange={event => void action.run(() => toggleSameSubnet(event.target.checked))} />
-        同网段放行
-      </label>
-      <small className="muted">开启后 Modbus 端口对这些网段直接开放</small>
-    </div>
-    <p className="muted">
-      {data.trustedCidrs.length
-        ? '受信任网段：' + data.trustedCidrs.join('、')
-        : '本部署没有配置受信任网段，同网段放行暂时不起作用。'}
-    </p>
-    <div className="buttons">
-      <button disabled={action.pending} onClick={() => void action.run(issue)}>
-        {action.pending ? '处理中…' : data.hasConnectionToken ? '重新签发令牌' : '签发连接令牌'}
-      </button>
-      {data.hasConnectionToken &&
-        <button disabled={action.pending} onClick={() => void action.run(revoke)}>作废令牌</button>}
-    </div>
-    {data.hasConnectionToken && !token &&
-      <p className="muted">
-        令牌已于 {new Date(data.connectionTokenCreatedAt!).toLocaleString('zh-CN')} 签发。
-        重新签发会让旧令牌失效。
-      </p>}
-    {token && <div className="secret">
-      <small>连接令牌：交给要连这台设备的人</small>
-      <div><code>{token}</code></div>
-      <small>只显示这一次。对方在将来运行 Modbus 程序的那台机器上打开「接入设备」页面填它。</small>
-    </div>}
-    {action.error && <p role="alert">{action.error}</p>}
-  </div>;
+  </section>;
 }

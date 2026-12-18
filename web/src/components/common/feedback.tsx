@@ -56,10 +56,10 @@ export function useAction() {
 
 export function Loading({ error, reload }: { error?: string; reload: () => void }) {
   return error
-    ? <div className="feedback" role="alert">{error} <button onClick={reload} type="button">重试</button></div>
-    : <p className="muted" role="status">正在加载…</p>;
+    ? <div className="callout bad" role="alert">
+      {error} <button className="btn ghost sm" onClick={reload} type="button">重试</button>
+    </div>
+    : <p className="sub" role="status">正在加载…</p>;
 }
 
-export function Version({ hash }: { hash: string }) {
-  return <code className="version" title={hash}>版本 {hash.slice(0, 10)}</code>;
-}
+
