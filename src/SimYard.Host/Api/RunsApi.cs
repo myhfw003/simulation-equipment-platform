@@ -53,6 +53,8 @@ public static class RunsApi
         // 协议调试：预览一帧 Modbus 读取，与 MQTT 遥测样例。
         group.MapPost("/{runId}/debug/modbus-read", PreviewModbusRead);
         group.MapGet("/{runId}/debug/mqtt-sample", GetMqttSample);
+        // 点位历史：每仿真秒一帧，内存保留最近 30 分钟。
+        group.MapGet("/{runId}/history", GetHistory);
     }
 
     /// <summary>
@@ -985,6 +987,48 @@ public static class RunsApi
             sample.CommandTopic,
             sample.StatusTopic,
             sample.Payload));
+    }
+
+    /// <summary>
+    /// 点位历史：每仿真秒一帧，保留最近 30 分钟。只读，不推进时钟、不改任何点位。
+    /// </summary>
+    /// <remarks>
+    /// 权限与快照一致：归属者、共享参与者、教师与管理员可读。
+    /// 帧里只含点位值与质量；故障规则（真值）仍只走 <c>GET /{runId}/faults</c>，学生拿不到。
+    /// </remarks>
+    private static async Task<IResult> GetHistory(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes)
+    {
+        string? viewer = CurrentUserResolver.Resolve(context);
+        if (viewer is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        bool mayViewAll = CurrentUserResolver.Role(context) is { } role && LessonAccess.CanViewAllInstances(role);
+        if (!await MayUseAsync(scenes, run, viewer) && !mayViewAll)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        IReadOnlyList<SimYard.Host.Simulation.HistoryFrame> frames = run.History.Snapshot();
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(new RunHistoryDto(
+            run.Id,
+            run.State.ToString(),
+            run.History.CapacitySeconds,
+            1,
+            [.. frames.Select(frame => new HistoryFrameDto(
+                frame.ElapsedSeconds, frame.SimTime, frame.Values, frame.Qualities))]));
     }
 
     private static async Task<IResult> GetWiring(

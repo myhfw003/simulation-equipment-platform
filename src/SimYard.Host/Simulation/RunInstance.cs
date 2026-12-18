@@ -236,6 +236,9 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>已推进的仿真时长（秒）。</summary>
     public double ElapsedSeconds => _runner.ElapsedSeconds;
 
+    /// <summary>每仿真秒一帧的点位历史（最近 30 分钟）。只读，随实例停止一起回收。</summary>
+    public RunHistory History { get; } = new();
+
     /// <summary>暂停仿真时钟。已推进的步数保留，继续后接着走。</summary>
     public void PauseClock()
     {
@@ -286,8 +289,23 @@ public sealed class RunInstance : IAsyncDisposable
 
     private void StartClock()
     {
+        // 记录历史帧。挂在 TagChanged 上：差不多每一步都有点位变化，正好拿来判整秒；
+        // 没有点位变化的步（极少数）不会触发，丢了也不影响曲线。
+        Engine.TagChanged += OnTagChangedForHistory;
         _runnerTask = _runner.RunAsync(_cts.Token);
         _ = ObserveRunnerAsync(_runnerTask);
+    }
+
+    private void OnTagChangedForHistory(TagState state)
+    {
+        // 回调在推进线程里，尽量轻：没跨过整秒就立刻返回，不取快照。
+        double elapsed = ElapsedSeconds;
+        if (!double.IsFinite(elapsed) || Math.Floor(elapsed) <= History.LastRecordedSecond)
+        {
+            return;
+        }
+
+        History.Record(elapsed, Engine.SimTime, Engine.Snapshot());
     }
 
     private async Task ObserveRunnerAsync(Task runner)
@@ -561,6 +579,7 @@ public sealed class RunInstance : IAsyncDisposable
             }
             finally
             {
+                Engine.TagChanged -= OnTagChangedForHistory;
                 _state = RunState.Stopped;
                 _cts.Dispose();
                 await CleanupAsync(() => _release(this));

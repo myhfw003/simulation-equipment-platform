@@ -797,3 +797,27 @@ public sealed record MqttSampleDto(
     string? CommandTopic,
     string StatusTopic,
     string Payload);
+
+/// <summary>历史帧：某个仿真整秒时刻的全部点位值与质量。</summary>
+/// <param name="T">采样时刻（仿真起点后的整秒数）。</param>
+/// <param name="SimTime">该时刻的仿真时钟。</param>
+/// <param name="Values">点位值，按「组件Id.点位名」索引。</param>
+/// <param name="Qualities">点位质量（Good / Bad / Uncertain），与 <paramref name="Values"/> 同键。</param>
+public sealed record HistoryFrameDto(
+    double T,
+    DateTimeOffset SimTime,
+    IReadOnlyDictionary<string, double> Values,
+    IReadOnlyDictionary<string, string> Qualities);
+
+/// <summary>实例的点位历史：每仿真秒一帧，只保留最近一段。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="State">实例状态（Running / Paused …）。</param>
+/// <param name="CapacitySeconds">最多保留的秒数。</param>
+/// <param name="StepSeconds">采样间隔（秒）：目前固定 1 秒一帧。</param>
+/// <param name="Frames">保留的帧，按 <c>T</c> 升序；最早的一帧不一定是实例起点（超出窗口的已丢弃）。</param>
+public sealed record RunHistoryDto(
+    string RunId,
+    string State,
+    int CapacitySeconds,
+    int StepSeconds,
+    IReadOnlyList<HistoryFrameDto> Frames);
