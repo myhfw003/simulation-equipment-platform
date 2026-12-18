@@ -41,6 +41,7 @@
 | [设备扩展与多点采集验收](docs/11-温室采集验收.md) | 重组设备、注册新模型、复核实验、复跑百点和千点回环 |
 | [场景模型](docs/14-场景模型.md) | 平台主线：场景、设备清单、展开流程、地址与站号规则 |
 | [备份与恢复](docs/16-备份与恢复.md) | SQLite / PostgreSQL 备份命令、场景模板导出与导回、不备清单 |
+| [连接与点表](docs/17-连接与点表.md) | 从场景到实例的连接步骤、Modbus 地址与换算、MQTT 主题与报文、点表排法 |
 
 ## 开发环境
 
@@ -215,7 +216,7 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 | `Modbus:PortStart`、`Modbus:PortEnd` | 1502–1699，含两端 |
 | `Modbus:ActivationTimeoutMinutes` | 120。未接入时从激活开始，接入过则从最后一个已准入连接断开开始 |
 | `Modbus:TrustedCidrs` | 空。追加受信任网段（逗号分隔的 CIDR，如 `172.16.90.0/24`）。另自动信任 `Modbus:PublicHost` 所在的 /24。实例开启「同网段放行」后，这些网段里的机器可直接连 Modbus |
-| `Runs:MaxPerUser`、`Runs:MaxDurationMinutes` | 每人 2 个，创建起 240 分钟到期停止；与端口空闲无关 |
+| `Runs:MaxPerUser`、`Runs:MaxDurationMinutes` | 每人 5 个，创建起 240 分钟到期停止；与端口空闲无关 |
 | `Classroom:NeverActivatedMinutes` | 10。实例创建后多久仍未激活就在课堂总览上提示；只影响提示，不影响运行 |
 | `Web:TrustedProxyAddresses` | 空。登记可信反向代理的 IP（逗号分隔），服务端据此还原真实来源 IP；默认只信回环 |
 | `Modbus:ActivationCheckSeconds` | 30。空闲撤销和实例到期共用检查周期，不保证精确到秒 |
