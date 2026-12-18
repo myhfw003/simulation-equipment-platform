@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.VisualBasic.FileIO;
 using System.Security.Claims;
@@ -31,6 +32,9 @@ public static class AuthApi
         group.MapGet("/admin/audit", ListAudit)
             .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
         group.MapGet("/admin/users", ListUsers)
+            .RequireAuthorization(new AuthorizeAttribute { Roles = UserRole.Admin.ToString() });
+        // 新建单个账号：控制台的「新建账号」表单走这里，批量导入另走 import。
+        group.MapPost("/admin/users", CreateUser)
             .RequireAuthorization(new AuthorizeAttribute { Roles = UserRole.Admin.ToString() });
         // 停用、启用与重置口令：管理员对账号的处置动作，都记审计。
         group.MapPost("/admin/users/{userName}/disable", DisableUser)
@@ -230,6 +234,80 @@ public static class AuthApi
 
         context.Response.Headers.CacheControl = "private, no-store";
         return Results.Ok(result);
+    }
+
+    /// <summary>
+    /// 新建单个账号。控制台的「新建账号」表单走这里，批量名单另走导入接口。
+    /// </summary>
+    /// <remarks>
+    /// 失败要说得让人能改：登录名重复、角色不对、口令太短，各给各的话。
+    /// </remarks>
+    private static async Task<IResult> CreateUser(
+        HttpContext context,
+        AccountService accounts,
+        AuditService audit,
+        CreateUserRequest? request,
+        CancellationToken cancellationToken)
+    {
+        string? admin = CurrentUserResolver.Resolve(context);
+        if (admin is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.UserName))
+        {
+            return Results.BadRequest("请填写登录名。");
+        }
+
+        string userName = request.UserName.Trim();
+        if (userName.Length > 64)
+        {
+            return Results.BadRequest("登录名最长 64 个字符。");
+        }
+
+        if (request.DisplayName.Trim().Length > 64)
+        {
+            return Results.BadRequest("显示名最长 64 个字符。");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 12)
+        {
+            return Results.BadRequest("初始口令至少 12 位。");
+        }
+
+        if (!Enum.TryParse(request.Role, ignoreCase: true, out UserRole role)
+            || !AccountService.CanImportRole(UserRole.Admin, role))
+        {
+            return Results.BadRequest("角色只能是 Admin、Teacher 或 Student。");
+        }
+
+        try
+        {
+            if (!await accounts.CreateAsync(
+                userName, request.DisplayName, request.Password, role, "手工", cancellationToken))
+            {
+                return Results.BadRequest($"登录名 {userName} 已存在。");
+            }
+        }
+        catch (DbUpdateException)
+        {
+            // 唯一索引兜底：大小写不同的同名账号也会撞在这里。
+            return Results.BadRequest($"登录名 {userName} 已存在。");
+        }
+
+        // 审计里不写口令本身。
+        await audit.RecordAsync("account.create", admin, "account", userName, request.DisplayName,
+            context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+
+        UserAccount? user = await accounts.FindAsync(userName, cancellationToken);
+        return Results.Created($"/api/admin/users/{userName}", new AdminUserDto(
+            userName,
+            user?.DisplayName ?? userName,
+            role.ToString(),
+            true,
+            (user?.CreatedAt ?? DateTimeOffset.UtcNow).ToUniversalTime(),
+            user?.Source ?? "手工"));
     }
 
     /// <summary>停用账号：不能登录，已登录会话在下一次请求时失效。</summary>

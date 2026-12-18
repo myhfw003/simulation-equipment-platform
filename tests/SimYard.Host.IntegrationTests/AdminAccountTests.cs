@@ -135,5 +135,51 @@ public sealed class AdminAccountTests : IClassFixture<TestHostFactory>
 
         var disable = await teacher.PostAsync("/api/admin/users/somebody/disable", null);
         Assert.Equal(HttpStatusCode.Forbidden, disable.StatusCode);
+
+        var create = await teacher.PostAsJsonAsync("/api/admin/users", new CreateUserRequest(
+            $"m-{Guid.NewGuid():N}", "教师建的", "教师建的初始口令-2026", "Student"));
+        Assert.Equal(HttpStatusCode.Forbidden, create.StatusCode);
+    }
+
+    [Fact]
+    public async Task 管理员新建的账号立刻能用_重复与弱口令要拦下()
+    {
+        using var admin = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        string userName = $"m-{Guid.NewGuid():N}";
+        const string Password = "新建账号的初始口令-2026";
+
+        using var created = await admin.PostAsJsonAsync("/api/admin/users", new CreateUserRequest(
+            userName, "手工建的账号", Password, "Student"));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        AdminUserDto? dto = await created.Content.ReadFromJsonAsync<AdminUserDto>();
+        Assert.NotNull(dto);
+        Assert.Equal(userName, dto.UserName);
+        Assert.Equal("手工建的账号", dto.DisplayName);
+        Assert.Equal("Student", dto.Role);
+        Assert.True(dto.IsActive);
+
+        // 新账号立刻能用初始口令登录。
+        using var login = await _factory.TryLoginAsync(userName, Password);
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+
+        // 同名不再给建。
+        using var duplicate = await admin.PostAsJsonAsync("/api/admin/users", new CreateUserRequest(
+            userName, "重名的", Password, "Student"));
+        Assert.Equal(HttpStatusCode.BadRequest, duplicate.StatusCode);
+
+        // 口令太短不给建。
+        using var weak = await admin.PostAsJsonAsync("/api/admin/users", new CreateUserRequest(
+            $"m-{Guid.NewGuid():N}", "弱口令", "123", "Student"));
+        Assert.Equal(HttpStatusCode.BadRequest, weak.StatusCode);
+
+        // 角色不认识不给建。
+        using var badRole = await admin.PostAsJsonAsync("/api/admin/users", new CreateUserRequest(
+            $"m-{Guid.NewGuid():N}", "怪角色", Password, "Root"));
+        Assert.Equal(HttpStatusCode.BadRequest, badRole.StatusCode);
+
+        // 审计里有这次新建。
+        var page = await admin.GetFromJsonAsync<AuditPageDto>("/api/admin/audit?action=account.create");
+        Assert.NotNull(page);
+        Assert.Contains(page.Items, entry => entry.TargetId == userName);
     }
 }

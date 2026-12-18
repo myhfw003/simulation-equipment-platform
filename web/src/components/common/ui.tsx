@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
+import { useEffect, useId, type ReactNode } from 'react';
 
 /**
- * 控制台通用件：状态徽标、面板、标签页、量程卡、开关。
+ * 控制台通用件：状态徽标、面板、标签页、量程卡、开关、弹窗。
  *
  * 样式取自控制台原型的深色体系（见 styles/components.css），
  * 这里只把原型里的标记换成 React 组件。
@@ -115,4 +115,40 @@ export function Switch({ checked, disabled, onChange, children }: {
     <span className="switch-track" />
     <span className="switch-text">{children}</span>
   </label>;
+}
+
+/**
+ * 弹窗：遮罩 + 标题 + 内容 + 底部按钮。
+ *
+ * Esc 可关，点遮罩可关。焦点不做环锁——弹窗都是表单，环锁反而让键盘用户出不去。
+ */
+export function Modal({ title, onClose, children, foot, width }: {
+  title: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  foot?: ReactNode;
+  width?: number;
+}) {
+  const titleId = useId();
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') onClose();
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal" style={width ? { maxWidth: width + 'px' } : undefined}
+      role="dialog" aria-modal="true" aria-labelledby={titleId}
+      onClick={event => event.stopPropagation()}>
+      <div className="modal-head">
+        <h3 className="modal-title" id={titleId}>{title}</h3>
+        <button type="button" className="modal-x" onClick={onClose} aria-label="关闭">×</button>
+      </div>
+      <div className="modal-body">{children}</div>
+      {foot && <div className="modal-foot">{foot}</div>}
+    </div>
+  </div>;
 }

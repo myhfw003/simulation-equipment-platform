@@ -491,6 +491,17 @@ public sealed record AuditPageDto(
 /// <param name="NewPassword">新口令，至少 12 位。</param>
 public sealed record ResetPasswordRequest(string NewPassword);
 
+/// <summary>管理员新建单个账号的请求。</summary>
+/// <param name="UserName">登录名。区分大小写，唯一。</param>
+/// <param name="DisplayName">显示名。留空则用登录名。</param>
+/// <param name="Password">初始口令，至少 12 位。</param>
+/// <param name="Role">角色：Admin / Teacher / Student。</param>
+public sealed record CreateUserRequest(
+    string UserName,
+    string DisplayName,
+    string Password,
+    string Role);
+
 /// <summary>设备实例摘要。</summary>
 /// <param name="Id">设备 Id。</param>
 /// <param name="Type">设备类型名。</param>

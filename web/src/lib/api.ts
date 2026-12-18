@@ -336,6 +336,8 @@ export function createApi(expire: () => void) {
     logout: () => send('/auth/logout', 'POST'),
     // 账号与审计（管理员）。
     adminUsers: () => send('/admin/users').then(json<AdminUser[]>),
+    createUser: (input: { userName: string; displayName: string; password: string; role: string }) =>
+      send('/admin/users', 'POST', input).then(json<AdminUser>),
     importUsers: (csv: string) =>
       send('/admin/users/import', 'POST', csv, 'text/plain; charset=utf-8').then(json<ImportResult>),
     setUserActive: (userName: string, active: boolean) =>

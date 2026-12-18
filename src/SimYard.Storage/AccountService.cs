@@ -37,20 +37,23 @@ public sealed class AccountService(AppDbContext database)
         string source = "手工",
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(userName) || string.IsNullOrEmpty(password))
+        string name = userName.Trim();
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrEmpty(password))
         {
             return false;
         }
 
-        if (await database.Users.AnyAsync(user => user.UserName == userName, cancellationToken))
+        // 查重与落库用的是同一个登录名：先裁空白再查，否则 " admin" 会查不到 "admin"，
+        // 落库时却撞唯一索引。
+        if (await database.Users.AnyAsync(user => user.UserName == name, cancellationToken))
         {
             return false;
         }
 
         database.Users.Add(new UserAccount
         {
-            UserName = userName.Trim(),
-            DisplayName = string.IsNullOrWhiteSpace(displayName) ? userName.Trim() : displayName.Trim(),
+            UserName = name,
+            DisplayName = string.IsNullOrWhiteSpace(displayName) ? name : displayName.Trim(),
             PasswordHash = PasswordHasher.Hash(password),
             Role = role,
             CreatedAt = DateTimeOffset.UtcNow,
