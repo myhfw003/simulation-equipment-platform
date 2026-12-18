@@ -108,6 +108,8 @@ export type DeviceType = {
   type: string; displayName: string; category: string;
   // 设备档案：厂商与型号。空表示通用型设备。
   manufacturer: string; model: string;
+  // 短名：场景展开时用它派生组件 Id（th、th2、th3）。
+  shortName: string;
   ports: DevicePort[]; tags: DeviceTag[]; parameters: DeviceParameter[];
   // 校准入口：逐点位给出，设备库据此派生每台设备的个体偏差。
   calibrations: {
@@ -400,12 +402,16 @@ export function createApi(expire: () => void) {
         devices: scene.devices,
         startTime: scene.startTime,
         stepSeconds: scene.stepSeconds,
+        outdoor: scene.outdoor,
+        faults: scene.faults,
       }).then(json<Scene>),
     deleteScene: (id: number) => send('/scenes/' + id, 'DELETE'),
     instantiateScene: (id: number, name?: string, mode?: string, persist = true) =>
       send('/scenes/' + id + '/instances', 'POST', { name, mode, persist }).then(json<SceneInstance>),
     // 过程底座的参数元数据：参数表单照它生成，不在前端硬编码一份。
     processType: (type: string) => send('/process-types/' + encodeURIComponent(type)).then(json<ProcessType>),
+    // 可用的过程底座类型清单。
+    processTypes: () => send('/scenes/process-types').then(json<string[]>),
     sceneInstances: () => send('/scene-instances').then(json<SceneInstance[]>),
     // 共享实例：生成邀请码、凭码加入、看参与者。
     inviteSceneInstance: (id: number) =>

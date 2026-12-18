@@ -1,113 +1,87 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../app/auth';
-import { Loading, useAction, useLoad } from '../../components/common/feedback';
-import type { DeviceType, Scene, SceneDeviceItem } from '../../lib/api';
+import { useAction, useLoad } from '../../components/common/feedback';
+import type { DeviceType, Scene } from '../../lib/api';
 import { JoinPanel } from './SharePanel';
 
-/** 清单里的一行：一种设备，有几台，从哪儿来。 */
-interface Draft {
-  type: string;
-  count: number;
-  source: string;
-}
+const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
-const SOURCE_LABEL: Record<string, string> = {
-  Generated: '现场生成',
-  Stock: '取自库存',
-};
-
-/** 设备清单的可编辑表格。加行、改数量、删行。 */
-function ManifestEditor({ types, draft, onChange }: {
-  types: DeviceType[];
-  draft: Draft[];
-  onChange: (next: Draft[]) => void;
-}) {
-  function update(index: number, patch: Partial<Draft>) {
-    onChange(draft.map((item, position) => position === index ? { ...item, ...patch } : item));
+/** 室外条件的简短描述。 */
+function outdoorText(scene: Scene) {
+  const outdoor = scene.outdoor;
+  if (!outdoor) return '室外条件未设置';
+  if (outdoor.mode === 'diurnal') {
+    return `室外日变化 · ${outdoor.humidity}%RH · ${outdoor.co2} ppm`;
   }
-
-  return <div className="stack">
-    {draft.map((item, index) =>
-      <div className="row" key={index}>
-        <select value={item.type} aria-label="设备类型"
-          onChange={event => update(index, { type: event.target.value })}>
-          <option value="">选择设备类型…</option>
-          {types.map(type =>
-            <option key={type.type} value={type.type}>
-              {type.displayName}{type.model ? `（${type.model}）` : ''}
-            </option>)}
-        </select>
-        <label className="mapping">数量
-          <input type="number" min={1} max={200} value={item.count}
-            aria-label="数量"
-            onChange={event => update(index, { count: Number(event.target.value) })} />
-        </label>
-        <select value={item.source} aria-label="设备来源"
-          onChange={event => update(index, { source: event.target.value })}>
-          <option value="Generated">现场生成</option>
-          <option value="Stock">取自库存</option>
-        </select>
-        <button className="plain" onClick={() => onChange(draft.filter((_, position) => position !== index))}>
-          去掉这一种
-        </button>
-      </div>)}
-    <div className="buttons">
-      <button onClick={() => onChange([...draft, { type: '', count: 1, source: 'Generated' }])}>加一种设备</button>
-      {draft.length === 0 && <small className="muted">场景里至少要有一种设备。</small>}
-    </div>
-  </div>;
+  return `室外恒定 ${outdoor.temperature}℃ · ${outdoor.light} lux · ${outdoor.humidity}%RH`;
 }
 
-/** 场景卡片：清单摘要与「开一个实例」。 */
-function SceneCard({ scene, types, mine, onOpen, onEdit, onRemove }: {
+/** 场景卡片：清单摘要、室外条件与故障条数。 */
+function SceneCard({ scene, types, mine, onOpen, onRemove }: {
   scene: Scene;
   types: DeviceType[];
   mine: boolean;
   onOpen: (scene: Scene, mode: string) => void;
-  onEdit: (scene: Scene) => void;
   onRemove: (scene: Scene) => void;
 }) {
   const [mode, setMode] = useState('Independent');
-  const name = (type: string) => types.find(item => item.type === type)?.displayName ?? type;
   const total = scene.devices.reduce((sum, item) => sum + item.count, 0);
+  const named = scene.devices.reduce(
+    (sum, item) => sum + (item.displayNames ?? []).filter(name => name && name.trim()).length, 0);
 
-  return <article className="panel">
-    <div className="sectionTitle">
-      <h2>{scene.name}</h2>
-      <span className="muted">{total} 台设备</span>
+  return <article className="scene-card">
+    <div className="scene-card-head">
+      <div className="scene-card-title">
+        <h3>{scene.name}</h3>
+        <div className="badges">
+          {scene.isPublic
+            ? <span className="badge signal">公开</span>
+            : <span className="badge muted">私有</span>}
+          {scene.faults?.length
+            ? <span className="badge warn">{scene.faults.length} 条故障</span>
+            : null}
+        </div>
+      </div>
     </div>
-    <div className="meta">
-      {scene.isPublic
-        ? <span className="version">场景库公开</span>
-        : <span className="muted">私有</span>}
-      {!mine && <small>作者 {scene.ownerId}</small>}
-    </div>
-    {scene.description && <p className="muted">{scene.description}</p>}
-    <ul className="plainList">
+    <p className="scene-desc">{scene.description || '（没有填写说明）'}</p>
+    <div className="chips">
       {scene.devices.map(item =>
-        <li key={item.type}>
-          <strong>{name(item.type)}</strong>
-          <span className="muted">× {item.count}</span>
-          <small className="muted">{SOURCE_LABEL[item.source ?? 'Generated'] ?? item.source}</small>
-        </li>)}
-    </ul>
-    <div className="buttons">
-      <select value={mode} aria-label="使用方式" onChange={event => setMode(event.target.value)}>
-        <option value="Independent">独立副本（各开各的，互不干扰）</option>
-        <option value="Shared">共享一份（多人连同一套）</option>
-      </select>
-      <button className="primary" onClick={() => onOpen(scene, mode)}>开一个实例</button>
-      {mine && <>
-        <button className="plain" onClick={() => onEdit(scene)}>修改</button>
-        <button className="plain" onClick={() => onRemove(scene)}>删除</button>
-      </>}
+        <span className="chip" key={item.type}>
+          <b>{types.find(type => type.type === item.type)?.displayName ?? item.type}</b>
+          ×{item.count}
+          {item.source === 'Stock' && <em>库存</em>}
+        </span>)}
+    </div>
+    <div className="scene-state ok">
+      <span className="mono">{total}</span> 台设备
+      {named > 0 && <> · <span className="mono">{named}</span> 台有位置标签</>}
+      · <span className="mono">{scene.faults?.length ?? 0}</span> 条剧本故障
+      <div style={{ marginTop: 4 }}>{outdoorText(scene)}</div>
+    </div>
+    <div className="scene-foot">
+      <div className="scene-author">
+        <span className="sub">{mine ? '我创建的' : scene.ownerId}</span>
+        <time className="sub" dateTime={scene.updatedAt}>{time.format(new Date(scene.updatedAt))}</time>
+      </div>
+      <div className="scene-actions">
+        <select className="select" aria-label="使用方式" value={mode}
+          onChange={event => setMode(event.target.value)}>
+          <option value="Independent">独立副本</option>
+          <option value="Shared">共享一份</option>
+        </select>
+        <button className="btn primary sm" onClick={() => onOpen(scene, mode)}>开实例</button>
+        {mine && <>
+          <Link className="btn ghost sm" to={`/scenes/${scene.id}/edit`}>编辑</Link>
+          <button className="btn ghost sm danger-text" onClick={() => onRemove(scene)}>删除</button>
+        </>}
+      </div>
     </div>
   </article>;
 }
 
 /**
- * 场景：过程底座加若干种设备，各有不同数量。
+ * 场景库：过程底座加若干种设备，各有不同数量。
  *
  * 场景本身是清单，不含具体设备。开实例时按清单生成设备，每台有自己的序列号与校准偏差，
  * 再按端子表接到过程对象上，自动排好寄存器地址。
@@ -118,51 +92,11 @@ export function ScenesPage() {
   const scenes = useLoad(api.scenes);
   const types = useLoad(api.deviceTypes);
   const action = useAction();
-
-  // 编辑中的场景：0 表示新建，其余是场景 Id。
-  const [editingId, setEditingId] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const [isPublic, setIsPublic] = useState(false);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [draft, setDraft] = useState<Draft[]>([]);
   const [notice, setNotice] = useState('');
 
   const catalog = types.data ?? [];
   const mine = (scenes.data ?? []).filter(scene => scene.ownerId === user?.userName);
   const others = (scenes.data ?? []).filter(scene => scene.ownerId !== user?.userName);
-
-  function startNew() {
-    setEditingId(0);
-    setEditing(true);
-    setName('');
-    setDescription('');
-    setIsPublic(false);
-    setDraft([{ type: '', count: 1, source: 'Generated' }]);
-  }
-
-  function startEdit(scene: Scene) {
-    setEditingId(scene.id);
-    setEditing(true);
-    setName(scene.name);
-    setDescription(scene.description);
-    setIsPublic(scene.isPublic);
-    setDraft(scene.devices.map(item => ({
-      type: item.type, count: item.count, source: item.source ?? 'Generated',
-    })));
-  }
-
-  async function save() {
-    if (!name.trim()) throw new Error('场景要有名字。');
-    const devices: SceneDeviceItem[] = draft
-      .filter(item => item.type && item.count > 0)
-      .map(item => ({ type: item.type, count: item.count, source: item.source ?? 'Generated' }));
-    if (!devices.length) throw new Error('场景里至少要有一种设备。');
-    await api.saveScene({ name, description, devices, isPublic }, editingId || undefined);
-    setEditing(false);
-    setNotice('场景已保存。开一个实例就能连上去。');
-    scenes.reload();
-  }
 
   async function open(scene: Scene, mode: string) {
     const instance = await api.instantiateScene(scene.id, undefined, mode);
@@ -178,68 +112,45 @@ export function ScenesPage() {
 
   return <section>
     <div className="sectionTitle">
-      <h1>场景</h1>
+      <h1>场景库</h1>
       <div className="buttons">
         <button className="plain" onClick={() => { scenes.reload(); types.reload(); }}>刷新</button>
-        <button className="primary" onClick={startNew}>新建场景</button>
+        <Link className="buttonLink primary" to="/scenes/new">新建场景</Link>
       </div>
     </div>
     <p className="muted">
-      一个场景就是「过程底座 + 若干种设备，各有不同数量」。场景本身不含具体设备：
-      开实例时按清单生成，每台设备有自己的序列号与校准偏差，接线与寄存器地址自动排好。
+      一个场景就是「过程底座 + 室外条件 + 若干种设备，各有不同数量」。
+      场景本身不含具体设备：开实例时按清单生成，每台设备有自己的序列号与校准偏差，接线与寄存器地址自动排好。
     </p>
     {action.error && <p role="alert">{action.error}</p>}
     {notice && <p className="success">{notice}</p>}
 
-    {editing && <div className="panel">
-      <h2>{editingId ? '修改场景' : '新建场景'}</h2>
-      <div className="stack">
-        <label>场景名称
-          <input value={name} onChange={event => setName(event.target.value)} />
-        </label>
-        <label>用途说明
-          <input value={description} onChange={event => setDescription(event.target.value)} />
-        </label>
-        <label className="inline">
-          <input type="checkbox" checked={isPublic}
-            onChange={event => setIsPublic(event.target.checked)} />
-          公开到场景库（人人可展开，只有你能改）
-        </label>
-        <div>
-          <h3>设备清单</h3>
-          <ManifestEditor types={catalog} draft={draft} onChange={setDraft} />
-        </div>
-        <div className="buttons">
-          <button className="primary" disabled={action.pending}
-            onClick={() => void action.run(save)}>保存</button>
-          <button onClick={() => setEditing(false)}>取消</button>
-        </div>
-      </div>
-    </div>}
-
     <JoinPanel />
 
-    {!scenes.data ? <Loading {...scenes} /> : scenes.data.length === 0
+    {!scenes.data ? <p className="muted">正在加载场景…</p> : scenes.data.length === 0
       ? <p className="empty">还没有场景。先建一个：选几种设备、各要几台。</p>
-      : <div className="stack">
-        {mine.length > 0 && <>
-          <h2 className="groupTitle">我的场景</h2>
-          <div className="cards">
-            {mine.map(scene =>
-              <SceneCard key={scene.id} scene={scene} types={catalog} mine
-                onOpen={(target, mode) => void action.run(() => open(target, mode))}
-                onEdit={startEdit}
-                onRemove={target => void action.run(() => remove(target))} />)}
-          </div>
-        </>}
+      : <div className="od-stack" style={{ '--od-gap': '22px' } as React.CSSProperties}>
         {others.length > 0 && <>
-          <h2 className="groupTitle">场景库</h2>
-          <p className="muted">别人公开的场景：可以直接开实例，不能改。</p>
-          <div className="cards">
+          <div className="section-head">
+            <h2 className="section-title">公开场景</h2>
+            <span className="section-sub">所有登录用户可见，可用来开实例</span>
+          </div>
+          <div className="scene-grid">
             {others.map(scene =>
               <SceneCard key={scene.id} scene={scene} types={catalog} mine={false}
                 onOpen={(target, mode) => void action.run(() => open(target, mode))}
-                onEdit={startEdit}
+                onRemove={target => void action.run(() => remove(target))} />)}
+          </div>
+        </>}
+        {mine.length > 0 && <>
+          <div className="section-head">
+            <h2 className="section-title">我的场景</h2>
+            <span className="section-sub">你创建的场景，可编辑与删除</span>
+          </div>
+          <div className="scene-grid">
+            {mine.map(scene =>
+              <SceneCard key={scene.id} scene={scene} types={catalog} mine
+                onOpen={(target, mode) => void action.run(() => open(target, mode))}
                 onRemove={target => void action.run(() => remove(target))} />)}
           </div>
         </>}

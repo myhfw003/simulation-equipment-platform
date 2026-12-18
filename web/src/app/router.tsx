@@ -12,6 +12,7 @@ import { DevicesPage } from '../features/devices/DevicesPage';
 import { DeviceLibraryPage } from '../features/devices/DeviceLibraryPage';
 import { MyDevicesPage } from '../features/devices/MyDevicesPage';
 import { ScenesPage } from '../features/scenes/ScenesPage';
+import { SceneEditorRoute } from '../features/scenes/SceneEditor';
 import { UsersPage } from '../features/admin/UsersPage';
 import { AuditPage } from '../features/admin/AuditPage';
 
@@ -40,6 +41,8 @@ export const router = createBrowserRouter([
       { path: '/devices', element: <DevicesPage /> },
       { path: '/device-library', element: <DeviceLibraryPage /> },
       { path: '/scenes', element: <ScenesPage /> },
+      { path: '/scenes/new', element: <SceneEditorRoute /> },
+      { path: '/scenes/:id/edit', element: <SceneEditorRoute /> },
       { path: '/my-devices', element: <MyDevicesPage /> },
       { path: '/users', element: <UsersPage /> },
       { path: '/audit', element: <AuditPage /> },
