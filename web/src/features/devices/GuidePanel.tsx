@@ -2,11 +2,13 @@ import type { ConnectionGuide, GuideGroup } from '../../lib/api';
 
 /** 一行说明有哪些站号：自己的可写，共享的只读。 */
 export function GuideStations({ groups }: { groups: GuideGroup[] }) {
-  if (!groups.length) return <p className="muted">这个实例还没有分配设备组。</p>;
-  return <p className="meta">
+  if (!groups.length) return <p className="sub">这个实例还没有分配设备组。</p>;
+  return <div className="chips">
     {groups.map(group =>
-      <span key={group.unitId}>站号 {group.unitId}（{group.writable ? '可写' : '只读'}）</span>)}
-  </p>;
+      <span key={group.unitId} className={'badge ' + (group.writable ? 'ok' : 'muted')}>
+        站号 {group.unitId} · {group.writable ? '可写' : '只读'}
+      </span>)}
+  </div>;
 }
 
 /**
@@ -15,30 +17,50 @@ export function GuideStations({ groups }: { groups: GuideGroup[] }) {
  * 「我的设备」页和运行实例页共用这一块，学生在哪一页打开都能看到同一份。
  */
 export function GuidePanel({ guide }: { guide: ConnectionGuide }) {
-  return <div className="panel">
-    <h2>连接指南</h2>
-    <div className="endpoint">
-      <span className="muted">Modbus TCP 服务器</span>
-      <code>{guide.host}:{guide.port}</code>
+  return <section className="panel">
+    <div className="panel-head"><h3 className="panel-title">连接指南</h3></div>
+    <div className="panel-body">
+      <div className="creds">
+        <div className="cred">
+          <div className="cred-k"><span>Modbus TCP 服务器</span><em>按点表寻址</em></div>
+          <div className="cred-v"><span className="secret">{guide.host}:{guide.port}</span></div>
+        </div>
+        {guide.groups.map(group => <div className="cred" key={group.unitId}>
+          <div className="cred-k">
+            <span>站号 {group.unitId}</span>
+            <em>{group.writable ? '可写' : '只读'}</em>
+          </div>
+          <div className="cred-v">
+            <span className="sub">
+              {group.devices.map(device => device.serialNumber).join('、') || '—'}
+            </span>
+          </div>
+        </div>)}
+      </div>
+
+      <div className="table-wrap">
+        <table className="data">
+          <thead><tr><th>站号</th><th>设备</th><th>读写</th></tr></thead>
+          <tbody>
+            {guide.groups.map(group => <tr key={group.unitId}>
+              <td className="mono">{group.unitId}</td>
+              <td>{group.devices.map(device => device.serialNumber).join('、') || '—'}</td>
+              <td>{group.writable ? '可写' : '只读'}</td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="od-stack" style={{ '--od-gap': '14px', marginTop: 14 } as React.CSSProperties}>
+        <div>
+          <div className="code-head"><span className="label">Python 客户端示例</span></div>
+          <pre className="code"><code>{guide.python}</code></pre>
+        </div>
+        <div>
+          <div className="code-head"><span className="label">C# 客户端示例</span></div>
+          <pre className="code"><code>{guide.cSharp}</code></pre>
+        </div>
+      </div>
     </div>
-    <GuideStations groups={guide.groups} />
-    <table className="tags">
-      <thead><tr><th>站号</th><th>设备</th><th>读写</th></tr></thead>
-      <tbody>
-        {guide.groups.map(group => <tr key={group.unitId}>
-          <td className="mono">{group.unitId}</td>
-          <td>{group.devices.map(device => device.serialNumber).join('、') || '—'}</td>
-          <td>{group.writable ? '可写' : '只读'}</td>
-        </tr>)}
-      </tbody>
-    </table>
-    <details className="guide">
-      <summary>C# 客户端示例</summary>
-      <pre><code>{guide.cSharp}</code></pre>
-    </details>
-    <details className="guide">
-      <summary>Python 客户端示例</summary>
-      <pre><code>{guide.python}</code></pre>
-    </details>
-  </div>;
+  </section>;
 }

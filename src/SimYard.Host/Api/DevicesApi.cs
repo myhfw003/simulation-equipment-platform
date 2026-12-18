@@ -333,6 +333,7 @@ public static class DevicesApi
     private static async Task<IResult> AddToPoolAsync(
         HttpContext context,
         DeviceRepository repository,
+        DeviceAssignmentRepository assignments,
         AuditService audit,
         CancellationToken cancellationToken)
     {
@@ -351,6 +352,19 @@ public static class DevicesApi
         if (request is null || request.InstanceIds.Count == 0)
         {
             return Results.BadRequest("请提供至少一台设备。");
+        }
+
+        // 指派与共享池互斥：同一台设备不能既分给某个学生、又对所有人开放。
+        // 反过来（指派时把设备从池里取出来）本来就拦得住，这里补上另一半。
+        IReadOnlyList<DeviceAssignmentRow> held = await assignments.ListForInstancesAsync(
+            request.InstanceIds, cancellationToken);
+        if (held.Count > 0)
+        {
+            string who = string.Join('、', held
+                .Select(row => row.AssigneeUserName)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(name => name, StringComparer.Ordinal));
+            return Results.BadRequest($"其中 {held.Count} 台已经指派给 {who}，先取消指派再放进共享池。");
         }
 
         int count = await repository.SetPoolStateAsync(request.InstanceIds, true, cancellationToken);

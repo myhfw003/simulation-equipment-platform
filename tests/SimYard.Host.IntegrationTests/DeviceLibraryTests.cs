@@ -92,6 +92,48 @@ public sealed class DeviceLibraryTests : IClassFixture<TestHostFactory>
         Assert.Equal(before, await DeviceCountAsync(teacher));
     }
 
+    [Fact]
+    public async Task 已指派的设备不能再放进共享池_两者互斥()
+    {
+        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        string studentName = await _factory.ImportStudentAsync("抢设备的同学");
+
+        using HttpResponseMessage batch = await teacher.PostAsJsonAsync(
+            "/api/devices/batch",
+            new DeviceBatchRequest("互斥用设备", [new DeviceBatchItemDto("TempHumiditySensor", 1)]));
+        List<DeviceSummary>? devices = await batch.Content.ReadFromJsonAsync<List<DeviceSummary>>();
+        Assert.NotNull(devices);
+        DeviceSummary device = Assert.Single(devices);
+
+        // 先指派给学生。
+        using HttpResponseMessage assign = await teacher.PostAsJsonAsync(
+            "/api/devices/assign", new DeviceAssignRequest(studentName, [device.Id]));
+        Assert.Equal(HttpStatusCode.OK, assign.StatusCode);
+
+        // 再放进共享池：不行。同一台设备不能既分给某个学生、又对所有人开放。
+        using HttpResponseMessage pool = await teacher.PostAsJsonAsync(
+            "/api/devices/pool", new DevicePoolRequest([device.Id]));
+        Assert.Equal(HttpStatusCode.BadRequest, pool.StatusCode);
+        Assert.Contains(studentName, await pool.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // 设备确实没进池子。
+        List<DeviceSummary>? pooled = await teacher.GetFromJsonAsync<List<DeviceSummary>>("/api/devices/pool");
+        Assert.NotNull(pooled);
+        Assert.DoesNotContain(pooled, item => item.Id == device.Id);
+
+        // 取消指派之后就能进了。
+        using HttpRequestMessage request = new(HttpMethod.Delete, "/api/devices/assign")
+        {
+            Content = JsonContent.Create(new DeviceAssignRequest(string.Empty, [device.Id])),
+        };
+        using HttpResponseMessage unassign = await teacher.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, unassign.StatusCode);
+
+        using HttpResponseMessage retry = await teacher.PostAsJsonAsync(
+            "/api/devices/pool", new DevicePoolRequest([device.Id]));
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+    }
+
     private static async Task<int> DeviceCountAsync(HttpClient client)
     {
         using HttpResponseMessage response = await client.GetAsync("/api/devices?take=500");

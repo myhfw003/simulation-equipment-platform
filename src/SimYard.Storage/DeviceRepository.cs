@@ -502,6 +502,22 @@ public sealed class DeviceAssignmentRepository(AppDbContext database)
         return rows.Count;
     }
 
+    /// <summary>列出这些设备上的指派关系。用来拦住「已指派的设备又进共享池」。</summary>
+    public async Task<IReadOnlyList<DeviceAssignmentRow>> ListForInstancesAsync(
+        IReadOnlyCollection<int> instanceIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (instanceIds.Count == 0)
+        {
+            return [];
+        }
+
+        return await database.DeviceAssignments
+            .AsNoTracking()
+            .Where(item => instanceIds.Contains(item.InstanceId))
+            .ToListAsync(cancellationToken);
+    }
+
     /// <summary>列出某个学生被指派的设备。</summary>
     public async Task<IReadOnlyList<DeviceInstanceRow>> ListAssignedAsync(
         string assigneeUserName,
