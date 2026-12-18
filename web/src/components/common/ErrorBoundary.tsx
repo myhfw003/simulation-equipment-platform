@@ -18,16 +18,18 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     const error = this.state.error;
     if (!error) return this.props.children;
-    return <main className="frame work">
-      <div className="panel">
-        <h1>页面出错了</h1>
-        <p role="alert">{error.message}</p>
-        <p className="muted">可以刷新重试；如果反复出现，请把这段提示发给管理员。</p>
-        <div className="buttons">
-          <button onClick={() => this.setState({ error: null })}>重试</button>
-          <button onClick={() => location.reload()}>刷新页面</button>
+    return <main className="view" style={{ paddingTop: 40 }}>
+      <section className="panel">
+        <div className="panel-body">
+          <h2 className="page-title">页面出错了</h2>
+          <p className="err-text" role="alert">{error.message}</p>
+          <p className="page-sub">可以刷新重试；如果反复出现，请把这段提示发给管理员。</p>
+          <div className="row-actions" style={{ marginTop: 12 }}>
+            <button className="btn ghost" onClick={() => this.setState({ error: null })}>重试</button>
+            <button className="btn ghost" onClick={() => location.reload()}>刷新页面</button>
+          </div>
         </div>
-      </div>
+      </section>
     </main>;
   }
 }

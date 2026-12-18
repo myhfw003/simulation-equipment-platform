@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../../app/auth';
-import { Brand } from '../../components/common/feedback';
+import { Icon } from '../../components/common/Icon';
 import { redeemConnectionToken, type ConnectionGrant } from '../../lib/api';
 
 /**
@@ -36,65 +36,86 @@ export function RedeemPage() {
     }
   }
 
-  return <>
-    <header>
-      <div className="frame bar">
-        <Brand />
-        {user && <nav className="menu" aria-label="主导航">
-          <Link className="menuItem" to="/">返回工作台</Link>
-        </nav>}
+  return <main className="login-screen" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+    <section className="login-card" style={{ maxWidth: 980, margin: '0 auto', borderRight: 'none' }}>
+      <div className="login-brand">
+        <span className="brand-mark lg"><Icon name="plug" /></span>
+        <div>
+          <div className="brand-name">接入设备</div>
+          <div className="brand-sub">凭连接令牌换准入</div>
+        </div>
+        {user && <Link className="btn ghost sm" to="/" style={{ marginLeft: 'auto' }}>
+          <Icon name="left" /><span>返回工作台</span>
+        </Link>}
       </div>
-    </header>
-    <main className="frame work">
-      <div className="intro">
-        <h1>接入设备</h1>
-        <p className="muted">
-          填一次连接令牌，服务端就记住这台机器：这台机器之后可以直接连这台设备，
-          用什么 Modbus 工具都行。要在将来运行程序的那台机器上填，换了机器得再填一次。
-        </p>
-      </div>
-      <form className="panel" onSubmit={submit}>
-        <label>连接令牌
-          <input value={token} aria-label="连接令牌" placeholder="例如 7KQF3M2X9W4TB6YD"
-            autoCapitalize="characters" autoComplete="off"
+
+      <p className="login-tag">
+        填一次连接令牌，服务端就记住这台机器：这台机器之后可以直接连这台设备，
+        用什么 Modbus 工具都行。要在将来运行程序的那台机器上填，换了机器得再填一次。
+      </p>
+
+      <form className="login-form" onSubmit={submit}>
+        <label className="field">
+          <span className="label">连接令牌</span>
+          <input className="input mono" value={token} aria-label="连接令牌"
+            placeholder="例如 7KQF3M2X9W4TB6YD" autoCapitalize="characters" autoComplete="off"
             onChange={event => setToken(event.target.value)} />
         </label>
-        <div className="buttons">
-          <button className="primary" disabled={pending}>{pending ? '兑换中…' : '兑换并接入'}</button>
-        </div>
-        {error && <p role="alert">{error}</p>}
+        {error && <div className="err-text" role="alert">{error}</div>}
+        <button className="btn primary lg wide" type="submit" disabled={pending}>
+          {pending ? '兑换中…' : '兑换并接入'}
+        </button>
       </form>
-      {grant && <div className="panel">
-        <h2>{grant.name}</h2>
-        <div className="endpoint">
-          <span className="muted">Modbus TCP 服务器</span>
-          <code>{grant.host}:{grant.port}</code>
+
+      {grant && <>
+        <div className="creds" style={{ marginTop: 18 }}>
+          <div className="cred">
+            <div className="cred-k"><span>Modbus TCP 服务器</span><em>站号 1 起，按点表寻址</em></div>
+            <div className="cred-v"><span className="secret">{grant.host}:{grant.port}</span></div>
+          </div>
+          {grant.groups.map(group => <div className="cred" key={group.unitId}>
+            <div className="cred-k">
+              <span>站号 {group.unitId}</span>
+              <em>{group.writable ? '可写' : '只读'}</em>
+            </div>
+            <div className="cred-v">
+              <span className="sub">{group.points.length} 个点位</span>
+            </div>
+          </div>)}
         </div>
-        <p className="meta">
-          {grant.groups.map(group =>
-            <span key={group.unitId}>站号 {group.unitId}（{group.writable ? '可写' : '只读'}）</span>)}
-        </p>
-        <table className="tags">
-          <thead><tr><th>站号</th><th>点位</th><th>地址</th><th>读写</th></tr></thead>
-          <tbody>
-            {grant.groups.flatMap(group => group.points.map(point =>
-              <tr key={group.unitId + ':' + point.componentId + ':' + point.tagName}>
-                <td className="mono">{point.unitId}</td>
-                <td>{point.displayName}</td>
-                <td className="mono">{point.area} {point.displayAddress}</td>
-                <td>{point.access === 'Write' ? '只写' : point.access === 'Read' ? '只读' : '读写'}</td>
-              </tr>))}
-          </tbody>
-        </table>
-        <details className="guide">
-          <summary>Python 客户端示例</summary>
-          <pre><code>{grant.python}</code></pre>
-        </details>
-        <details className="guide">
-          <summary>C# 客户端示例</summary>
-          <pre><code>{grant.cSharp}</code></pre>
-        </details>
-      </div>}
-    </main>
-  </>;
+
+        <section className="panel" style={{ marginTop: 16 }}>
+          <div className="panel-head"><h3 className="panel-title">点表</h3></div>
+          <div className="table-wrap">
+            <table className="data">
+              <thead><tr>
+                <th>站号</th><th>设备</th><th>点位</th><th>地址</th><th>读写</th>
+              </tr></thead>
+              <tbody>
+                {grant.groups.flatMap(group => group.points.map(point =>
+                  <tr key={group.unitId + ':' + point.componentId + ':' + point.tagName}>
+                    <td className="mono">{point.unitId}</td>
+                    <td className="mono">{point.componentId}</td>
+                    <td>{point.displayName}</td>
+                    <td className="mono">{point.area} {point.displayAddress}</td>
+                    <td>{point.access === 'Write' ? '只写' : point.access === 'Read' ? '只读' : '读写'}</td>
+                  </tr>))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <div className="od-stack" style={{ '--od-gap': '14px', marginTop: 16 } as React.CSSProperties}>
+          <div>
+            <div className="code-head"><span className="label">Python 客户端示例</span></div>
+            <pre className="code"><code>{grant.python}</code></pre>
+          </div>
+          <div>
+            <div className="code-head"><span className="label">C# 客户端示例</span></div>
+            <pre className="code"><code>{grant.cSharp}</code></pre>
+          </div>
+        </div>
+      </>}
+    </section>
+  </main>;
 }

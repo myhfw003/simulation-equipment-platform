@@ -1,26 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/auth';
-import { Brand } from '../../components/common/feedback';
+import { Icon } from '../../components/common/Icon';
 
-function Greenhouse() {
-  return <svg className="plan" viewBox="0 0 460 225" fill="none" aria-hidden="true">
-    <g stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
-      <path opacity=".3" d="M16 194h428M16 99h428M28 22v186M432 22v186" strokeDasharray="4 5"/>
-      <path d="M45 194V98l91-60 92 60 92-60 92 60v96H45ZM228 98v96M45 98h367M136 38v60M320 38v60"/>
-      <path d="M60 181h152m31 0h154M91 98v30m90-30v30m169-30v30" />
-      {[91,181,350].map(x => <g key={x} transform={'translate(' + x + ' 132)'}>
-        <circle r="5" fill="currentColor"/><circle r="11" opacity=".35"/>
-      </g>)}
-      {[74,119,164,318,363].map(x => <path key={x} transform={'translate(' + x + ' 181)'}
-        d="M0 0v-14Q-14-13-14-25Q-1-25 0-14Q1-25 14-25Q14-13 0-14"/> )}
-      <circle cx="274" cy="140" r="24"/>
-      {[0,90,180,270].map(a => <path key={a} transform={'rotate(' + a + ' 274 140)'}
-        d="M274 140q-17-17 0-17q11 0 0 17" />)}
-    </g>
-  </svg>;
-}
-
+/**
+ * 登录页。左右分栏：左边填账号，右边说明这平台是干什么的。
+ *
+ * 结构取自控制台原型的 .login-screen。演示账号那块去掉了：
+ * 真平台的初始口令由部署者在首次启动时设定，页面上没有可公开的演示口令。
+ */
 export function LoginPage() {
   const { user, signIn } = useAuth();
   const [params] = useSearchParams();
@@ -43,20 +31,55 @@ export function LoginPage() {
       .finally(() => setPending(false));
   }
 
-  return <main className="signIn">
-    <section className="blueprint">
-      <Brand />
-      <Greenhouse />
-      <h2>虚拟设备实验室</h2>
-      <p>Modbus TCP　/　MQTT</p>
+  return <main className="login-screen">
+    <section className="login-card">
+      <div className="login-brand">
+        <span className="brand-mark lg"><Icon name="layers" /></span>
+        <div>
+          <div className="brand-name">SimYard</div>
+          <div className="brand-sub">传感器虚拟仿真平台</div>
+        </div>
+      </div>
+      <p className="login-tag">
+        在浏览器里搭建仿真场景、开出虚拟设备实例，实时查看传感器读数与设备状态；
+        用你自己的程序通过 Modbus TCP / MQTT 连上来采集与控制。
+      </p>
+      <form className="login-form" onSubmit={submit} autoComplete="off" noValidate>
+        <label className="field">
+          <span className="label">用户名</span>
+          <input className="input" name="userName" type="text" placeholder="例如 stu_lin"
+            autoCapitalize="off" spellCheck={false} autoComplete="username" required />
+        </label>
+        <label className="field">
+          <span className="label">密码</span>
+          <input className="input" name="password" type="password" placeholder="请输入密码"
+            autoComplete="current-password" required />
+        </label>
+        {error && <div className="err-text" role="alert">{error}</div>}
+        <button className="btn primary lg wide" type="submit" disabled={pending}>
+          {pending ? '登录中…' : '登录控制台'}
+        </button>
+      </form>
+      <div className="demo-accounts">
+        <div className="demo-title">账号从哪来</div>
+        <div className="login-foot">
+          账号由管理员统一导入，不提供注册入口。首次部署生成的账号是
+          <span className="mono"> admin</span>，初始口令在服务第一次启动时由部署者设定；
+          其余账号由管理员在「账号管理」里新建或批量导入。账号问题请联系管理员。
+        </div>
+      </div>
     </section>
-    <form className="signForm" onSubmit={submit}>
-      <h1>登录工作台</h1>
-      <label>用户名<input name="userName" autoComplete="username" autoCapitalize="none" required /></label>
-      <label>密码<input name="password" type="password" autoComplete="current-password" required /></label>
-      {error && <p role="alert">{error}</p>}
-      <button className="primary" disabled={pending}>{pending ? '登录中…' : '登录'}</button>
-      <p className="muted">账号由管理员批量导入，没有自助注册。</p>
-    </form>
+    <aside className="login-side" aria-hidden="true">
+      <div className="side-grid" />
+      <div className="side-copy">
+        <div className="side-kicker mono">PROCESS SIMULATION · MODBUS TCP · MQTT</div>
+        <div className="side-title">建场景，开实例，<br />用自己的程序连上来。</div>
+        <div className="side-rows">
+          <div><b className="mono">0.1 s</b><span>过程模型步长 · 场景可调</span></div>
+          <div><b className="mono">1502–1699</b><span>每个实例独占一个 Modbus 端口</span></div>
+          <div><b className="mono">0.2 s</b><span>遥测最小间隔 · 变化触发</span></div>
+        </div>
+      </div>
+    </aside>
   </main>;
 }

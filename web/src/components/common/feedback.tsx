@@ -63,11 +63,3 @@ export function Loading({ error, reload }: { error?: string; reload: () => void 
 export function Version({ hash }: { hash: string }) {
   return <code className="version" title={hash}>版本 {hash.slice(0, 10)}</code>;
 }
-
-export function Brand() {
-  return <div className="brand">
-    <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <path d="M3 11 16 3l13 8v10l-13 8-13-8Z M3 11l13 8 13-8 M16 19v10 M10 7l13 8" />
-    </svg>SimYard
-  </div>;
-}
