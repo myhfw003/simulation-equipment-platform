@@ -97,6 +97,14 @@ export type ModbusPreview = {
   startAddress: number; quantity: number; tx: string; rx: string;
   words: number[]; values: ModbusPreviewValue[];
 };
+/** 历史一帧：某个仿真整秒时刻的点位值与质量，键为「组件.点位」。 */
+export type HistoryFrame = {
+  t: number; simTime: string; values: Record<string, number>; qualities: Record<string, string>;
+};
+/** 实例的点位历史：每仿真秒一帧，内存保留最近一段（刷新或重启后不保留）。 */
+export type RunHistory = {
+  runId: string; state: string; capacitySeconds: number; stepSeconds: number; frames: HistoryFrame[];
+};
 /** 协议调试：一台设备的 MQTT 主题与当前遥测载荷样例。 */
 export type MqttSample = {
   componentId: string; groupId: number; writable: boolean;
@@ -382,6 +390,8 @@ export function createApi(expire: () => void) {
         .then(json<{ runId: string; port: number; activated: boolean; allowedIp: string | null }>),
     stop: (id: string) => send(run(id) + '/stop', 'POST'),
     wiring: (id: string) => send(run(id) + '/wiring').then(json<Wiring>),
+    // 点位历史：每仿真整秒一帧，内存保留最近 30 分钟。只读。
+    history: (id: string) => send(run(id) + '/history').then(json<RunHistory>),
     // 协议调试：预览一帧读取（不改任何点位），与一台设备的 MQTT 遥测样例。
     previewModbusRead: (id: string, area: 'holding' | 'coil', startAddress: number, quantity: number) =>
       send(run(id) + '/debug/modbus-read', 'POST', { area, startAddress, quantity }).then(json<ModbusPreview>),

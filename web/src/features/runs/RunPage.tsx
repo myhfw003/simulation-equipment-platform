@@ -11,6 +11,7 @@ import { Tabs } from '../../components/common/ui';
 import { RunConsole } from './RunConsole';
 import { DevicesPanel, FaultsPanel } from './InstancePanels';
 import { ProtocolPanel } from './ProtocolPanel';
+import { ReplayPanel } from './ReplayPanel';
 
 function Endpoint({ host, port }: { host: string; port: number }) {
   const [status, setStatus] = useState('');
@@ -147,10 +148,11 @@ function RunAccess({ api, runId, data, heat, pending, confirm, onToggle, station
 }
 
 /** 实例页的标签。顺序按「先看什么后看什么」排。 */
-type DeskTab = 'console' | 'wiring' | 'access' | 'protocol' | 'devices' | 'faults' | 'share';
+type DeskTab = 'console' | 'replay' | 'wiring' | 'access' | 'protocol' | 'devices' | 'faults' | 'share';
 
 const DESK_TABS: { key: DeskTab; label: string }[] = [
   { key: 'console', label: '控制台' },
+  { key: 'replay', label: '状态重放' },
   { key: 'wiring', label: '连接与接线' },
   { key: 'access', label: '接入方式' },
   { key: 'protocol', label: '协议调试' },
@@ -219,6 +221,7 @@ export function InstanceDesk({ api, runId, back }: { api: Api; runId: string; ba
       <Tabs tabs={DESK_TABS} active={tab} onChange={setTab} />
       <div className="tab-body">
         {tab === 'console' && <RunConsole api={api} runId={runId} />}
+        {tab === 'replay' && <ReplayPanel api={api} runId={runId} />}
         {tab === 'wiring' && <>
           <RunAccess api={api} runId={runId} data={data} heat={false}
             pending={action.pending} confirm={confirm} onToggle={toggle}
