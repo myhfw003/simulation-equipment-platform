@@ -6,6 +6,8 @@ using SimYard.Host.Simulation;
 using SimYard.Host.Devices;
 using SimYard.Host.Scenes;
 using SimYard.Protocols.Abstractions;
+using SimYard.Protocols.ModbusTcp;
+using SimYard.Protocols.Mqtt;
 using SimYard.Storage;
 using SimYard.Scenes;
 
@@ -48,6 +50,9 @@ public static class RunsApi
         group.MapPost("/{runId}/write-enabled", SetWriteEnabled);
         // 设备档案：教师巡视时看得到每个点位背后是哪台设备。
         group.MapGet("/{runId}/devices", GetDevices);
+        // 协议调试：预览一帧 Modbus 读取，与 MQTT 遥测样例。
+        group.MapPost("/{runId}/debug/modbus-read", PreviewModbusRead);
+        group.MapGet("/{runId}/debug/mqtt-sample", GetMqttSample);
     }
 
     /// <summary>
@@ -856,6 +861,130 @@ public static class RunsApi
         return Results.Ok(new RunEndpointsDto(
             manager.ModbusPublicHost, info.Port, info.UnitId,
             manager.MqttPublicHost, info.MqttPort, info.MqttTopicPrefix));
+    }
+
+    /// <summary>
+    /// 协议调试：预览一帧 Modbus 读取。
+    /// </summary>
+    /// <remarks>
+    /// 不连网络、不改任何点位；活用从站的同一套编解码器把请求帧与响应帧拼出来，
+    /// 学生拿它对照自己程序发出的字节。
+    /// </remarks>
+    private static async Task<IResult> PreviewModbusRead(
+        string runId,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        ModbusPreviewRequest? request)
+    {
+        string? viewer = CurrentUserResolver.Resolve(context);
+        if (viewer is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (!await MayUseAsync(scenes, run, viewer))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.Area))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "请指定寄存器区（holding 或 coil）。");
+        }
+
+        RegisterArea area;
+        try
+        {
+            area = request.Area.Trim().ToLowerInvariant() switch
+            {
+                "holding" or "holdingregister" or "4x" or "03" or "3" => RegisterArea.HoldingRegister,
+                "coil" or "0x" or "01" or "1" => RegisterArea.Coil,
+                _ => throw new ArgumentException(null!),
+            };
+        }
+        catch (ArgumentException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "寄存器区只能是 holding（保持寄存器）或 coil（线圈）。");
+        }
+
+        ModbusPreviewResult result = ModbusPreview.Read(run.Context, area, request.StartAddress, request.Quantity);
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(new ModbusPreviewDto(
+            result.Ok,
+            result.Error,
+            result.FunctionCode,
+            result.UnitId,
+            result.StartAddress,
+            result.Quantity,
+            result.TransactionRequestHex,
+            result.TransactionResponseHex,
+            [.. result.Words.Select(word => (int)word)],
+            [.. result.Values.Select(value => new ModbusPreviewValueDto(
+                value.ComponentId,
+                value.TagName,
+                value.DisplayAddress,
+                value.DataType,
+                value.Unit,
+                value.RawValue,
+                value.Value,
+                value.WordCount,
+                value.ByteOrder))]));
+    }
+
+    /// <summary>
+    /// 协议调试：一台设备的 MQTT 主题与当前遥测载荷样例。
+    /// </summary>
+    private static async Task<IResult> GetMqttSample(
+        string runId,
+        string? device,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes)
+    {
+        string? viewer = CurrentUserResolver.Resolve(context);
+        if (viewer is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        RunInstance? run = manager.Find(runId);
+        if (run is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (!await MayUseAsync(scenes, run, viewer))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        if (string.IsNullOrWhiteSpace(device))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "请指定设备标识。");
+        }
+
+        MqttDeviceSample? sample = MqttTelemetrySample.Build(run.Context, device.Trim(), DateTimeOffset.UtcNow, run.Engine);
+        if (sample is null)
+        {
+            return Results.NotFound();
+        }
+
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(new MqttSampleDto(
+            sample.ComponentId,
+            sample.GroupId,
+            sample.Writable,
+            sample.TelemetryTopic,
+            sample.CommandTopic,
+            sample.StatusTopic,
+            sample.Payload));
     }
 
     private static async Task<IResult> GetWiring(

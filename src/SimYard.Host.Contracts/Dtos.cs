@@ -730,3 +730,70 @@ public sealed record GuidePoint(
     double Offset,
     bool Writable,
     int UnitId);
+
+/// <summary>预览一次 Modbus 读取的请求。</summary>
+/// <param name="Area">寄存器区：holding 或 coil。</param>
+/// <param name="StartAddress">起始地址（协议里的 0 基地址）。</param>
+/// <param name="Quantity">数量。</param>
+public sealed record ModbusPreviewRequest(string Area, int StartAddress, int Quantity);
+
+/// <summary>预览里解码出来的一行。</summary>
+/// <param name="ComponentId">组件 Id。</param>
+/// <param name="TagName">点位名。</param>
+/// <param name="DisplayAddress">该点位的显示地址。</param>
+/// <param name="DataType">协议上的数据类型。</param>
+/// <param name="Unit">工程单位。</param>
+/// <param name="RawValue">原始值（未乘倍率）。</param>
+/// <param name="Value">工程值。</param>
+/// <param name="WordCount">占用的字数。</param>
+/// <param name="ByteOrder">字节序。</param>
+public sealed record ModbusPreviewValueDto(
+    string ComponentId,
+    string TagName,
+    int DisplayAddress,
+    string DataType,
+    string Unit,
+    double RawValue,
+    double Value,
+    int WordCount,
+    string ByteOrder);
+
+/// <summary>预览一次 Modbus 读取的响应。</summary>
+/// <param name="Ok">这一帧能不能读到。</param>
+/// <param name="Error">读不到时的原因。</param>
+/// <param name="FunctionCode">功能码：03 读保持寄存器，01 读线圈。</param>
+/// <param name="UnitId">站号。</param>
+/// <param name="StartAddress">起始地址（0 基）。</param>
+/// <param name="Quantity">数量。</param>
+/// <param name="Tx">请求帧的十六进制（含 MBAP 头）。</param>
+/// <param name="Rx">响应帧的十六进制（含 MBAP 头）。</param>
+/// <param name="Words">读到的原始字。</param>
+/// <param name="Values">解码出来的点位值。</param>
+public sealed record ModbusPreviewDto(
+    bool Ok,
+    string? Error,
+    int FunctionCode,
+    int UnitId,
+    int StartAddress,
+    int Quantity,
+    string Tx,
+    string Rx,
+    IReadOnlyList<int> Words,
+    IReadOnlyList<ModbusPreviewValueDto> Values);
+
+/// <summary>一台设备的 MQTT 主题与当前载荷样例。</summary>
+/// <param name="ComponentId">组件 Id。</param>
+/// <param name="GroupId">设备组（站号）。</param>
+/// <param name="Writable">是否接受命令。</param>
+/// <param name="TelemetryTopic">遥测主题。</param>
+/// <param name="CommandTopic">命令主题。只写设备没有命令主题时为 null。</param>
+/// <param name="StatusTopic">状态主题。</param>
+/// <param name="Payload">遥测载荷样例。</param>
+public sealed record MqttSampleDto(
+    string ComponentId,
+    int GroupId,
+    bool Writable,
+    string TelemetryTopic,
+    string? CommandTopic,
+    string StatusTopic,
+    string Payload);
