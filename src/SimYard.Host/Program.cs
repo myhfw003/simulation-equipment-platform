@@ -184,17 +184,6 @@ await using (var scope = app.Services.CreateAsyncScope())
     await database.Database.MigrateAsync();
 
     await AdminBootstrap.InitializeAsync(scope.ServiceProvider, builder.Configuration, app.Environment);
-
-    // 设备改名后把存量模板与课次快照里的旧类型名改过来：旧名不再注册，
-    // 存量数据不改就构建不了。幂等，改过的行不会再动。
-    int renamed = await scope.ServiceProvider.GetRequiredService<SceneTypeRenameService>()
-        .ApplyAsync(GreenhouseTemplate.TypeRenames);
-    if (renamed > 0)
-    {
-        scope.ServiceProvider.GetRequiredService<ILoggerFactory>()
-            .CreateLogger(nameof(SceneTypeRenameService))
-            .LogInformation("已订正 {Count} 处存量场景数据中的设备类型名。", renamed);
-    }
 }
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));

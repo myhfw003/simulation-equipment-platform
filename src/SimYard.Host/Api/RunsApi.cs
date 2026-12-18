@@ -21,7 +21,6 @@ public static class RunsApi
     {
         var group = app.MapGroup("/api/runs");
 
-        group.MapPost("/", CreateAsync);
         group.MapGet("/", List);
         group.MapGet("/{runId}", Get);
         group.MapGet("/{runId}/connection-info", GetConnectionInfo);
@@ -50,9 +49,6 @@ public static class RunsApi
         // 设备档案：教师巡视时看得到每个点位背后是哪台设备。
         group.MapGet("/{runId}/devices", GetDevices);
     }
-
-    /// <summary>每个学生纳入几台共享设备。</summary>
-    private const int SharedDeviceLimit = 20;
 
     /// <summary>
     /// 连接指南：地址、站号、点表与可复制的客户端代码。
@@ -710,81 +706,6 @@ public static class RunsApi
             : Results.NotFound();
     }
 
-    private static async Task<IResult> CreateAsync(
-        HttpContext context,
-        RunManager manager,
-        SceneTemplateService templates,
-        DeviceGroupService? deviceGroups,
-        AuditService audit,
-        CancellationToken cancellationToken)
-    {
-        var owner = CurrentUserResolver.Resolve(context);
-        if (owner is null)
-        {
-            await audit.RecordAsync("run.create.denied", null, "run", null, "未登录", SourceIp(context), cancellationToken);
-            return Results.Unauthorized();
-        }
-
-        var request = await context.Request.ReadFromJsonAsync<CreateRunRequest>(cancellationToken);
-
-        try
-        {
-            var template = await ResolveTemplateAsync(request?.SceneTemplateId, templates, owner, cancellationToken);
-
-            // 学生被指派的设备随实例带上：教师设计的场景不动，多出他自己那几台。
-            // 每组设备占一个站号，组内多台设备按寄存器地址区分。
-            IReadOnlyList<ModbusPartition> partitions = [];
-            IReadOnlyList<RunDeviceGroup> runDeviceGroups = [];
-            if (deviceGroups is not null)
-            {
-                IReadOnlyList<AssembledDeviceGroupInput> groups = await deviceGroups.BuildAsync(
-                    owner, SharedDeviceLimit, request?.SharedInstanceIds, cancellationToken);
-                (template, partitions, runDeviceGroups) = DeviceSceneComposer.Compose(template, groups);
-            }
-
-            var run = await manager.CreateAsync(owner, request?.Name ?? template.Name, template, partitions, runDeviceGroups, cancellationToken);
-            try
-            {
-                await audit.RecordAsync(
-                    "run.create",
-                    owner,
-                    "run",
-                    run.Id,
-                    $"端口 {run.Port}",
-                    SourceIp(context),
-                    cancellationToken);
-            }
-            catch
-            {
-                // 审计是创建的一部分。写入失败或请求提前取消时补偿内存中的实例。
-                await run.StopAsync();
-                throw;
-            }
-
-            return Results.Created($"/api/runs/{run.Id}", ToDetail(run));
-        }
-        catch (SceneValidationException exception)
-        {
-            return Results.BadRequest(exception.Message);
-        }
-        catch (JsonException)
-        {
-            return Results.BadRequest("场景模板格式无效。");
-        }
-        catch (InvalidOperationException exception)
-        {
-            return Results.Problem(exception.Message, statusCode: StatusCodes.Status409Conflict);
-        }
-        catch (KeyNotFoundException exception)
-        {
-            return Results.NotFound(exception.Message);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
-        }
-    }
-
     private static async Task<IResult> List(
         HttpContext context,
         RunManager manager,
@@ -1004,33 +925,6 @@ public static class RunsApi
 
         await audit.RecordAsync("run.stop", owner, "run", runId, null, SourceIp(context), cancellationToken);
         return Results.NoContent();
-    }
-
-    /// <summary>取场景模板。未指定时用内置的温室模板。</summary>
-    internal static async Task<SceneTemplate> ResolveTemplateAsync(
-        int? sceneTemplateId,
-        SceneTemplateService templates,
-        string owner,
-        CancellationToken cancellationToken)
-    {
-        if (sceneTemplateId is null)
-        {
-            return GreenhouseTemplate.CreateDefault();
-        }
-
-        var record = await templates.FindAsync(sceneTemplateId.Value, cancellationToken);
-        if (record is null)
-        {
-            throw new KeyNotFoundException($"场景模板 {sceneTemplateId} 不存在");
-        }
-
-        if (!LessonAccess.CanUseTemplate(owner, record))
-        {
-            throw new UnauthorizedAccessException("无权使用该场景模板");
-        }
-
-        var template = JsonSerializer.Deserialize<SceneTemplate>(record.Json, SceneTemplateSerializer.Options);
-        return template ?? throw new InvalidOperationException($"场景模板 {sceneTemplateId} 已损坏");
     }
 
     /// <summary>激活 Modbus 连接：开始监听，并只接受来自调用方 IP 的连接。</summary>

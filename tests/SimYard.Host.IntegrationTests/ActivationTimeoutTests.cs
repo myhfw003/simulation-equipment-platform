@@ -42,10 +42,7 @@ public sealed class ActivationTimeoutTests : IClassFixture<ActivationTimeoutTest
         var userName = await _factory.ImportStudentAsync("超时对象");
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "会超时的实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "会超时的实例");
         await client.PostAsync($"/api/runs/{detail.Id}/activate", null);
 
         var activated = await client.GetFromJsonAsync<RunDetail>($"/api/runs/{detail.Id}");

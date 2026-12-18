@@ -64,10 +64,7 @@ public sealed class ForwardedHeaderTests : IClassFixture<ForwardedHeaderTests.Pr
         string userName = await _factory.ImportStudentAsync("代理学生");
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "经代理激活" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "经代理激活");
         // 浏览器在 192.168.1.50 上，请求经本机代理转发到服务端。
         using var request = new HttpRequestMessage(
             HttpMethod.Post, $"/api/runs/{detail.Id}/activate");
@@ -89,10 +86,7 @@ public sealed class ForwardedHeaderTests : IClassFixture<ForwardedHeaderTests.Pr
         string userName = await _factory.ImportStudentAsync("直连学生");
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "直连激活" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "直连激活");
         // 来源不是可信代理，转发头一律不认，绑定的是直连的真实来源地址。
         using var request = new HttpRequestMessage(
             HttpMethod.Post, $"/api/runs/{detail.Id}/activate");
@@ -114,10 +108,7 @@ public sealed class ForwardedHeaderTests : IClassFixture<ForwardedHeaderTests.Pr
         string userName = await _factory.ImportStudentAsync("多跳代理");
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "多跳激活" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "多跳激活");
         // 代理把真实 IP 追加在最后；左边是客户端自己塞的伪造值，不算数。
         using var request = new HttpRequestMessage(
             HttpMethod.Post, $"/api/runs/{detail.Id}/activate");

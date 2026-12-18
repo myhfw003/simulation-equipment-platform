@@ -146,6 +146,9 @@ public sealed class RunControlTests : IClassFixture<TestHostFactory>
 
         // 操作者是参与者本人，不是实例的归属者。
         Assert.Equal(guestName, entry.UserId);
+
+        // 用完就停：管理员的实例配额是共享的，别占着。
+        await owner.PostAsync($"/api/runs/{instance.RunId}/stop", null);
     }
 
     private async Task<HttpClient> NewUserAsync(string displayName)

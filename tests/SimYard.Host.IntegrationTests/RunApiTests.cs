@@ -22,15 +22,11 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
     {
         using var client = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
 
-        var response = await client.PostAsJsonAsync("/api/runs", new { name = "温室一班" });
-
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-
-        var detail = await response.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
+        var detail = await _factory.CreateRunAsync(client, "温室一班");
         Assert.Equal("温室一班", detail.Name);
         Assert.Equal("Running", detail.State);
-        Assert.Equal(9, detail.ComponentCount);
+        // 场景路径上组件是「过程对象 + 清单里的设备」：一个温室过程加一支温湿度变送器。
+        Assert.Equal(2, detail.ComponentCount);
 
         await client.PostAsync($"/api/runs/{detail.Id}/stop", null);
     }
@@ -44,10 +40,7 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         using var alice = await _factory.LoginAsync(aliceName, "student123");
         using var bob = await _factory.LoginAsync(bobName, "student123");
 
-        var created = await alice.PostAsJsonAsync("/api/runs", new { name = "爱丽丝的实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(alice, "爱丽丝的实例");
         var bobList = await bob.GetFromJsonAsync<List<RunDetail>>("/api/runs");
         Assert.NotNull(bobList);
         Assert.DoesNotContain(bobList, run => run.Id == detail.Id);
@@ -68,10 +61,7 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         using var alice = await _factory.LoginAsync(aliceName, "student123");
         using var bob = await _factory.LoginAsync(bobName, "student123");
 
-        var created = await alice.PostAsJsonAsync("/api/runs", new { name = "私有实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(alice, "私有实例");
         var forbidden = await bob.GetAsync($"/api/runs/{detail.Id}");
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
 
@@ -87,10 +77,7 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         var userName = await _factory.ImportStudentAsync();
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "待停止" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "待停止");
         var stopped = await client.PostAsync($"/api/runs/{detail.Id}/stop", null);
         Assert.Equal(HttpStatusCode.NoContent, stopped.StatusCode);
 
@@ -105,20 +92,17 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         using var client = await _factory.LoginAsync(userName, "student123");
 
         // 配额是固定的（见 TestHostFactory），多开一个就该被挡下。
-        HttpResponseMessage[] created = new HttpResponseMessage[TestHostFactory.MaxRunsPerUser];
-        for (int index = 0; index < created.Length; index++)
+        List<RunDetail> created = [];
+        for (int index = 0; index < TestHostFactory.MaxRunsPerUser; index++)
         {
-            created[index] = await client.PostAsJsonAsync("/api/runs", new { name = $"{index + 1}" });
-            Assert.Equal(HttpStatusCode.Created, created[index].StatusCode);
+            created.Add(await _factory.CreateRunAsync(client, $"{index + 1}"));
         }
 
-        using HttpResponseMessage over = await client.PostAsJsonAsync("/api/runs", new { name = "超了" });
+        using var over = await _factory.ExpandSceneAsync(client, "超了");
         Assert.Equal(HttpStatusCode.Conflict, over.StatusCode);
 
-        foreach (var response in created)
+        foreach (RunDetail detail in created)
         {
-            var detail = await response.Content.ReadFromJsonAsync<RunDetail>();
-            Assert.NotNull(detail);
             await client.PostAsync($"/api/runs/{detail.Id}/stop", null);
         }
     }
@@ -129,10 +113,7 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         var userName = await _factory.ImportStudentAsync();
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "连接信息" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "连接信息");
         var info = await client.GetFromJsonAsync<ConnectionInfoDto>($"/api/runs/{detail.Id}/connection-info");
         Assert.NotNull(info);
         Assert.InRange(info.Port, _factory.ModbusPortStart, _factory.ModbusPortStart + 99);
@@ -140,7 +121,8 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         Assert.Equal("broker.example.test", info.MqttHost);
         RunInstance instance = _factory.Services.GetRequiredService<RunManager>().Find(detail.Id)!;
         Assert.Equal("127.0.0.1", instance.Context.ConnectionInfo.MqttHost);
-        Assert.Equal(8, instance.Mqtt.DeviceCount);
+        // MQTT 连接按有点位的组件建：清单里那支变送器一支，过程对象没有点位不建连接。
+        Assert.Equal(1, instance.Mqtt.DeviceCount);
         Assert.False(string.IsNullOrEmpty(info.MqttUserName));
         Assert.StartsWith("sim/", info.MqttTopicPrefix);
 
@@ -150,20 +132,22 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
     [Fact]
     public async Task 并发创建按预留名额计数且重复停止只回收一次()
     {
-        using HttpClient client = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
+        // 用专属账号：实例配额按人算，管理员是全类共用的，别把名额占掉。
+        string userName = await _factory.ImportStudentAsync("并发同学");
+        using HttpClient client = await _factory.LoginAsync(userName, "student123");
         PortPool ports = _factory.Services.GetRequiredService<PortPool>();
         int before = ports.UsedCount;
         HttpResponseMessage[] results = await Task.WhenAll(Enumerable.Range(0, TestHostFactory.MaxRunsPerUser + 2)
-            .Select(index => client.PostAsJsonAsync("/api/runs", new { name = $"并行{index}" })));
+            .Select(index => _factory.ExpandSceneAsync(client, $"并行{index}")));
         Assert.Equal(TestHostFactory.MaxRunsPerUser, results.Count(result => result.StatusCode == HttpStatusCode.Created));
         Assert.Equal(2, results.Count(result => result.StatusCode == HttpStatusCode.Conflict));
         Assert.Equal(before + TestHostFactory.MaxRunsPerUser, ports.UsedCount);
 
         foreach (HttpResponseMessage response in results.Where(result => result.IsSuccessStatusCode))
         {
-            RunDetail? detail = await response.Content.ReadFromJsonAsync<RunDetail>();
-            Assert.NotNull(detail);
-            string stop = $"/api/runs/{detail.Id}/stop";
+            SceneInstanceDto? instance = await response.Content.ReadFromJsonAsync<SceneInstanceDto>();
+            Assert.NotNull(instance);
+            string stop = $"/api/runs/{instance.RunId}/stop";
             HttpResponseMessage[] stopped = await Task.WhenAll(client.PostAsync(stop, null), client.PostAsync(stop, null));
             // 本人重复停止是幂等的：两次都成功，但端口只回收一次。
             Assert.Equal(2, stopped.Count(result => result.StatusCode == HttpStatusCode.NoContent));

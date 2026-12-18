@@ -119,6 +119,54 @@ public class TestHostFactory : WebApplicationFactory<Program>
         return response.Headers.GetValues("Set-Cookie").First().Split(';')[0];
     }
 
+    /// <summary>
+    /// 建一个场景并展开成运行实例，返回实例详情。
+    /// </summary>
+    /// <param name="client">已登录的客户端。</param>
+    /// <param name="name">实例名称。</param>
+    /// <param name="devices">场景的设备清单。留空用一支温湿度变送器。</param>
+    /// <remarks>
+    /// 主线只有一条：建场景 → 开实例。测试里的「建一个实例」也走这条路，
+    /// 免得测试与实际用法两套。
+    /// </remarks>
+    public async Task<RunDetail> CreateRunAsync(
+        HttpClient client,
+        string name = "测试实例",
+        IReadOnlyList<SceneDeviceItemDto>? devices = null)
+    {
+        using HttpResponseMessage instanceResponse = await ExpandSceneAsync(client, name, devices);
+        instanceResponse.EnsureSuccessStatusCode();
+        SceneInstanceDto? instance = await instanceResponse.Content.ReadFromJsonAsync<SceneInstanceDto>();
+        Assert.NotNull(instance);
+
+        RunDetail? detail = await client.GetFromJsonAsync<RunDetail>($"/api/runs/{instance.RunId}");
+        Assert.NotNull(detail);
+        return detail;
+    }
+
+    /// <summary>
+    /// 建一个场景并展开成实例，返回展开接口的响应。
+    /// </summary>
+    /// <remarks>
+    /// 配额这类「要断言失败」的用例用它：失败也带出状态码。
+    /// </remarks>
+    public async Task<HttpResponseMessage> ExpandSceneAsync(
+        HttpClient client,
+        string name = "测试实例",
+        IReadOnlyList<SceneDeviceItemDto>? devices = null)
+    {
+        using HttpResponseMessage sceneResponse = await client.PostAsJsonAsync(
+            "/api/scenes",
+            new SceneSaveRequest(
+                name,
+                Devices: devices ?? [new SceneDeviceItemDto("TempHumiditySensor", 1)]));
+        sceneResponse.EnsureSuccessStatusCode();
+        SceneDto? scene = await sceneResponse.Content.ReadFromJsonAsync<SceneDto>();
+        Assert.NotNull(scene);
+
+        return await client.PostAsJsonAsync($"/api/scenes/{scene.Id}/instances", new InstantiateSceneRequest(name));
+    }
+
     /// <summary>以管理员身份导入一个学生账号，返回登录名。</summary>
     public Task<string> ImportStudentAsync(string displayName = "学生", string password = "student123") =>
         ImportUserAsync(displayName, password, "student");

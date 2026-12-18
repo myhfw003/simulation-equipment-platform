@@ -98,11 +98,12 @@ public sealed class AdminAccountTests : IClassFixture<TestHostFactory>
 
         using var admin = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
         using var student = await _factory.LoginAsync(studentName, "student123");
-        await student.PostAsJsonAsync("/api/runs", new { name = "审计用实例" });
+        await _factory.CreateRunAsync(student, "审计用实例");
 
-        var byAction = await admin.GetFromJsonAsync<AuditPageDto>("/api/admin/audit?action=run&limit=10");
+        // 建场景与开实例都记在 scene.* 下面。
+        var byAction = await admin.GetFromJsonAsync<AuditPageDto>("/api/admin/audit?action=scene&limit=10");
         Assert.NotNull(byAction);
-        Assert.All(byAction.Items, entry => Assert.StartsWith("run.", entry.Action, StringComparison.Ordinal));
+        Assert.All(byAction.Items, entry => Assert.StartsWith("scene.", entry.Action, StringComparison.Ordinal));
         Assert.True(byAction.Total > 0);
         Assert.True(byAction.Items.Count <= 10);
 

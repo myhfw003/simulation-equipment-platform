@@ -17,10 +17,7 @@ public sealed class ClockApiTests : IClassFixture<TestHostFactory>
         var userName = await _factory.ImportStudentAsync("时钟同学");
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "时钟实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "时钟实例");
         var paused = await client.PostAsync($"/api/runs/{detail.Id}/pause", null);
         Assert.Equal(HttpStatusCode.OK, paused.StatusCode);
         var clock = await paused.Content.ReadFromJsonAsync<ClockDto>();
@@ -66,10 +63,7 @@ public sealed class ClockApiTests : IClassFixture<TestHostFactory>
         var userName = await _factory.ImportStudentAsync("调速同学");
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "调速实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "调速实例");
         var ok = await client.PostAsJsonAsync($"/api/runs/{detail.Id}/speed", new { speed = 2 });
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
         var clock = await ok.Content.ReadFromJsonAsync<ClockDto>();
@@ -91,10 +85,7 @@ public sealed class ClockApiTests : IClassFixture<TestHostFactory>
         var userName = await _factory.ImportStudentAsync("快照同学");
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "快照实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "快照实例");
         var snapshot = await client.GetFromJsonAsync<RunSnapshotDto>($"/api/runs/{detail.Id}/snapshot");
         Assert.NotNull(snapshot);
         Assert.Equal(detail.Id, snapshot.RunId);
@@ -112,10 +103,11 @@ public sealed class ClockApiTests : IClassFixture<TestHostFactory>
         var userName = await _factory.ImportStudentAsync("写入同学");
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "写入实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        // 场景里要有一台风机：它的转速给定才是可写的。
+        var detail = await _factory.CreateRunAsync(client, "写入实例", [
+            new SceneDeviceItemDto("TempHumiditySensor", 1),
+            new SceneDeviceItemDto("Fan", 1),
+        ]);
         // 只读测量值不能写。
         var readOnly = await client.PostAsJsonAsync(
             $"/api/runs/{detail.Id}/tags/th/temperature/write", new { value = 30 });
@@ -149,10 +141,7 @@ public sealed class ClockApiTests : IClassFixture<TestHostFactory>
         using var owner = await _factory.LoginAsync(ownerName, "student123");
         using var other = await _factory.LoginAsync(otherName, "student123");
 
-        var created = await owner.PostAsJsonAsync("/api/runs", new { name = "私有实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(owner, "私有实例");
         Assert.Equal(HttpStatusCode.Forbidden, (await other.PostAsync($"/api/runs/{detail.Id}/pause", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await other.PostAsync($"/api/runs/{detail.Id}/resume", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await other.PostAsync($"/api/runs/{detail.Id}/step", null)).StatusCode);

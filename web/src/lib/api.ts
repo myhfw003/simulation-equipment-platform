@@ -308,8 +308,6 @@ export function createApi(expire: () => void) {
       return send('/admin/audit?' + query.toString()).then(json<AuditPage>);
     },
     detail: (id: string) => send(run(id)).then(json<Run>),
-    // 自由练习：不传 sceneTemplateId 时用内置的温室教学箱场景。
-    createRun: (name: string) => send('/runs', 'POST', { name }).then(json<Run>),
     // 学生只返回自己的实例；教师与管理员返回全部，可用 owner 过滤。
     runs: (owner?: string) => send('/runs' + (owner ? '?owner=' + encodeURIComponent(owner) : '')).then(json<Run[]>),
     connection: (id: string) => send(run(id) + '/connection-info').then(json<Connection>),

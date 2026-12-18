@@ -15,9 +15,6 @@ public static class LessonAccess
 
     public static bool CanClaim(UserRole role) => role == UserRole.Student;
 
-    public static bool CanUseTemplate(string userName, SceneTemplateRecord template) =>
-        template.IsPublic || template.OwnerId.Equals(userName, StringComparison.Ordinal);
-
     public static bool CanReadWiring(string userName, string ownerId) =>
         !string.IsNullOrWhiteSpace(userName) && userName.Equals(ownerId, StringComparison.Ordinal);
 

@@ -22,10 +22,7 @@ public sealed class RunHubTests : IClassFixture<TestHostFactory>
         string cookie = await _factory.LoginCookieAsync(studentName, "student123");
 
         using var student = await _factory.LoginAsync(studentName, "student123");
-        var created = await student.PostAsJsonAsync("/api/runs", new { name = "可订阅实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(student, "可订阅实例");
         await using HubConnection connection = BuildConnection(cookie);
         TaskCompletionSource<RunSnapshotDto> snapshotReceived = new();
         TaskCompletionSource<TagsChangedDto> tagsReceived = new();
@@ -57,10 +54,7 @@ public sealed class RunHubTests : IClassFixture<TestHostFactory>
         string otherCookie = await _factory.LoginCookieAsync(otherName, "student123");
 
         using var owner = await _factory.LoginAsync(ownerName, "student123");
-        var created = await owner.PostAsJsonAsync("/api/runs", new { name = "私有实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(owner, "私有实例");
         await using HubConnection connection = BuildConnection(otherCookie);
         await connection.StartAsync();
 
@@ -79,10 +73,7 @@ public sealed class RunHubTests : IClassFixture<TestHostFactory>
         string teacherCookie = await _factory.LoginCookieAsync(teacherName, "teacher123");
 
         using var student = await _factory.LoginAsync(studentName, "student123");
-        var created = await student.PostAsJsonAsync("/api/runs", new { name = "可巡视实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(student, "可巡视实例");
         await using HubConnection connection = BuildConnection(teacherCookie);
         TaskCompletionSource<RunSnapshotDto> snapshotReceived = new();
         connection.On<RunSnapshotDto>("Snapshot", message => snapshotReceived.TrySetResult(message));

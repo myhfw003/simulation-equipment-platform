@@ -73,161 +73,6 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
     }
 
     [Fact]
-    public async Task 学生创建实例后用自己的站号能读到值_共享站号写入被拒()
-    {
-        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
-        string studentName = await _factory.ImportStudentAsync("连站号的学生");
-        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
-
-        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 3);
-        await teacher.PostAsJsonAsync(
-            "/api/devices/assign",
-            new DeviceAssignRequest(studentName, [devices[0].Id]));
-
-        // 剩下两台放进共享池。
-        await teacher.PostAsJsonAsync(
-            "/api/devices/pool",
-            new DevicePoolRequest(devices.Skip(1).Select(device => device.Id).ToList()));
-
-        using HttpResponseMessage created = await student.PostAsJsonAsync("/api/runs", new { name = "带设备的实例" });
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        RunDetail detail = (await created.Content.ReadFromJsonAsync<RunDetail>())!;
-
-        // 接线单里能看到自己的设备在站号 1。
-        WiringSheetDto sheet = (await student.GetFromJsonAsync<WiringSheetDto>($"/api/runs/{detail.Id}/wiring"))!;
-        Assert.NotNull(sheet);
-
-        using HttpResponseMessage activated = await student.PostAsync($"/api/runs/{detail.Id}/activate", null);
-        Assert.Equal(HttpStatusCode.OK, activated.StatusCode);
-        ConnectionActivationDto state = (await activated.Content.ReadFromJsonAsync<ConnectionActivationDto>())!;
-        Assert.True(state.Activated);
-
-        using var socket = new TcpClient();
-        await socket.ConnectAsync(IPAddress.Loopback, state.Port);
-        using ModbusIpMaster master = ModbusIpMaster.CreateIp(socket);
-        master.Transport.ReadTimeout = 3000;
-        master.Transport.Retries = 0;
-
-        // 站号 1：自己的设备，读得到值。
-        ushort[] values = master.ReadHoldingRegisters(1, 0, 2);
-        Assert.Equal(2, values.Length);
-
-        // 站号 248：共享设备，读得到值但不可写。
-        ushort[] shared = master.ReadHoldingRegisters(248, 0, 2);
-        Assert.Equal(2, shared.Length);
-
-        await Assert.ThrowsAsync<Modbus.SlaveException>(() => Task.Run(() =>
-            master.WriteSingleRegister(248, 0, 100)));
-
-        await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
-    }
-
-    [Fact]
-    public async Task 没被指派的设备对学生只读_教师指派后学生才能写()
-    {
-        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
-        string studentName = await _factory.ImportStudentAsync("先只读的学生");
-        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
-
-        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 2);
-        await teacher.PostAsJsonAsync(
-            "/api/devices/pool", new DevicePoolRequest(devices.Select(device => device.Id).ToList()));
-
-        using HttpResponseMessage created = await student.PostAsJsonAsync("/api/runs", new { name = "共享设备实例" });
-        RunDetail detail = (await created.Content.ReadFromJsonAsync<RunDetail>())!;
-
-        using HttpResponseMessage activated = await student.PostAsync($"/api/runs/{detail.Id}/activate", null);
-        ConnectionActivationDto state = (await activated.Content.ReadFromJsonAsync<ConnectionActivationDto>())!;
-
-        using var socket = new TcpClient();
-        await socket.ConnectAsync(IPAddress.Loopback, state.Port);
-        using ModbusIpMaster master = ModbusIpMaster.CreateIp(socket);
-        master.Transport.ReadTimeout = 3000;
-        master.Transport.Retries = 0;
-
-        // 两台都没指派，只能在共享站号上读。
-        await Assert.ThrowsAsync<Modbus.SlaveException>(() => Task.Run(() =>
-            master.WriteSingleRegister(248, 0, 100)));
-
-        // 教师指派其中一台给学生之后，学生就有了自己的可写站号。
-        await teacher.PostAsJsonAsync(
-            "/api/devices/assign",
-            new DeviceAssignRequest(studentName, [devices[0].Id]));
-
-        using HttpResponseMessage second = await student.PostAsJsonAsync("/api/runs", new { name = "指派后实例" });
-        RunDetail assignedDetail = (await second.Content.ReadFromJsonAsync<RunDetail>())!;
-        using HttpResponseMessage secondActivated = await student.PostAsync($"/api/runs/{assignedDetail.Id}/activate", null);
-        ConnectionActivationDto secondState = (await secondActivated.Content.ReadFromJsonAsync<ConnectionActivationDto>())!;
-
-        using var secondSocket = new TcpClient();
-        await secondSocket.ConnectAsync(IPAddress.Loopback, secondState.Port);
-        using ModbusIpMaster secondMaster = ModbusIpMaster.CreateIp(secondSocket);
-        secondMaster.Transport.ReadTimeout = 3000;
-        secondMaster.Transport.Retries = 0;
-
-        // 站号 1 不再被拦：测量点位本身只读，写入按 Modbus 语义被忽略而不报错。
-        // 这里的对比是「站号不再挡住写入」与「共享站号挡住写入」。
-        Exception? error = await Record.ExceptionAsync(() => Task.Run(() =>
-            secondMaster.WriteSingleRegister(1, 0, 100)));
-        Assert.Null(error);
-
-        await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
-        await student.PostAsync($"/api/runs/{assignedDetail.Id}/stop", null);
-    }
-
-
-    [Fact]
-    public async Task 没放进共享池的设备谁都连不到()
-    {
-        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
-        string studentName = await _factory.ImportStudentAsync("没池的学生");
-        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
-
-        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 2);
-
-        // 设备造出来了但没进共享池：库存里的设备对学生不出现。
-        List<MyDeviceDto>? mine = await student.GetFromJsonAsync<List<MyDeviceDto>>("/api/my/devices");
-        Assert.NotNull(mine);
-        Assert.DoesNotContain(mine, device => devices.Any(item => item.SerialNumber == device.SerialNumber));
-
-        // 教师点名放进共享池之后才出现。
-        await teacher.PostAsJsonAsync(
-            "/api/devices/pool", new DevicePoolRequest(devices.Select(device => device.Id).ToList()));
-
-        List<MyDeviceDto>? after = await student.GetFromJsonAsync<List<MyDeviceDto>>("/api/my/devices");
-        Assert.NotNull(after);
-        // 共享池里还有别的用例留下的设备，只断言本批的两台进来了。
-        Assert.Equal(2, after.Count(device =>
-            device.Shared && devices.Any(item => item.SerialNumber == device.SerialNumber)));
-    }
-
-    [Fact]
-    public async Task 学生点名只挂共享池里的某几台()
-    {
-        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
-        string studentName = await _factory.ImportStudentAsync("点名的学生");
-        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
-
-        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 3);
-        await teacher.PostAsJsonAsync(
-            "/api/devices/pool", new DevicePoolRequest(devices.Select(device => device.Id).ToList()));
-
-        // 设备目录里能看到共享池里的全部（池是教师维护的清单）。
-        List<MyDeviceDto>? mine = await student.GetFromJsonAsync<List<MyDeviceDto>>("/api/my/devices");
-        Assert.NotNull(mine);
-        Assert.Equal(3, mine.Count(device => devices.Any(item => item.SerialNumber == device.SerialNumber)));
-
-        // 但实例里只挂点名的那一台：默认温室场景 9 个组件，加 1 台。
-        using HttpResponseMessage created = await student.PostAsJsonAsync(
-            "/api/runs", new { name = "点名挂载", sharedInstanceIds = new[] { devices[0].Id } });
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        RunDetail detail = (await created.Content.ReadFromJsonAsync<RunDetail>())!;
-        Assert.Equal(10, detail.ComponentCount);
-
-        await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
-    }
-
-    [Fact]
     public async Task 指派会把设备从共享池里取出来_两者互斥()
     {
         using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
@@ -266,14 +111,7 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
         string studentName = await _factory.ImportStudentAsync("看指南的学生");
         using HttpClient student = await _factory.LoginAsync(studentName, "student123");
 
-        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 2);
-        await teacher.PostAsJsonAsync(
-            "/api/devices/assign", new DeviceAssignRequest(studentName, [devices[0].Id]));
-        await teacher.PostAsJsonAsync(
-            "/api/devices/pool", new DevicePoolRequest([devices[1].Id]));
-
-        using HttpResponseMessage created = await student.PostAsJsonAsync("/api/runs", new { name = "指南实例" });
-        RunDetail detail = (await created.Content.ReadFromJsonAsync<RunDetail>())!;
+        RunDetail detail = await _factory.CreateRunAsync(student, "指南实例");
 
         ConnectionGuide guide = (await student.GetFromJsonAsync<ConnectionGuide>($"/api/runs/{detail.Id}/guide"))!;
         Assert.NotNull(guide);
@@ -281,13 +119,13 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
         Assert.Equal("modbus-tcp", guide.Protocol);
         Assert.Equal("classroom.example.test", guide.Host);
 
-        // 两个设备组：个人组站号 1 可写，共享组站号 248 只读。
-        Assert.Equal([1, 248], guide.Groups.Select(group => group.UnitId));
-        Assert.True(guide.Groups[0].Writable);
-        Assert.False(guide.Groups[1].Writable);
+        // 一个实例一个站号：站号 1，可写。
+        GuideDeviceGroup group = Assert.Single(guide.Groups);
+        Assert.Equal(1, group.UnitId);
+        Assert.True(group.Writable);
 
         // 点表里的地址与设备目录一致。
-        GuidePoint first = guide.Groups[0].Points[0];
+        GuidePoint first = group.Points[0];
         Assert.Equal(40001, first.DisplayAddress);
         Assert.Equal("temperature", first.TagName);
         Assert.Equal(1, first.UnitId);
@@ -327,57 +165,6 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
         GuideDevice device = Assert.Single(personal.Devices);
         Assert.StartsWith("TH202-", device.SerialNumber, StringComparison.Ordinal);
         Assert.Equal(40001, personal.Points[0].DisplayAddress);
-    }
-
-
-    [Fact]
-    public async Task MQTT主题按设备组分层_共享组的命令主题服务端拒发()
-    {
-        using HttpClient teacher = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
-        string studentName = await _factory.ImportStudentAsync("mqtt学生");
-        using HttpClient student = await _factory.LoginAsync(studentName, "student123");
-
-        List<DeviceSummary> devices = await CreateDevicesAsync(teacher, 2);
-        await teacher.PostAsJsonAsync(
-            "/api/devices/assign", new DeviceAssignRequest(studentName, [devices[0].Id]));
-        await teacher.PostAsJsonAsync("/api/devices/pool", new DevicePoolRequest([devices[1].Id]));
-
-        using HttpResponseMessage created = await student.PostAsJsonAsync("/api/runs", new { name = "mqtt实例" });
-        RunDetail detail = (await created.Content.ReadFromJsonAsync<RunDetail>())!;
-
-        // 接线单里的主题带上站号：个人组 g1，共享组 g248。
-        WiringSheetDto sheet = (await student.GetFromJsonAsync<WiringSheetDto>($"/api/runs/{detail.Id}/wiring"))!;
-        string[] topics = sheet.Rows.SelectMany(row => row.Mqtt).Select(mapping => mapping.TelemetryTopic).ToArray();
-        Assert.Contains(topics, topic => topic.Contains("/g1/", StringComparison.Ordinal));
-        Assert.Contains(topics, topic => topic.Contains("/g248/", StringComparison.Ordinal));
-
-        // 学生用实例凭据连上 Broker，订阅共享组的遥测主题，能收到数据。
-        ConnectionInfoDto info = (await student.GetFromJsonAsync<ConnectionInfoDto>(
-            $"/api/runs/{detail.Id}/connection-info"))!;
-        string sharedTelemetry = topics.First(topic => topic.Contains("/g248/", StringComparison.Ordinal));
-
-        var factory = new MqttClientFactory();
-        using IMqttClient observer = factory.CreateMqttClient();
-        TaskCompletionSource<string> received = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        observer.ApplicationMessageReceivedAsync += args =>
-        {
-            received.TrySetResult(args.ApplicationMessage.Topic);
-            return Task.CompletedTask;
-        };
-
-        await observer.ConnectAsync(factory.CreateClientOptionsBuilder()
-            .WithClientId("guide-observer")
-            .WithTcpServer("127.0.0.1", info.MqttPort)
-            .WithCredentials(info.MqttUserName, info.MqttPassword)
-            .Build());
-        await observer.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
-            .WithTopicFilter(sharedTelemetry, MqttQualityOfServiceLevel.AtMostOnce)
-            .Build());
-
-        string topic = await received.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        Assert.Equal(sharedTelemetry, topic);
-
-        await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
     }
 
     private static async Task<List<DeviceSummary>> CreateDevicesAsync(HttpClient teacher, int count)

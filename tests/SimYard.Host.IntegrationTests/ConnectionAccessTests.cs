@@ -64,14 +64,8 @@ public sealed class ConnectionAccessTests : IClassFixture<ConnectionAccessTests.
         }
     }
 
-    private static async Task<RunDetail> CreateRunAsync(HttpClient client, string name)
-    {
-        var created = await client.PostAsJsonAsync("/api/runs", new { name });
-        created.EnsureSuccessStatusCode();
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-        return detail;
-    }
+    private async Task<RunDetail> CreateRunAsync(HttpClient client, string name) =>
+        await _factory.CreateRunAsync(client, name);
 
     /// <summary>
     /// 从指定来源地址发一帧读寄存器请求，看有没有回应。

@@ -18,14 +18,6 @@ public sealed record LoginRequest(string UserName, string Password);
 /// <param name="Role">角色：Admin / Teacher / Student。</param>
 public sealed record UserDto(string UserName, string DisplayName, string Role);
 
-/// <summary>创建运行实例的请求。</summary>
-/// <param name="Name">实例名称，留空则用模板名。</param>
-/// <param name="SceneTemplateId">场景模板 Id，留空则用内置温室模板。</param>
-/// <param name="SharedInstanceIds">
-/// 点名要挂载的共享设备 Id。留空表示挂共享池里的全部；非空时只挂这几台。
-/// </param>
-public sealed record CreateRunRequest(string? Name, int? SceneTemplateId, IReadOnlyList<int>? SharedInstanceIds = null);
-
 /// <summary>一条审计记录。</summary>
 /// <param name="OccurredAt">发生时间。</param>
 /// <param name="UserId">操作者。</param>

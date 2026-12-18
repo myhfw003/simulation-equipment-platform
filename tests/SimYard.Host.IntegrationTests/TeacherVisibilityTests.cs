@@ -22,10 +22,7 @@ public sealed class TeacherVisibilityTests : IClassFixture<TestHostFactory>
         using var student = await _factory.LoginAsync(studentName, "student123");
         using var teacher = await _factory.LoginAsync(teacherName, "teacher123");
 
-        var created = await student.PostAsJsonAsync("/api/runs", new { name = "爱丽丝的实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(student, "爱丽丝的实例");
         // 巡视：列表里看得到，且知道归谁。
         var list = await teacher.GetFromJsonAsync<List<RunDetail>>("/api/runs");
         Assert.NotNull(list);
@@ -57,10 +54,7 @@ public sealed class TeacherVisibilityTests : IClassFixture<TestHostFactory>
         using var other = await _factory.LoginAsync(otherName, "student123");
         using var teacher = await _factory.LoginAsync(teacherName, "teacher123");
 
-        var created = await student.PostAsJsonAsync("/api/runs", new { name = "可巡视的实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(student, "可巡视的实例");
         // 巡视：教师要看到点位值，才能判断哪台设备出了问题。
         var snapshot = await teacher.GetFromJsonAsync<RunSnapshotDto>($"/api/runs/{detail.Id}/snapshot");
         Assert.NotNull(snapshot);
@@ -92,12 +86,8 @@ public sealed class TeacherVisibilityTests : IClassFixture<TestHostFactory>
         using var second = await _factory.LoginAsync(secondName, "student123");
         using var teacher = await _factory.LoginAsync(teacherName, "teacher123");
 
-        var firstRun = await (await first.PostAsJsonAsync("/api/runs", new { name = "甲的实例" }))
-            .Content.ReadFromJsonAsync<RunDetail>();
-        var secondRun = await (await second.PostAsJsonAsync("/api/runs", new { name = "乙的实例" }))
-            .Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(firstRun);
-        Assert.NotNull(secondRun);
+        RunDetail firstRun = await _factory.CreateRunAsync(first, "甲的实例");
+        RunDetail secondRun = await _factory.CreateRunAsync(second, "乙的实例");
 
         var filtered = await teacher.GetFromJsonAsync<List<RunDetail>>($"/api/runs?owner={firstName}");
         Assert.NotNull(filtered);
@@ -117,10 +107,7 @@ public sealed class TeacherVisibilityTests : IClassFixture<TestHostFactory>
         using var owner = await _factory.LoginAsync(ownerName, "student123");
         using var other = await _factory.LoginAsync(otherName, "student123");
 
-        var created = await owner.PostAsJsonAsync("/api/runs", new { name = "私有实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(owner, "私有实例");
         var list = await other.GetFromJsonAsync<List<RunDetail>>("/api/runs");
         Assert.NotNull(list);
         Assert.DoesNotContain(list, run => run.Id == detail.Id);

@@ -24,10 +24,7 @@ public sealed class FaultInjectionApiTests : IClassFixture<TestHostFactory>
         using var other = await _factory.LoginAsync(otherName, "student123");
         using var teacher = await _factory.LoginAsync(teacherName, "teacher123");
 
-        var created = await student.PostAsJsonAsync("/api/runs", new { name = "待排查的实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(student, "待排查的实例");
         // 教师注入：对别人的实例也允许，这是教学动作。
         var injected = await teacher.PostAsJsonAsync($"/api/runs/{detail.Id}/faults",
             new FaultInjectionRequest("th", "temperature", "offline", DurationSeconds: 60));
@@ -51,10 +48,7 @@ public sealed class FaultInjectionApiTests : IClassFixture<TestHostFactory>
         var studentName = await _factory.ImportStudentAsync("注入校验");
         using var student = await _factory.LoginAsync(studentName, "student123");
 
-        var created = await student.PostAsJsonAsync("/api/runs", new { name = "校验实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(student, "校验实例");
         // 给定值不是测量值，不能承载故障。
         var setpoint = await student.PostAsJsonAsync($"/api/runs/{detail.Id}/faults",
             new FaultInjectionRequest("fan", "speedSetpoint", "offline"));
@@ -79,10 +73,7 @@ public sealed class FaultInjectionApiTests : IClassFixture<TestHostFactory>
         using var student = await _factory.LoginAsync(studentName, "student123");
         using var teacher = await _factory.LoginAsync(teacherName, "teacher123");
 
-        var created = await student.PostAsJsonAsync("/api/runs", new { name = "停测实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(student, "停测实例");
         await teacher.PostAsJsonAsync($"/api/runs/{detail.Id}/faults",
             new FaultInjectionRequest("th", "temperature", "offline"));
         await Task.Delay(1500);

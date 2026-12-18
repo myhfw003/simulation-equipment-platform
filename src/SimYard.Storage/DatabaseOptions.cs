@@ -66,12 +66,10 @@ public static class StorageServiceCollectionExtensions
         }
 
         services.AddScoped<AccountService>();
-        services.AddScoped<SceneTemplateService>();
         services.AddScoped<DeviceRepository>();
         services.AddScoped<DeviceAssignmentRepository>();
         services.AddScoped<SceneRepository>();
         services.AddScoped<AuditService>();
-        services.AddScoped<SceneTypeRenameService>();
         return services;
     }
 

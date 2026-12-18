@@ -16,7 +16,7 @@ public sealed class AuditTests : IClassFixture<TestHostFactory>
     public AuditTests(TestHostFactory factory) => _factory = factory;
 
     [Fact]
-    public async Task 未提交的模板和审计在同一事务中一起回滚()
+    public async Task 未提交的场景和审计在同一事务中一起回滚()
     {
         await using SqliteConnection connection = new("Data Source=:memory:");
         await connection.OpenAsync();
@@ -24,17 +24,22 @@ public sealed class AuditTests : IClassFixture<TestHostFactory>
             .UseSqlite(connection).Options;
         await using AppDbContext database = new(options);
         await database.Database.EnsureCreatedAsync();
-        SceneTemplateService templates = new(database);
+        SceneRepository scenes = new(database);
         AuditService audit = new(database);
         await using (IDbContextTransaction transaction = await audit.BeginTransactionAsync())
         {
-            SceneTemplateRecord record = await templates.CreateAsync("临时模板", 1, "{}", "owner", true);
-            await audit.RecordAsync("scene-template.create", record.OwnerId, "scene-template", record.Id.ToString());
-            Assert.Single(await templates.ListAsync());
+            SceneRow row = await scenes.CreateAsync(new SceneRow
+            {
+                Name = "临时场景",
+                OwnerId = "owner",
+                ProcessType = "GreenhouseProcess",
+            });
+            await audit.RecordAsync("scene.save", row.OwnerId, "scene", row.Id.ToString());
+            Assert.Single(await scenes.ListVisibleAsync("owner"));
             Assert.Single(await audit.ListAsync());
         }
 
-        Assert.Empty(await templates.ListAsync());
+        Assert.Empty(await scenes.ListVisibleAsync("owner"));
         Assert.Empty(await audit.ListAsync());
     }
 
@@ -45,10 +50,7 @@ public sealed class AuditTests : IClassFixture<TestHostFactory>
 
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "留痕的实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "留痕的实例");
         await client.PostAsync($"/api/runs/{detail.Id}/activate", null);
         await client.PostAsync($"/api/runs/{detail.Id}/stop", null);
 
@@ -58,9 +60,10 @@ public sealed class AuditTests : IClassFixture<TestHostFactory>
         Assert.NotNull(page);
         IReadOnlyList<AuditEntryDto> entries = page.Items;
 
-        // 登录、创建、激活、停止都应该有痕迹。
+        // 登录、建场景、开实例、激活、停止都应该有痕迹。
         Assert.Contains(entries, entry => entry.Action == "auth.login" && entry.UserId == userName);
-        Assert.Contains(entries, entry => entry.Action == "run.create" && entry.TargetId == detail.Id);
+        Assert.Contains(entries, entry => entry.Action == "scene.save" && entry.UserId == userName);
+        Assert.Contains(entries, entry => entry.Action == "scene.instantiate" && entry.UserId == userName);
         Assert.Contains(entries, entry => entry.Action == "run.activate" && entry.TargetId == detail.Id);
         Assert.Contains(entries, entry => entry.Action == "run.stop" && entry.TargetId == detail.Id);
     }
@@ -88,10 +91,7 @@ public sealed class AuditTests : IClassFixture<TestHostFactory>
         using var alice = await _factory.LoginAsync(aliceName, "student123");
         using var bob = await _factory.LoginAsync(bobName, "student123");
 
-        var created = await alice.PostAsJsonAsync("/api/runs", new { name = "私有实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(alice, "私有实例");
         var forbidden = await bob.PostAsync($"/api/runs/{detail.Id}/activate", null);
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
 

@@ -290,11 +290,12 @@ public static partial class GreenhouseTemplate
     }
 
     /// <summary>
-    /// 类型名改名对照。旧名不再注册，存量模板与课次快照里的旧名字由启动时的订正改过来。
+    /// 类型名改名对照。旧名不再注册。
     /// </summary>
     /// <remarks>
-    /// 组件类型名是模板 JSON 的一部分：改了名，库里存着旧名字的模板与课次快照就构建不了。
-    /// 与其留着旧名当别名（名字统一了却挂着旧尾巴），不如把存量数据一并改过来。
+    /// 组件类型名是场景定义的一部分：改了名，库里存着旧名字的场景就构建不了。
+    /// 旧路径的启动订正服务随旧表一起摘除了，这份对照留着做记录——
+    /// 将来再改类型名，得先想好存量场景怎么办。
     /// </remarks>
     public static IReadOnlyList<(string OldType, string NewType)> TypeRenames { get; } =
     [

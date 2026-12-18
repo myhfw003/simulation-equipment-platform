@@ -22,9 +22,7 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
         var userName = await _factory.ImportStudentAsync();
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "未激活" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
+        var detail = await _factory.CreateRunAsync(client, "未激活");
         Assert.False(detail.ModbusActivated);
 
         var info = await client.GetFromJsonAsync<ConnectionInfoDto>($"/api/runs/{detail.Id}/connection-info");
@@ -46,10 +44,7 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
         var userName = await _factory.ImportStudentAsync();
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "已激活" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "已激活");
         var activated = await client.PostAsync($"/api/runs/{detail.Id}/activate", null);
         Assert.Equal(HttpStatusCode.OK, activated.StatusCode);
 
@@ -90,10 +85,7 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
         using var alice = await _factory.LoginAsync(aliceName, "student123");
         using var bob = await _factory.LoginAsync(bobName, "student123");
 
-        var created = await alice.PostAsJsonAsync("/api/runs", new { name = "我的实例" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(alice, "我的实例");
         var forbidden = await bob.PostAsync($"/api/runs/{detail.Id}/activate", null);
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
 

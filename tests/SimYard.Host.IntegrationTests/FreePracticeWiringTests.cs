@@ -24,10 +24,7 @@ public sealed class FreePracticeWiringTests : IClassFixture<TestHostFactory>
         string userName = await _factory.ImportStudentAsync("练习的同学");
         using var client = await _factory.LoginAsync(userName, "student123");
 
-        var created = await client.PostAsJsonAsync("/api/runs", new { name = "自由练习" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(client, "自由练习");
         // 点表：没有课次，但映射照常给出。
         var sheet = await client.GetFromJsonAsync<WiringSheet>($"/api/runs/{detail.Id}/wiring");
         Assert.NotNull(sheet);
@@ -51,10 +48,7 @@ public sealed class FreePracticeWiringTests : IClassFixture<TestHostFactory>
         using var ownerClient = await _factory.LoginAsync(owner, "student123");
         using var otherClient = await _factory.LoginAsync(other, "student123");
 
-        var created = await ownerClient.PostAsJsonAsync("/api/runs", new { name = "别人的练习" });
-        var detail = await created.Content.ReadFromJsonAsync<RunDetail>();
-        Assert.NotNull(detail);
-
+        var detail = await _factory.CreateRunAsync(ownerClient, "别人的练习");
         var wiring = await otherClient.GetAsync($"/api/runs/{detail.Id}/wiring");
         Assert.Equal(HttpStatusCode.Forbidden, wiring.StatusCode);
 

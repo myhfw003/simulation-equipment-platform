@@ -4,6 +4,7 @@ using SimYard.Core;
 using SimYard.Host.Contracts;
 using SimYard.Host.Devices;
 using SimYard.Host.Scenes;
+using SimYard.Host.Simulation;
 using SimYard.Storage;
 
 namespace SimYard.Host.Api;
@@ -239,6 +240,13 @@ public static class ScenesApi
         catch (SceneNotFoundException error)
         {
             return Results.NotFound(error.Message);
+        }
+        catch (RunConflictException error)
+        {
+            // 配额与端口池用完：这台机器现在开不了新实例，不该当成场景内容有问题。
+            return Results.Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                detail: error.Message);
         }
         catch (SceneException error)
         {
