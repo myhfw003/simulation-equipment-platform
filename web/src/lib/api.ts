@@ -404,6 +404,7 @@ export function createApi(expire: () => void) {
     wiring: (id: string) => send(run(id) + '/wiring').then(json<Wiring>),
     // 点位历史：每仿真整秒一帧，内存保留最近 30 分钟。只读。
     history: (id: string) => send(run(id) + '/history').then(json<RunHistory>),
+    historyCsv: (id: string) => send(run(id) + '/history?format=csv').then(result => result.blob()),
     // 协议调试：预览一帧读取（不改任何点位），与一台设备的 MQTT 遥测样例。
     previewModbusRead: (id: string, area: 'holding' | 'coil', startAddress: number, quantity: number) =>
       send(run(id) + '/debug/modbus-read', 'POST', { area, startAddress, quantity }).then(json<ModbusPreview>),

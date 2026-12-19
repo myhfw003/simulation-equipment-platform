@@ -437,6 +437,23 @@ export function ReplayPanel({ api, runId }: { api: Api; runId: string }) {
   const stateText = history?.state === 'Running' ? '运行中，时钟每推进 1 秒记录一帧'
     : history?.state === 'Paused' ? '已暂停，继续时钟后才会产生新记录'
       : '已停止，不再产生新记录';
+  const [exporting, setExporting] = useState(false);
+
+  function exportCsv() {
+    setExporting(true);
+    void api.historyCsv(runId)
+      .then(blob => {
+        const link = document.createElement('a');
+        const now = new Date();
+        const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+        link.href = URL.createObjectURL(blob);
+        link.download = `history-${runId}-${stamp}.csv`;
+        link.click();
+        URL.revokeObjectURL(link.href);
+      })
+      .catch(() => { /* 导出失败时不打断回放，按钮恢复可点 */ })
+      .finally(() => setExporting(false));
+  }
 
   if (error) return <div className="callout bad" role="alert">{error}</div>;
   if (!history || !frames.length) return <Panel title="回放时间轴">
@@ -469,7 +486,12 @@ export function ReplayPanel({ api, runId }: { api: Api; runId: string }) {
     <section className="panel">
       <div className="panel-head">
         <h3 className="panel-title">回放时间轴</h3>
-        <span className="sub">已记录 {frames.length} 帧 · 仿真 {first} – {last} s（{simClock(frames[0].simTime)} – {simClock(latest.simTime)}）</span>
+        <div className="panel-tools">
+          <span className="sub">已记录 {frames.length} 帧 · 仿真 {first} – {last} s（{simClock(frames[0].simTime)} – {simClock(latest.simTime)}）</span>
+          <button className="btn ghost" type="button" disabled={exporting} onClick={() => void exportCsv()}>
+            {exporting ? '导出中…' : '导出 CSV'}
+          </button>
+        </div>
       </div>
       <div className="panel-body od-stack" style={{ '--od-gap': '12px' } as React.CSSProperties}>
         <div className="rp-head">

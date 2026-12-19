@@ -998,6 +998,7 @@ public static class RunsApi
     /// </remarks>
     private static async Task<IResult> GetHistory(
         string runId,
+        string? format,
         HttpContext context,
         RunManager manager,
         SceneService scenes)
@@ -1022,6 +1023,15 @@ public static class RunsApi
 
         IReadOnlyList<SimYard.Host.Simulation.HistoryFrame> frames = run.History.Snapshot();
         context.Response.Headers.CacheControl = "private, no-store";
+        if (string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
+        {
+            // 长表：每个点位、每一帧一行，质量另列；与 json 的帧结构等价。
+            return Results.File(
+                HistoryCsv.Build(run.Id, frames),
+                "text/csv; charset=utf-8",
+                $"history-{run.Id}.csv");
+        }
+
         return Results.Ok(new RunHistoryDto(
             run.Id,
             run.State.ToString(),

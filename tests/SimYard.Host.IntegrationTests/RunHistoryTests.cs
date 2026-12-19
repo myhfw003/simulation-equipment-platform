@@ -81,6 +81,39 @@ public sealed class RunHistoryTests : IClassFixture<TestHostFactory>
     }
 
     [Fact]
+    public async Task 历史CSV导出为长表_权限一致且列齐全()
+    {
+        string ownerName = await _factory.ImportStudentAsync("导出同学");
+        string otherName = await _factory.ImportStudentAsync("导出旁人");
+        using HttpClient owner = await _factory.LoginAsync(ownerName, "student123");
+        using HttpClient other = await _factory.LoginAsync(otherName, "student123");
+        RunDetail run = await _factory.CreateRunAsync(owner, "导出实例", [
+            new SceneDeviceItemDto("TempHumiditySensor", 1),
+        ]);
+        await Task.Delay(1200);
+        await owner.PostAsync($"/api/runs/{run.Id}/pause", null);
+        // 暂停后显式推 10 步（1 秒），保证至少有一帧历史再导出。
+        await owner.PostAsJsonAsync($"/api/runs/{run.Id}/step", new { steps = 10 });
+        await Task.Delay(150);
+
+        using HttpResponseMessage response = await owner.GetAsync($"/api/runs/{run.Id}/history?format=csv");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/csv", response.Content.Headers.ContentType!.MediaType);
+        byte[] bytes = await response.Content.ReadAsByteArrayAsync();
+        // 带 UTF-8 BOM，表格软件才认中文表头；比较前去掉 BOM。
+        Assert.Equal([0xEF, 0xBB, 0xBF], bytes[..3]);
+        string csv = System.Text.Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        string[] lines = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToArray();
+        Assert.StartsWith("elapsedSeconds,simTime,point,value,quality", lines[0]);
+        Assert.True(lines.Length > 1, $"CSV 只有表头：{csv}");
+        Assert.Contains(lines, l => l.Contains("th.temperature") && l.Contains(",Good"));
+        Assert.Contains(lines, l => l.Contains("th.humidity"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await other.GetAsync($"/api/runs/{run.Id}/history?format=csv")).StatusCode);
+        await owner.PostAsync($"/api/runs/{run.Id}/stop", null);
+    }
+
+    [Fact]
     public async Task 历史与快照权限一致_别人拿403且未登录401()
     {
         string ownerName = await _factory.ImportStudentAsync("历史主人");
