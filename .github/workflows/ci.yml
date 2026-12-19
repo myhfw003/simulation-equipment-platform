@@ -96,6 +96,22 @@ jobs:
       - name: 构建镜像
         run: docker build -f deploy/Dockerfile -t simyard/host:ci .
 
+  postgres-smoke:
+    name: PostgreSQL 冒烟与备份恢复
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 运行冒烟脚本
+        run: bash scripts/postgres-smoke.sh
+
   interop:
     name: Modbus 互操作（pymodbus）
     runs-on: ubuntu-latest
