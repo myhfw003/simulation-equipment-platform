@@ -1,4 +1,6 @@
 export type User = { userName: string; displayName: string; role: 'Admin' | 'Teacher' | 'Student' };
+/** 开发环境的演示账号（Demo:Enabled=true 时出现）。 */
+export type DemoAccount = { userName: string; displayName: string; role: 'Admin' | 'Teacher' | 'Student'; password: string };
 export type Template = {
   id: number; name: string; ownerId: string;
   schemaVersion: number; isPublic: boolean; updatedAt: string;
@@ -315,6 +317,16 @@ export async function currentUser() {
   if (response.status === 401) return null;
   if (!response.ok) throw new Error('无法确认登录状态，请重试。');
   return json<User>(response);
+}
+
+export async function demoAccounts(): Promise<DemoAccount[]> {
+  try {
+    const response = await request('/auth/demo-accounts');
+    if (!response.ok) return [];
+    return await json<DemoAccount[]>(response);
+  } catch {
+    return [];
+  }
 }
 
 export async function login(userName: string, password: string) {

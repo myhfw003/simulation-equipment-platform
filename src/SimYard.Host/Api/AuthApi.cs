@@ -28,6 +28,8 @@ public static class AuthApi
         group.MapPost("/auth/logout", LogoutAsync);
         group.MapPost("/auth/change-password", ChangePasswordAsync).RequireAuthorization();
         group.MapGet("/me", GetMe);
+        // 开发演示账号：仅在 Demo:Enabled=true 时返回清单，正式上线不配置即空。
+        group.MapGet("/auth/demo-accounts", (IConfiguration configuration) => Results.Ok(DemoAccounts.ToDto(configuration)));
         // .NET 10 没有 RequireRole 端点扩展，用 AuthorizeAttribute 指定角色。
         group.MapGet("/admin/audit", ListAudit)
             .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });

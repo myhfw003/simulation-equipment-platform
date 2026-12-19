@@ -12,6 +12,13 @@ public sealed record RunSummary(string Id, string Name, string State, DateTimeOf
 /// <param name="Password">密码。</param>
 public sealed record LoginRequest(string UserName, string Password);
 
+/// <summary>开发演示账号（仅 <c>Demo:Enabled=true</c> 时出现在登录页）。</summary>
+/// <param name="UserName">登录名。</param>
+/// <param name="DisplayName">显示名。</param>
+/// <param name="Role">角色：Student / Teacher / Admin。</param>
+/// <param name="Password">演示口令，点击直接填入并登录。</param>
+public sealed record DemoAccountDto(string UserName, string DisplayName, string Role, string Password);
+
 /// <summary>用户信息。</summary>
 /// <param name="UserName">登录名。</param>
 /// <param name="DisplayName">显示名。</param>

@@ -184,6 +184,8 @@ await using (var scope = app.Services.CreateAsyncScope())
     await database.Database.MigrateAsync();
 
     await AdminBootstrap.InitializeAsync(scope.ServiceProvider, builder.Configuration, app.Environment);
+    await DemoAccounts.EnsureAsync(scope.ServiceProvider, builder.Configuration,
+        app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(DemoAccounts)));
 }
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));

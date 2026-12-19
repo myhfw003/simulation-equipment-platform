@@ -27,6 +27,19 @@ public class TestHostFactory : WebApplicationFactory<Program>
 
     private readonly int _modbusPortStart = Interlocked.Add(ref _nextPortBase, 200);
 
+    private readonly IReadOnlyDictionary<string, string?> _extraConfiguration;
+
+    /// <summary>标准测试宿主。</summary>
+    public TestHostFactory() : this(new Dictionary<string, string?>())
+    {
+    }
+
+    /// <summary>带额外配置项的测试宿主（如 Demo:Enabled）。</summary>
+    internal TestHostFactory(IReadOnlyDictionary<string, string?> extraConfiguration)
+    {
+        _extraConfiguration = extraConfiguration;
+    }
+
     public int ModbusPortStart => _modbusPortStart;
 
     /// <summary>激活后多久没连接就自动撤销。默认两小时。</summary>
@@ -55,7 +68,7 @@ public class TestHostFactory : WebApplicationFactory<Program>
         builder.UseEnvironment("Production");
         builder.ConfigureAppConfiguration((_, configuration) =>
         {
-            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            var settings = new Dictionary<string, string?>
             {
                 ["Logging:LogLevel:Default"] = "Warning",
                 ["Mqtt:Port"] = "0",
@@ -72,7 +85,13 @@ public class TestHostFactory : WebApplicationFactory<Program>
                 ["Modbus:ActivationCheckSeconds"] = "1",
                 // 固定每人同时可开的实例数，配额相关的测试才不受默认值变动影响。
                 ["Runs:MaxPerUser"] = MaxRunsPerUser.ToString(),
-            });
+            };
+            foreach ((string key, string? value) in _extraConfiguration)
+            {
+                settings[key] = value;
+            }
+
+            configuration.AddInMemoryCollection(settings);
         });
     }
 
