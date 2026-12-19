@@ -120,7 +120,7 @@ src/
 tests/                            单元测试、互操作测试、集成测试
 web/                              React + TypeScript 前端
 samples/                          学生侧示例客户端
-scripts/                          仓库维护脚本（依赖许可证检查、PostgreSQL 冒烟）
+scripts/                          仓库维护脚本（依赖许可证检查、PostgreSQL 冒烟、本机负载冒烟）
 deploy/                           Dockerfile 与 docker-compose
 docs/                             需求、架构、计划
 ```
