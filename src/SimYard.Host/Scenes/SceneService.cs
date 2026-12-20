@@ -209,7 +209,7 @@ public sealed class SceneService(
         // 先整体预检配额与网关容量，避免开一半才发现不够。
         SceneRow scene = await FindVisibleAsync(sceneId, ownerId, cancellationToken);
         string baseName = string.IsNullOrWhiteSpace(request.Name) ? scene.Name : request.Name.Trim();
-        manager.EnsureCanCreate(ownerId, count);
+        manager.EnsureCanCreate(ownerId, count, await manager.EffectiveQuotaAsync(ownerId, cancellationToken));
 
         List<RunInstance> started = [];
         try

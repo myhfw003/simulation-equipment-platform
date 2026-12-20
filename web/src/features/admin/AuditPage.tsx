@@ -62,6 +62,7 @@ const ACTION_LABEL: Record<string, string> = {
   'account.disable': '停用账号',
   'account.enable': '启用账号',
   'account.reset-password': '重置口令',
+  'account.run-quota': '设定单独配额',
   'user.import': '批量导入账号',
   'auth.login': '登录',
   'auth.login.failed': '登录失败',

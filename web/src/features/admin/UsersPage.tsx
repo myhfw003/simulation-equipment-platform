@@ -53,6 +53,8 @@ export function UsersPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [disabling, setDisabling] = useState<AdminUser>();
+  const [quotaTarget, setQuotaTarget] = useState<AdminUser>();
+  const [quotaValue, setQuotaValue] = useState('');
   const [importing, setImporting] = useState(false);
   const [csv, setCsv] = useState('');
   const [notice, setNotice] = useState('');
@@ -114,6 +116,21 @@ export function UsersPage() {
     setImporting(false);
     setCsv('');
     setNotice(`导入完成：新建 ${result.created} 个，跳过 ${result.skipped} 个，失败 ${result.failed} 个。`);
+    users.reload();
+  }
+
+  async function submitQuota() {
+    if (!quotaTarget) return;
+    const trimmed = quotaValue.trim();
+    const value = trimmed === '' ? null : Number(trimmed);
+    if (value !== null && (!Number.isInteger(value) || value < 0)) {
+      throw new Error('实例上限应为不小于 0 的整数；留空恢复全局默认，0 表示不限。');
+    }
+    await api.setRunQuota(quotaTarget.userName, value);
+    setQuotaTarget(undefined);
+    setNotice(value === null
+      ? `已恢复 ${quotaTarget.userName} 的默认实例上限。`
+      : `已将 ${quotaTarget.userName} 的实例上限设为 ${value === 0 ? '不限' : value + ' 个'}。`);
     users.reload();
   }
 
@@ -225,6 +242,11 @@ export function UsersPage() {
               <td className="sub">{ROLE_SCOPE[item.role] ?? '—'}</td>
               <td className="ta-r">
                 <div className="row-actions">
+                  <button className="btn ghost sm" title={item.runQuota === null || item.runQuota === undefined ? '沿用全局默认' : '已单独设定'}
+                    onClick={() => {
+                      setQuotaTarget(item);
+                      setQuotaValue(item.runQuota === null || item.runQuota === undefined ? '' : String(item.runQuota));
+                    }}>{item.runQuota === null || item.runQuota === undefined ? '配额' : `配额 ${item.runQuota === 0 ? '不限' : item.runQuota}`}</button>
                   <button className="btn ghost sm" onClick={() => {
                     setResetting(item);
                     setNewPassword('');
@@ -325,6 +347,28 @@ export function UsersPage() {
         <span className="label">确认新口令</span>
         <input className="input" type="password" value={confirmPassword} maxLength={64}
           autoComplete="new-password" onChange={event => setConfirmPassword(event.target.value)} />
+      </label>
+      {action.error && <div className="err-text" role="alert">{action.error}</div>}
+    </Modal>}
+
+    {quotaTarget && <Modal title="单独配额" width={460} onClose={() => setQuotaTarget(undefined)}
+      foot={<>
+        <button className="btn ghost" onClick={() => setQuotaTarget(undefined)}>取消</button>
+        <button className="btn primary" disabled={action.pending}
+          onClick={() => void action.run(submitQuota)}>
+          {action.pending ? '处理中…' : '保存'}
+        </button>
+      </>}>
+      <div className="modal-scene">
+        <b>{quotaTarget.displayName}</b>
+        <span className="mono">{quotaTarget.userName} · {ROLE_LABEL[quotaTarget.role]}</span>
+      </div>
+      <label className="field" style={{ marginTop: 12 }}>
+        <span className="label">同时运行的实例上限</span>
+        <input className="input" type="number" min={0} value={quotaValue}
+          placeholder="留空 = 沿用全局默认"
+          onChange={event => setQuotaValue(event.target.value)} />
+        <span className="hint">0 表示不限；留空恢复全局默认（学生默认 20 个）。</span>
       </label>
       {action.error && <div className="err-text" role="alert">{action.error}</div>}
     </Modal>}

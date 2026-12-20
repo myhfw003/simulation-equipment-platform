@@ -45,6 +45,9 @@ public static class AuthApi
             .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
         group.MapPost("/admin/users/{userName}/reset-password", ResetUserPassword)
             .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
+        // 单独配额：覆盖全局 Runs:MaxPerUser，0 不限，null 恢复默认。
+        group.MapPost("/admin/users/{userName}/run-quota", SetUserRunQuota)
+            .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
         group.MapPost("/admin/users/import", ImportUsers)
             .RequireAuthorization(new AuthorizeAttribute
             {
@@ -231,7 +234,7 @@ public static class AuthApi
         var result = users
             .Select(user => new AdminUserDto(
                 user.UserName, user.DisplayName, user.Role.ToString(), user.IsActive,
-                user.CreatedAt.ToUniversalTime(), user.Source))
+                user.CreatedAt.ToUniversalTime(), user.Source, user.RunQuota))
             .ToList();
 
         context.Response.Headers.CacheControl = "private, no-store";
@@ -309,7 +312,8 @@ public static class AuthApi
             role.ToString(),
             true,
             (user?.CreatedAt ?? DateTimeOffset.UtcNow).ToUniversalTime(),
-            user?.Source ?? "手工"));
+            user?.Source ?? "手工",
+            user?.RunQuota));
     }
 
     /// <summary>停用账号：不能登录，已登录会话在下一次请求时失效。</summary>
@@ -386,6 +390,37 @@ public static class AuthApi
 
         // 审计里不写口令本身。
         await audit.RecordAsync("account.reset-password", admin, "account", userName, null,
+            context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        return Results.NoContent();
+    }
+
+    /// <summary>管理员为某账号单独设定运行实例上限；null 恢复全局默认，0 不限。</summary>
+    private static async Task<IResult> SetUserRunQuota(
+        string userName,
+        HttpContext context,
+        AccountService accounts,
+        AuditService audit,
+        SetRunQuotaRequest? request,
+        CancellationToken cancellationToken)
+    {
+        string? admin = CurrentUserResolver.Resolve(context);
+        if (admin is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (request is null || request.MaxRuns is < 0 or > 100000)
+        {
+            return Results.BadRequest("实例上限应为 0（不限）到 100000 之间的整数，或 null 恢复默认。");
+        }
+
+        if (!await accounts.SetRunQuotaAsync(userName, request.MaxRuns, cancellationToken))
+        {
+            return Results.NotFound();
+        }
+
+        await audit.RecordAsync("account.run-quota", admin, "account", userName,
+            request.MaxRuns is null ? "恢复默认配额" : $"实例上限 {request.MaxRuns}",
             context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
         return Results.NoContent();
     }

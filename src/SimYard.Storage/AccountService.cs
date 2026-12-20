@@ -159,6 +159,25 @@ public sealed class AccountService(AppDbContext database)
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.PasswordHash, nextHash), cancellationToken) == 1;
     }
 
+    /// <summary>单独设定某账号的运行实例上限（0 = 不限，null = 恢复沿用全局默认）。账号不存在返回 false。</summary>
+    public async Task<bool> SetRunQuotaAsync(string userName, int? quota, CancellationToken cancellationToken = default)
+    {
+        if (quota is < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(quota));
+        }
+
+        var user = await FindAsync(userName, cancellationToken);
+        if (user is null)
+        {
+            return false;
+        }
+
+        user.RunQuota = quota;
+        await database.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     /// <summary>启用或停用账号。</summary>
     public async Task<bool> SetActiveAsync(
         string userName,

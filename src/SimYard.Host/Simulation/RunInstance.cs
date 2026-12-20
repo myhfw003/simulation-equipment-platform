@@ -54,9 +54,11 @@ public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
         TrustedNetworks trusted,
         SimulationScheduler scheduler,
         ModbusGateway modbus,
-        int historyCapacitySeconds = RunHistory.DefaultCapacitySeconds)
+        int historyCapacitySeconds = RunHistory.DefaultCapacitySeconds,
+        int durationMinutes = 0)
     {
         Id = id;
+        DurationMinutes = durationMinutes;
         Name = name;
         OwnerId = ownerId;
         Context = context;
@@ -85,6 +87,9 @@ public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
     private readonly long _schedulerId;
 
     internal long SchedulerId => _schedulerId;
+
+    /// <summary>本实例的最长运行分钟数（创建时按归属者角色确定）；0 表示不到期。</summary>
+    public int DurationMinutes { get; }
 
     /// <summary>实例 Id。</summary>
     public string Id { get; }

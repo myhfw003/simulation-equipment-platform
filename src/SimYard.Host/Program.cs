@@ -124,6 +124,7 @@ builder.Services.AddSingleton(services =>
         MaxRunsPerUser = config.GetValue<int?>("Runs:MaxPerUser") ?? 20,
         MaxTotalRuns = config.GetValue<int?>("Runs:MaxTotal") ?? 1000,
         MaxDurationMinutes = config.GetValue<int?>("Runs:MaxDurationMinutes") ?? 240,
+        StaffMaxDurationMinutes = config.GetValue<int?>("Runs:StaffMaxDurationMinutes") ?? 0,
         ActivationTimeoutMinutes = config.GetValue<int?>("Modbus:ActivationTimeoutMinutes") ?? 120,
         ActivationCheckSeconds = config.GetValue<int?>("Modbus:ActivationCheckSeconds") ?? 30,
         HistoryCapacitySeconds = config.GetValue<int?>("Runs:HistorySeconds") ?? RunHistory.DefaultCapacitySeconds,

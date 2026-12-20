@@ -74,6 +74,9 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     /// <summary>实例最长运行分钟数；0 表示不到期。默认 240。</summary>
     public int MaxDurationMinutes { get; init; } = 240;
 
+    /// <summary>教师与管理员实例的最长运行分钟数；0 表示不到期。默认 0（不限时长）。</summary>
+    public int StaffMaxDurationMinutes { get; init; } = 0;
+
     /// <summary>每个实例默认保留的点位历史秒数。</summary>
     public int HistoryCapacitySeconds { get; init; } = RunHistory.DefaultCapacitySeconds;
 
@@ -114,6 +117,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         ArgumentOutOfRangeException.ThrowIfNegative(MaxRunsPerUser);
         ArgumentOutOfRangeException.ThrowIfNegative(MaxTotalRuns);
         ArgumentOutOfRangeException.ThrowIfNegative(MaxDurationMinutes);
+        ArgumentOutOfRangeException.ThrowIfNegative(StaffMaxDurationMinutes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(HistoryCapacitySeconds);
         ArgumentOutOfRangeException.ThrowIfNegative(ActivationTimeoutMinutes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ActivationCheckSeconds);
@@ -121,10 +125,23 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         _watchdog = WatchdogAsync(_shutdown.Token);
     }
 
+    /// <summary>某用户的有效实例配额：账号单独设定的值优先，否则用全局 <see cref="MaxRunsPerUser"/>。0 表示不限。</summary>
+    public async Task<int> EffectiveQuotaAsync(string ownerId, CancellationToken cancellationToken = default)
+    {
+        using IServiceScope scope = _scopeFactory.CreateScope();
+        AccountService accounts = scope.ServiceProvider.GetRequiredService<AccountService>();
+        UserAccount? account = await accounts.FindAsync(ownerId, cancellationToken);
+        return account?.RunQuota ?? MaxRunsPerUser;
+    }
+
     /// <summary>预检能否再创建 <paramref name="count"/> 个实例（批量创建前置检查，避免开一半失败）。</summary>
-    public void EnsureCanCreate(string ownerId, int count)
+    /// <param name="ownerId">归属用户。</param>
+    /// <param name="count">本次要创建的数量。</param>
+    /// <param name="quotaOverride">已查好的该用户配额；null 时按全局默认 <see cref="MaxRunsPerUser"/>。</param>
+    public void EnsureCanCreate(string ownerId, int count, int? quotaOverride = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        int quota = quotaOverride ?? MaxRunsPerUser;
         lock (_gate)
         {
             if (_stopping is not null)
@@ -137,15 +154,29 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                 throw new RunConflictException($"本节点同时最多运行 {MaxTotalRuns} 个实例，请稍后再试或联系管理员。");
             }
 
-            if (MaxRunsPerUser > 0 && _runs.Values.Count(run => run.OwnerId == ownerId) + count > MaxRunsPerUser)
+            if (quota > 0 && _runs.Values.Count(run => run.OwnerId == ownerId) + count > quota)
             {
-                throw new RunConflictException($"每个用户最多创建 {MaxRunsPerUser} 个运行实例。");
+                throw new RunConflictException($"每个用户最多创建 {quota} 个运行实例。");
             }
 
             if (_gateway.ReservedCount + count > _gateway.Capacity)
             {
                 throw new RunConflictException("Modbus 网关站号已耗尽，请稍后再试或联系管理员。");
             }
+        }
+    }
+
+    // 在 _gate 内检查总上限与用户配额（同步版，正式创建路径用）。
+    private void CheckQuotaLocked(string ownerId, int count, int quota)
+    {
+        if (MaxTotalRuns > 0 && _runs.Count + count > MaxTotalRuns)
+        {
+            throw new RunConflictException($"本节点同时最多运行 {MaxTotalRuns} 个实例，请稍后再试或联系管理员。");
+        }
+
+        if (quota > 0 && _runs.Values.Count(run => run.OwnerId == ownerId) + count > quota)
+        {
+            throw new RunConflictException($"每个用户最多创建 {quota} 个运行实例。");
         }
     }
 
@@ -192,6 +223,9 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
         cancellationToken.ThrowIfCancellationRequested();
         BuiltScene scene = GreenhouseTemplate.CreateBuilder().Build(template);
+        (UserRole role, int? quotaOverride) = await LookupOwnerAsync(ownerId, cancellationToken);
+        int quota = quotaOverride ?? MaxRunsPerUser;
+        int durationMinutes = MaxDurationMinutesFor(role);
         RunInstance instance;
         CancellationTokenSource startup;
         lock (_gate)
@@ -201,19 +235,10 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                 throw new RunConflictException("服务正在停止。");
             }
 
-            if (MaxTotalRuns > 0 && _runs.Count >= MaxTotalRuns)
-            {
-                throw new RunConflictException($"本节点同时最多运行 {MaxTotalRuns} 个实例，请稍后再试或联系管理员。");
-            }
-
-            if (MaxRunsPerUser > 0 && _runs.Values.Count(run => run.OwnerId == ownerId) >= MaxRunsPerUser)
-            {
-                throw new RunConflictException($"每个用户最多创建 {MaxRunsPerUser} 个运行实例。");
-            }
-
+            CheckQuotaLocked(ownerId, 1, quota);
             cancellationToken.ThrowIfCancellationRequested();
             instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, partitions, deviceGroups,
-                historyCapacitySeconds ?? HistoryCapacitySeconds);
+                historyCapacitySeconds ?? HistoryCapacitySeconds, durationMinutes);
             startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         }
 
@@ -241,9 +266,22 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         }
     }
 
+    /// <summary>按角色给出到期分钟数：教师与管理员用 <see cref="StaffMaxDurationMinutes"/>，学生用 <see cref="MaxDurationMinutes"/>。</summary>
+    private int MaxDurationMinutesFor(UserRole role) =>
+        role is UserRole.Teacher or UserRole.Admin ? StaffMaxDurationMinutes : MaxDurationMinutes;
+
+    private async Task<(UserRole Role, int? QuotaOverride)> LookupOwnerAsync(string ownerId, CancellationToken cancellationToken)
+    {
+        using IServiceScope scope = _scopeFactory.CreateScope();
+        AccountService accounts = scope.ServiceProvider.GetRequiredService<AccountService>();
+        UserAccount? account = await accounts.FindAsync(ownerId, cancellationToken);
+        return (account?.Role ?? UserRole.Student, account?.RunQuota);
+    }
+
     // 在 _gate 内预留；Created 占配额，但不会通过查询接口提前公布。
     private RunInstance Reserve(string ownerId, string name, BuiltScene scene,
-        IReadOnlyList<ModbusPartition> partitions, IReadOnlyList<RunDeviceGroup> deviceGroups, int historyCapacitySeconds)
+        IReadOnlyList<ModbusPartition> partitions, IReadOnlyList<RunDeviceGroup> deviceGroups, int historyCapacitySeconds,
+        int durationMinutes)
     {
         // 持久化尝试的标识须跨宿主重启保持唯一；普通练习延续已有短编号。
         string runId;
@@ -312,7 +350,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             };
 
             RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(_mqttOptions), Release,
-                _clock, _logger, Trusted, _scheduler, _gateway, historyCapacitySeconds)
+                _clock, _logger, Trusted, _scheduler, _gateway, historyCapacitySeconds, durationMinutes)
             {
                 DeviceGroups = deviceGroups,
                 ComponentTypes = scene.Engine.Components.ToDictionary(
@@ -668,7 +706,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
 
     private async Task ExpireAsync(RunInstance instance, DateTimeOffset now)
     {
-        bool expired = MaxDurationMinutes > 0 && now - instance.CreatedAt >= TimeSpan.FromMinutes(MaxDurationMinutes);
+        int durationMinutes = instance.DurationMinutes;
+        bool expired = durationMinutes > 0 && now - instance.CreatedAt >= TimeSpan.FromMinutes(durationMinutes);
         bool changed = expired
             ? await instance.StopAsync()
             : await instance.DeactivateAsync(now.AddMinutes(-ActivationTimeoutMinutes));
@@ -684,7 +723,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             instance.OwnerId,
             "run",
             instance.Id,
-            expired ? $"达到 {MaxDurationMinutes} 分钟运行上限" : $"{ActivationTimeoutMinutes} 分钟没有客户端连接");
+            expired ? $"达到 {durationMinutes} 分钟运行上限" : $"{ActivationTimeoutMinutes} 分钟没有客户端连接");
     }
 
     /// <inheritdoc />

@@ -35,6 +35,8 @@ export type SceneTemplate = {
 export type AdminUser = {
   userName: string; displayName: string; role: 'Admin' | 'Teacher' | 'Student';
   isActive: boolean; createdAt: string; source: string;
+  // 管理员单独设定的实例上限；null 表示沿用全局默认，0 表示不限。
+  runQuota?: number | null;
 };
 export type ImportResult = { created: number; skipped: number; failed: number };
 export type AuditEntry = {
@@ -376,6 +378,8 @@ export function createApi(expire: () => void) {
     logout: () => send('/auth/logout', 'POST'),
     // 账号与审计（管理员）。
     adminUsers: () => send('/admin/users').then(json<AdminUser[]>),
+    setRunQuota: (userName: string, maxRuns: number | null) =>
+      send('/admin/users/' + encodeURIComponent(userName) + '/run-quota', 'POST', { maxRuns }),
     createUser: (input: { userName: string; displayName: string; password: string; role: string }) =>
       send('/admin/users', 'POST', input).then(json<AdminUser>),
     importUsers: (csv: string) =>

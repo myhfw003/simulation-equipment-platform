@@ -529,7 +529,12 @@ public sealed record AdminUserDto(
     string Role,
     bool IsActive,
     DateTimeOffset CreatedAt,
-    string Source);
+    string Source,
+    int? RunQuota = null);
+
+/// <summary>管理员为某账号单独设定运行实例上限。</summary>
+/// <param name="MaxRuns">实例上限；0 表示不限；null 表示恢复沿用全局默认。</param>
+public sealed record SetRunQuotaRequest(int? MaxRuns);
 
 /// <summary>审计查询的结果。</summary>
 /// <param name="Items">本页记录。</param>

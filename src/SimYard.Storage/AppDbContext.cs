@@ -41,6 +41,9 @@ public sealed class UserAccount
 
     /// <summary>来源，如「导入」或「初始化」。</summary>
     public string Source { get; set; } = "手工";
+
+    /// <summary>单独给这个账号设定的运行实例上限（覆盖全局 <c>Runs:MaxPerUser</c>）。为空表示沿用全局默认。</summary>
+    public int? RunQuota { get; set; }
 }
 
 /// <summary>
