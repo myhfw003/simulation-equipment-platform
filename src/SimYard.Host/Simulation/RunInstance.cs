@@ -70,7 +70,10 @@ public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
         _scheduler = scheduler;
         _schedulerId = scheduler.Register(this);
         _modbus = modbus;
-        History = new RunHistory(Math.Max(1, historyCapacitySeconds));
+        // 点位键在创建时算好（组件在构建场景时已声明全部点位），帧内存值数组。
+        History = new RunHistory(
+            [.. context.Engine.Snapshot().Select(tag => tag.ComponentId + "." + tag.TagName)],
+            Math.Max(1, historyCapacitySeconds));
     }
 
     private readonly ModbusGateway _modbus;

@@ -190,7 +190,10 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
             }
         }
 
-        await using IDbContextTransaction transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        // 调用方（如批量展开）已经在事务里时直接加入，不另起事务。
+        IDbContextTransaction? transaction = database.Database.CurrentTransaction is null
+            ? await database.Database.BeginTransactionAsync(cancellationToken)
+            : null;
         try
         {
             repository.AddRange(rows);
@@ -205,12 +208,26 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
             }
 
             await repository.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
         }
         catch
         {
-            await transaction.RollbackAsync(cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+
             throw;
+        }
+        finally
+        {
+            if (transaction is not null)
+            {
+                await transaction.DisposeAsync();
+            }
         }
 
         return rows;
@@ -282,7 +299,10 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
             displayBases[row] = DisplayNameFor(displayNames, rows.Count - 1) ?? descriptor.DisplayName;
         }
 
-        await using IDbContextTransaction transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        // 调用方已经在事务里时直接加入，不另起事务。
+        IDbContextTransaction? transaction = database.Database.CurrentTransaction is null
+            ? await database.Database.BeginTransactionAsync(cancellationToken)
+            : null;
         try
         {
             repository.AddRange(rows);
@@ -296,12 +316,26 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
             }
 
             await repository.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
         }
         catch
         {
-            await transaction.RollbackAsync(cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+
             throw;
+        }
+        finally
+        {
+            if (transaction is not null)
+            {
+                await transaction.DisposeAsync();
+            }
         }
 
         return rows;

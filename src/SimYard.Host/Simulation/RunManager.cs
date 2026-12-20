@@ -121,6 +121,34 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         _watchdog = WatchdogAsync(_shutdown.Token);
     }
 
+    /// <summary>预检能否再创建 <paramref name="count"/> 个实例（批量创建前置检查，避免开一半失败）。</summary>
+    public void EnsureCanCreate(string ownerId, int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        lock (_gate)
+        {
+            if (_stopping is not null)
+            {
+                throw new RunConflictException("服务正在停止。");
+            }
+
+            if (MaxTotalRuns > 0 && _runs.Count + count > MaxTotalRuns)
+            {
+                throw new RunConflictException($"本节点同时最多运行 {MaxTotalRuns} 个实例，请稍后再试或联系管理员。");
+            }
+
+            if (MaxRunsPerUser > 0 && _runs.Values.Count(run => run.OwnerId == ownerId) + count > MaxRunsPerUser)
+            {
+                throw new RunConflictException($"每个用户最多创建 {MaxRunsPerUser} 个运行实例。");
+            }
+
+            if (_gateway.ReservedCount + count > _gateway.Capacity)
+            {
+                throw new RunConflictException("Modbus 网关站号已耗尽，请稍后再试或联系管理员。");
+            }
+        }
+    }
+
     /// <summary>先构建和验证，成功后才预留配额、租约、凭据。</summary>
     public Task<RunInstance> CreateAsync(
         string ownerId,
@@ -148,8 +176,9 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         SceneTemplate template,
         IReadOnlyList<ModbusPartition> partitions,
         IReadOnlyList<RunDeviceGroup>? deviceGroups = null,
-        CancellationToken cancellationToken = default) =>
-        StartNewAsync(ownerId, name, template, partitions, deviceGroups ?? [], cancellationToken);
+        CancellationToken cancellationToken = default,
+        int? historyCapacitySeconds = null) =>
+        StartNewAsync(ownerId, name, template, partitions, deviceGroups ?? [], cancellationToken, historyCapacitySeconds);
 
     private async Task<RunInstance> StartNewAsync(
         string ownerId,
@@ -157,7 +186,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         SceneTemplate template,
         IReadOnlyList<ModbusPartition> partitions,
         IReadOnlyList<RunDeviceGroup> deviceGroups,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? historyCapacitySeconds = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
         cancellationToken.ThrowIfCancellationRequested();
@@ -182,7 +212,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, partitions, deviceGroups);
+            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, partitions, deviceGroups,
+                historyCapacitySeconds ?? HistoryCapacitySeconds);
             startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         }
 
@@ -212,7 +243,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
 
     // 在 _gate 内预留；Created 占配额，但不会通过查询接口提前公布。
     private RunInstance Reserve(string ownerId, string name, BuiltScene scene,
-        IReadOnlyList<ModbusPartition> partitions, IReadOnlyList<RunDeviceGroup> deviceGroups)
+        IReadOnlyList<ModbusPartition> partitions, IReadOnlyList<RunDeviceGroup> deviceGroups, int historyCapacitySeconds)
     {
         // 持久化尝试的标识须跨宿主重启保持唯一；普通练习延续已有短编号。
         string runId;
@@ -281,7 +312,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             };
 
             RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(_mqttOptions), Release,
-                _clock, _logger, Trusted, _scheduler, _gateway, HistoryCapacitySeconds)
+                _clock, _logger, Trusted, _scheduler, _gateway, historyCapacitySeconds)
             {
                 DeviceGroups = deviceGroups,
                 ComponentTypes = scene.Engine.Components.ToDictionary(
@@ -290,6 +321,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                     StringComparer.Ordinal),
             };
             _runs.Add(runId, instance);
+            EnforceHistoryBudget();
             return instance;
         }
         catch
@@ -390,6 +422,58 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             lock (_gate)
             {
                 return _runs.Values.Count(IsPublished);
+            }
+        }
+    }
+
+    /// <summary>全部实例点位历史的估算总字节数（受 <see cref="HistoryBudgetMegabytes"/> 约束）。</summary>
+    public long HistoryEstimatedBytes
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _runs.Values.Sum(run => run.History.EstimatedBytes);
+            }
+        }
+    }
+
+    /// <summary>超出历史内存预算时，按最久未访问优先调小实例的保留秒数（不低于 <see cref="RunHistory.MinCapacitySeconds"/>）。</summary>
+    private void EnforceHistoryBudget()
+    {
+        if (HistoryBudgetMegabytes <= 0)
+        {
+            return;
+        }
+
+        long budget = (long)HistoryBudgetMegabytes * 1024 * 1024;
+        long total = _runs.Values.Sum(run => run.History.EstimatedBytes);
+        if (total <= budget)
+        {
+            return;
+        }
+
+        foreach (RunInstance run in _runs.Values.OrderBy(run => run.History.LastAccessTimestamp).ToList())
+        {
+            if (total <= budget)
+            {
+                break;
+            }
+
+            RunHistory history = run.History;
+            int capacity = history.CapacitySeconds;
+            if (capacity <= RunHistory.MinCapacitySeconds)
+            {
+                continue;
+            }
+
+            long excess = total - budget;
+            int cut = (int)Math.Ceiling(excess / (double)Math.Max(1, history.BytesPerSecond)) + 1;
+            int target = Math.Max(RunHistory.MinCapacitySeconds, capacity - cut);
+            if (target < capacity)
+            {
+                history.Resize(target);
+                total = _runs.Values.Sum(item => item.History.EstimatedBytes);
             }
         }
     }

@@ -136,7 +136,7 @@ public sealed record SceneSaveRequest(
 /// <param name="Persist">
 /// 是否保留展开明细（设备实例、地址段）。默认保留；共享实例一律保留。
 /// </param>
-public sealed record InstantiateSceneRequest(string? Name = null, string? Mode = null, bool Persist = true);
+public sealed record InstantiateSceneRequest(string? Name = null, string? Mode = null, bool Persist = true, int Count = 1);
 
 /// <summary>场景实例里的一台设备。</summary>
 /// <param name="SerialNumber">序列号。</param>

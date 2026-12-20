@@ -172,7 +172,81 @@ public sealed class SceneService(
         string ownerId,
         int sceneId,
         InstantiateSceneRequest request,
+        CancellationToken cancellationToken = default,
+        int? historyCapacitySeconds = null)
+    {
+        string name = request.Name ?? string.Empty;
+        SceneInstanceDto dto = await InstantiateCoreAsync(
+            ownerId, sceneId, request with { Name = name, Count = 1 }, historyCapacitySeconds, null, cancellationToken);
+        return dto;
+    }
+
+    /// <summary>一次批量展开的上限。</summary>
+    public const int MaxBulkCount = 50;
+
+    /// <summary>
+    /// 展开一个或多个运行实例。<c>Count &gt; 1</c> 时名称按「名称-01、名称-02…」编号，
+    /// 设备与实例行在同一个数据库事务里写，历史保留秒数取批量默认值（300 秒）。
+    /// </summary>
+    public async Task<IReadOnlyList<SceneInstanceDto>> InstantiateManyAsync(
+        string ownerId,
+        int sceneId,
+        InstantiateSceneRequest request,
         CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
+        int count = request.Count < 1 ? 1 : request.Count;
+        if (count > MaxBulkCount)
+        {
+            throw new SceneException($"一次最多展开 {MaxBulkCount} 个实例。");
+        }
+
+        if (count == 1)
+        {
+            return [await InstantiateAsync(ownerId, sceneId, request, cancellationToken)];
+        }
+
+        // 先整体预检配额与网关容量，避免开一半才发现不够。
+        SceneRow scene = await FindVisibleAsync(sceneId, ownerId, cancellationToken);
+        string baseName = string.IsNullOrWhiteSpace(request.Name) ? scene.Name : request.Name.Trim();
+        manager.EnsureCanCreate(ownerId, count);
+
+        List<RunInstance> started = [];
+        try
+        {
+            return await repository.InTransactionAsync(async () =>
+            {
+                List<SceneInstanceDto> results = [];
+                for (int i = 1; i <= count; i++)
+                {
+                    SceneInstanceDto dto = await InstantiateCoreAsync(
+                        ownerId,
+                        sceneId,
+                        request with { Name = $"{baseName}-{i:00}", Count = 1 },
+                        RunHistory.BulkCapacitySeconds,
+                        started,
+                        cancellationToken);
+                    results.Add(dto);
+                }
+
+                return results;
+            }, cancellationToken);
+        }
+        catch
+        {
+            // 数据库事务已回滚，把已经起的实例也停掉，不留半截。
+            await Task.WhenAll(started.Select(run => run.StopAsync()));
+            throw;
+        }
+    }
+
+    private async Task<SceneInstanceDto> InstantiateCoreAsync(
+        string ownerId,
+        int sceneId,
+        InstantiateSceneRequest request,
+        int? historyCapacitySeconds,
+        List<RunInstance>? started,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
         // 展开公开的场景不需要是它的作者：场景库的意义就在这儿。
@@ -296,7 +370,8 @@ public sealed class SceneService(
         string name = string.IsNullOrWhiteSpace(request.Name) ? scene.Name : request.Name.Trim();
         RunInstance run = await manager.CreateAsync(
             ownerId, name, assembled.Template, partitions, [new RunDeviceGroup(
-                DeviceGroupService.PersonalUnitId, true, runDevices)], cancellationToken);
+                DeviceGroupService.PersonalUnitId, true, runDevices)], cancellationToken, historyCapacitySeconds);
+        started?.Add(run);
 
         IReadOnlyList<SceneInstanceDeviceDetailDto> detail = BuildDetail(assembly, assembled.Groups, bySerial);
 
@@ -458,6 +533,16 @@ public sealed class SceneService(
         }
 
         return result;
+    }
+
+    /// <summary>某个场景下展开过的实例 RunId（供实例列表按场景筛选；可见性仍由调用方按实例判断）。</summary>
+    public async Task<IReadOnlyList<string>> ListRunIdsBySceneAsync(int sceneId, CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<SceneInstanceRow> rows = await repository.ListAllInstancesAsync(cancellationToken);
+        return rows.Where(row => row.SceneId == sceneId)
+            .Select(row => row.RunId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>按 Id 读场景实例。归属者与参与者都能读。</summary>

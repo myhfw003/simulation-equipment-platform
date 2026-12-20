@@ -222,6 +222,54 @@ public sealed record ConnectionInfoDto(
     string? MqttPassword,
     string MqttTopicPrefix);
 
+/// <summary>实例列表的一页。</summary>
+/// <param name="Items">当前页的实例。</param>
+/// <param name="Total">筛选后的总数。</param>
+/// <param name="Skip">跳过的条数。</param>
+/// <param name="Take">本页最多条数。</param>
+public sealed record RunPageDto(IReadOnlyList<RunDetail> Items, int Total, int Skip, int Take);
+
+/// <summary>批量操作请求：实例 Id 列表。</summary>
+/// <param name="RunIds">要操作的实例 Id。</param>
+public sealed record BatchRunsRequest(IReadOnlyList<string> RunIds);
+
+/// <summary>批量激活的一项结果。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="Ok">是否激活成功。</param>
+/// <param name="Port">Modbus 端口。</param>
+/// <param name="UnitId">站号。</param>
+/// <param name="Error">失败原因；成功时为 null。</param>
+public sealed record BatchActivateItem(string RunId, bool Ok, int? Port, int? UnitId, string? Error);
+
+/// <summary>批量停止的一项结果。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="Ok">是否停止成功（已停止也算成功）。</param>
+/// <param name="Error">失败原因；成功时为 null。</param>
+public sealed record BatchStopItem(string RunId, bool Ok, string? Error);
+
+/// <summary>批量导出的连接信息（含 MQTT 凭据，只在登录态下返回）。</summary>
+/// <param name="RunId">实例 Id。</param>
+/// <param name="Name">实例名称。</param>
+/// <param name="ModbusHost">Modbus 对外地址。</param>
+/// <param name="Port">Modbus 端口。</param>
+/// <param name="UnitId">站号。</param>
+/// <param name="MqttHost">MQTT 对外地址。</param>
+/// <param name="MqttPort">MQTT 端口。</param>
+/// <param name="MqttUserName">MQTT 用户名。</param>
+/// <param name="MqttPassword">MQTT 密码。</param>
+/// <param name="MqttTopicPrefix">主题前缀。</param>
+public sealed record BatchConnectionInfoItem(
+    string RunId,
+    string Name,
+    string ModbusHost,
+    int Port,
+    int UnitId,
+    string MqttHost,
+    int MqttPort,
+    string? MqttUserName,
+    string? MqttPassword,
+    string MqttTopicPrefix);
+
 /// <summary>仿真时钟状态。</summary>
 /// <param name="RunId">实例 Id。</param>
 /// <param name="State">实例状态，如 Running / Paused / Stopped。</param>

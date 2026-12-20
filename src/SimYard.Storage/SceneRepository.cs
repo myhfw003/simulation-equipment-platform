@@ -106,6 +106,24 @@ public static class SceneInstanceMode
 /// <summary>场景与场景实例的持久化。只做存取，不含设备类型的知识。</summary>
 public sealed class SceneRepository(AppDbContext database)
 {
+    /// <summary>在一个数据库事务里执行一组写操作：全部成功才提交，任何异常都回滚。</summary>
+    public async Task<T> InTransactionAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken = default)
+    {
+        await using Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction =
+            await database.Database.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            T result = await action();
+            await transaction.CommitAsync(cancellationToken);
+            return result;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
     /// <summary>列出某人可见的场景：公开的场景库，加上自己私有的。</summary>
     public async Task<IReadOnlyList<SceneRow>> ListVisibleAsync(
         string ownerId,

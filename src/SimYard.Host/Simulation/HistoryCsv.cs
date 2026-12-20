@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using SimYard.Core;
 
 namespace SimYard.Host.Simulation;
 
@@ -10,7 +11,7 @@ namespace SimYard.Host.Simulation;
 internal static class HistoryCsv
 {
     /// <summary>拼历史 CSV（UTF-8 带 BOM，便于表格软件识别中文表头）。</summary>
-    public static byte[] Build(string runId, IReadOnlyList<HistoryFrame> frames)
+    public static byte[] Build(string runId, IReadOnlyList<string> keys, IReadOnlyList<HistoryFrame> frames)
     {
         using MemoryStream stream = new();
         using (StreamWriter writer = new(stream, new UTF8Encoding(true), leaveOpen: true) { NewLine = "\r\n" })
@@ -18,15 +19,14 @@ internal static class HistoryCsv
             writer.WriteLine("elapsedSeconds,simTime,point,value,quality");
             foreach (HistoryFrame frame in frames)
             {
-                foreach ((string point, double value) in frame.Values)
+                for (int i = 0; i < keys.Count; i++)
                 {
-                    string quality = frame.Qualities.TryGetValue(point, out string? q) ? q : string.Empty;
                     writer.WriteLine(string.Join(',',
                         frame.ElapsedSeconds.ToString(CultureInfo.InvariantCulture),
                         frame.SimTime.ToString("O", CultureInfo.InvariantCulture),
-                        Cell(point),
-                        value.ToString("R", CultureInfo.InvariantCulture),
-                        quality));
+                        Cell(keys[i]),
+                        frame.Values[i].ToString("R", CultureInfo.InvariantCulture),
+                        ((TagQuality)frame.Qualities[i]).ToString()));
                 }
             }
         }

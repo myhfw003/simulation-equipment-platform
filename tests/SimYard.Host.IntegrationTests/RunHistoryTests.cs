@@ -17,7 +17,7 @@ public sealed class RunHistoryTests : IClassFixture<TestHostFactory>
     [Fact]
     public void 环形缓冲按整秒记帧_只保留最近容量()
     {
-        RunHistory history = new(3);
+        RunHistory history = new(["th.temperature"], 3);
         Assert.Equal(-1, history.LastRecordedSecond);
         Assert.True(history.Record(0.0, DateTimeOffset.UnixEpoch, [Tag("th.temperature", 20.0, TagQuality.Good)]));
         Assert.False(history.Record(0.4, DateTimeOffset.UnixEpoch, [Tag("th.temperature", 20.4, TagQuality.Good)]));
@@ -29,10 +29,18 @@ public sealed class RunHistoryTests : IClassFixture<TestHostFactory>
         IReadOnlyList<HistoryFrame> frames = history.Snapshot();
         Assert.Equal(3, frames.Count);
         Assert.Equal([1, 2, 3], frames.Select(frame => (int)frame.ElapsedSeconds).ToArray());
-        Assert.Equal(21.0, frames[0].Values["th.temperature"]);
-        Assert.Equal("Bad", frames[^1].Qualities["th.temperature"]);
+        Assert.Equal(21.0, frames[0].Values[0]);
+        Assert.Equal((byte)TagQuality.Bad, frames[^1].Qualities[0]);
         Assert.Equal(3, history.LastRecordedSecond);
         Assert.False(history.Record(3.9, DateTimeOffset.UnixEpoch, [Tag("th.temperature", 0, TagQuality.Good)]));
+
+        // 调小容量立即丢掉旧帧；按数组存储的每帧估算约 0.2–0.3 KB（20 点位）。
+        long before = history.EstimatedBytes;
+        history.Resize(2);
+        Assert.Equal(2, history.Count);
+        Assert.Equal(2, history.CapacitySeconds);
+        Assert.True(history.EstimatedBytes < before);
+        Assert.Equal([2, 3], history.Snapshot().Select(frame => (int)frame.ElapsedSeconds).ToArray());
     }
 
     [Fact]

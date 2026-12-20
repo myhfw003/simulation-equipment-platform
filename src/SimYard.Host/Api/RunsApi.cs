@@ -55,6 +55,9 @@ public static class RunsApi
         group.MapGet("/{runId}/debug/mqtt-sample", GetMqttSample);
         // 点位历史：每仿真秒一帧，内存保留最近 30 分钟。
         group.MapGet("/{runId}/history", GetHistory);
+        group.MapPost("/batch/activate", BatchActivate);
+        group.MapPost("/batch/stop", BatchStop);
+        group.MapPost("/batch/connection-info", BatchConnectionInfo);
     }
 
     /// <summary>
@@ -757,13 +760,41 @@ public static class RunsApi
             }
         }
 
+        // 筛选：按状态（Running / Paused …）与场景 Id。
+        string? statusFilter = context.Request.Query["status"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(statusFilter))
+        {
+            runs = runs.Where(run => run.State.ToString().Equals(statusFilter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        string? sceneFilter = context.Request.Query["sceneId"].FirstOrDefault();
+        if (int.TryParse(sceneFilter, out int sceneId))
+        {
+            HashSet<string> sceneRunIds = [.. await scenes.ListRunIdsBySceneAsync(sceneId, cancellationToken)];
+            runs = runs.Where(run => sceneRunIds.Contains(run.Id)).ToList();
+        }
+
+        // 分页：带 skip 或 take 参数时返回 {items,total,skip,take}；否则保持旧行为返回数组。
+        bool paged = context.Request.Query.ContainsKey("skip") || context.Request.Query.ContainsKey("take");
+        int total = runs.Count;
+        int skip = 0;
+        int take = total;
+        if (paged)
+        {
+            skip = Math.Max(0, int.TryParse(context.Request.Query["skip"].FirstOrDefault(), out int parsedSkip) ? parsedSkip : 0);
+            take = int.TryParse(context.Request.Query["take"].FirstOrDefault(), out int parsedTake) ? Math.Clamp(parsedTake, 1, 200) : 50;
+            runs = runs.Skip(skip).Take(take).ToList();
+        }
+
         List<RunDetail> details = [];
         foreach (RunInstance run in runs)
         {
             details.Add(ToDetail(run, await MayUseAsync(scenes, run, owner)));
         }
 
-        return Results.Ok(details);
+        return paged
+            ? Results.Ok(new RunPageDto(details, total, skip, take))
+            : Results.Ok(details);
     }
 
     private static async Task<IResult> Get(
@@ -1030,18 +1061,42 @@ public static class RunsApi
         {
             // 长表：每个点位、每一帧一行，质量另列；与 json 的帧结构等价。
             return Results.File(
-                HistoryCsv.Build(run.Id, frames),
+                HistoryCsv.Build(run.Id, run.History.Keys, frames),
                 "text/csv; charset=utf-8",
                 $"history-{run.Id}.csv");
         }
 
+        IReadOnlyList<string> keys = run.History.Keys;
         return Results.Ok(new RunHistoryDto(
             run.Id,
             run.State.ToString(),
             run.History.CapacitySeconds,
             1,
             [.. frames.Select(frame => new HistoryFrameDto(
-                frame.ElapsedSeconds, frame.SimTime, frame.Values, frame.Qualities))]));
+                frame.ElapsedSeconds, frame.SimTime, ToDictionary(keys, frame.Values),
+                ToDictionary(keys, frame.Qualities)))]));
+    }
+
+    private static Dictionary<string, T> ToDictionary<T>(IReadOnlyList<string> keys, T[] values)
+    {
+        Dictionary<string, T> result = new(keys.Count, StringComparer.Ordinal);
+        for (int i = 0; i < keys.Count; i++)
+        {
+            result[keys[i]] = values[i];
+        }
+
+        return result;
+    }
+
+    private static Dictionary<string, string> ToDictionary(IReadOnlyList<string> keys, byte[] qualities)
+    {
+        Dictionary<string, string> result = new(keys.Count, StringComparer.Ordinal);
+        for (int i = 0; i < keys.Count; i++)
+        {
+            result[keys[i]] = ((SimYard.Core.TagQuality)qualities[i]).ToString();
+        }
+
+        return result;
     }
 
     private static async Task<IResult> GetWiring(
@@ -1210,6 +1265,226 @@ public static class RunsApi
     }
 
     // 只使用宿主解析的远端地址，不直接采信客户端提供的转发头。
+    /// <summary>批量激活：逐项返回结果，单项失败不影响其他实例。</summary>
+    private static async Task<IResult> BatchActivate(
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        BatchRunsRequest? request = await ReadBatchRequestAsync(context, cancellationToken);
+        if (request is null || request.RunIds.Count == 0)
+        {
+            return Results.BadRequest("请提供要激活的实例 Id 列表。");
+        }
+
+        if (request.RunIds.Count > MaxBatchSize)
+        {
+            return Results.BadRequest($"一次最多批量操作 {MaxBatchSize} 个实例。");
+        }
+
+        string ip = SourceIp(context);
+        List<BatchActivateItem> results = [];
+        int succeeded = 0;
+        foreach (string runId in request.RunIds.Distinct(StringComparer.Ordinal))
+        {
+            RunInstance? run = manager.Find(runId);
+            if (run is null)
+            {
+                results.Add(new BatchActivateItem(runId, false, null, null, "实例不存在"));
+                continue;
+            }
+
+            if (!await MayUseAsync(scenes, run, owner))
+            {
+                results.Add(new BatchActivateItem(runId, false, null, null, "无权限"));
+                continue;
+            }
+
+            try
+            {
+                if (!await run.ActivateAsync(ip))
+                {
+                    results.Add(new BatchActivateItem(runId, false, null, null, "实例状态不允许激活"));
+                    continue;
+                }
+            }
+            catch (InvalidOperationException exception)
+            {
+                results.Add(new BatchActivateItem(runId, false, null, null, exception.Message));
+                continue;
+            }
+
+            int unitId = run.Context.ModbusPartitions.Count > 0
+                ? run.Context.ModbusPartitions[0].UnitId
+                : run.Context.ConnectionInfo.UnitId;
+            results.Add(new BatchActivateItem(runId, true, run.Port, unitId, null));
+            succeeded++;
+        }
+
+        await audit.RecordAsync("run.activate.batch", owner, "run", "batch",
+            $"批量激活 {succeeded}/{results.Count}", ip, cancellationToken);
+        return Results.Ok(results);
+    }
+
+    /// <summary>批量停止：逐项返回结果（已停止算成功）。</summary>
+    private static async Task<IResult> BatchStop(
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        BatchRunsRequest? request = await ReadBatchRequestAsync(context, cancellationToken);
+        if (request is null || request.RunIds.Count == 0)
+        {
+            return Results.BadRequest("请提供要停止的实例 Id 列表。");
+        }
+
+        if (request.RunIds.Count > MaxBatchSize)
+        {
+            return Results.BadRequest($"一次最多批量操作 {MaxBatchSize} 个实例。");
+        }
+
+        List<BatchStopItem> results = [];
+        int succeeded = 0;
+        foreach (string runId in request.RunIds.Distinct(StringComparer.Ordinal))
+        {
+            RunInstance? run = manager.Find(runId);
+            bool participant = run is not null && await scenes.IsParticipantAsync(runId, owner);
+            StopOutcome outcome = await manager.StopAsync(owner, runId, participant);
+            if (outcome is StopOutcome.Stopped or StopOutcome.AlreadyStopped)
+            {
+                results.Add(new BatchStopItem(runId, true, null));
+                succeeded++;
+            }
+            else
+            {
+                results.Add(new BatchStopItem(runId, false, "实例不存在或无权限"));
+            }
+        }
+
+        await audit.RecordAsync("run.stop.batch", owner, "run", "batch",
+            $"批量停止 {succeeded}/{results.Count}", SourceIp(context), cancellationToken);
+        return Results.Ok(results);
+    }
+
+    /// <summary>批量导出连接信息（JSON 或 CSV），含 MQTT 凭据；仅归属者与参与者可导出各自的实例。</summary>
+    private static async Task<IResult> BatchConnectionInfo(
+        string? format,
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        AuditService audit,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        BatchRunsRequest? request = await ReadBatchRequestAsync(context, cancellationToken);
+        if (request is null || request.RunIds.Count == 0)
+        {
+            return Results.BadRequest("请提供要导出的实例 Id 列表。");
+        }
+
+        if (request.RunIds.Count > MaxBatchSize)
+        {
+            return Results.BadRequest($"一次最多批量导出 {MaxBatchSize} 个实例。");
+        }
+
+        List<BatchConnectionInfoItem> items = [];
+        foreach (string runId in request.RunIds.Distinct(StringComparer.Ordinal))
+        {
+            RunInstance? run = manager.Find(runId);
+            if (run is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (!await MayUseAsync(scenes, run, owner) && !(CurrentUserResolver.Role(context) is { } role && LessonAccess.CanViewAllInstances(role)))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            var info = run.Context.ConnectionInfo;
+            int unitId = run.Context.ModbusPartitions.Count > 0
+                ? run.Context.ModbusPartitions[0].UnitId
+                : info.UnitId;
+            items.Add(new BatchConnectionInfoItem(
+                run.Id, run.Name, manager.ModbusPublicHost, info.Port, unitId,
+                manager.MqttPublicHost, info.MqttPort, info.MqttUserName, info.MqttPassword,
+                info.MqttTopicPrefix));
+        }
+
+        await audit.RecordAsync("run.connection-info.batch", owner, "run", "batch",
+            $"批量导出连接信息 {items.Count} 个实例", SourceIp(context), cancellationToken);
+        context.Response.Headers.CacheControl = "private, no-store";
+        if (string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.File(
+                BuildConnectionCsv(items),
+                "text/csv; charset=utf-8",
+                "connections.csv");
+        }
+
+        return Results.Ok(items);
+    }
+
+    private const int MaxBatchSize = 200;
+
+    private static async Task<BatchRunsRequest?> ReadBatchRequestAsync(HttpContext context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await context.Request.ReadFromJsonAsync<BatchRunsRequest>(cancellationToken);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static byte[] BuildConnectionCsv(IReadOnlyList<BatchConnectionInfoItem> items)
+    {
+        using MemoryStream stream = new();
+        using (StreamWriter writer = new(stream, new System.Text.UTF8Encoding(true), leaveOpen: true) { NewLine = "\r\n" })
+        {
+            writer.WriteLine("runId,name,modbusHost,port,unitId,mqttHost,mqttPort,mqttUserName,mqttPassword,mqttTopicPrefix");
+            foreach (BatchConnectionInfoItem item in items)
+            {
+                writer.WriteLine(string.Join(',', new[]
+                {
+                    item.RunId, item.Name, item.ModbusHost, item.Port.ToString(), item.UnitId.ToString(),
+                    item.MqttHost, item.MqttPort.ToString(), item.MqttUserName ?? string.Empty,
+                    item.MqttPassword ?? string.Empty, item.MqttTopicPrefix,
+                }.Select(CsvCell)));
+            }
+        }
+
+        return stream.ToArray();
+    }
+
+    private static string CsvCell(string text) =>
+        text.Contains(',') || text.Contains('"') || text.Contains('\n')
+            ? "\"" + text.Replace("\"", "\"\"") + "\""
+            : text;
+
     private static string SourceIp(HttpContext context)
     {
         System.Net.IPAddress? address = context.Connection.RemoteIpAddress;

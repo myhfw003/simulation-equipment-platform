@@ -27,7 +27,6 @@ public sealed class ModbusGateway : IAsyncDisposable
     private readonly object _gate = new();
     private readonly Dictionary<int, PortSlot> _ports = [];
     private readonly Dictionary<string, Reservation> _byRun = new(StringComparer.Ordinal);
-    private readonly Dictionary<int, int> _usedPerPort = [];
 
     public ModbusGateway(int portStart, int portEnd, IPAddress boundAddress)
     {
@@ -95,26 +94,39 @@ public sealed class ModbusGateway : IAsyncDisposable
 
             for (int candidate = _portStart; candidate <= _portEnd; candidate++)
             {
-                if (_usedPerPort.TryGetValue(candidate, out int used) && used >= LastUnitId - FirstUnitId + 1)
+                if (_ports.TryGetValue(candidate, out PortSlot? slot))
+                {
+                    // 这个端口已经是网关自己的监听端口：直接在同一端口上要下一个空闲站号。
+                    if (slot.TryReserve(runId, out unitId))
+                    {
+                        port = candidate;
+                        _byRun[runId] = new Reservation(candidate, unitId);
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                // 该端口已被别的进程占用就跳过，不留给激活时才发现。
+                if (!PortSlot.IsFree(candidate))
                 {
                     continue;
                 }
 
-                int free = (_usedPerPort.GetValueOrDefault(candidate)) + FirstUnitId;
-                _usedPerPort[candidate] = used + 1;
+                var created = new PortSlot(candidate, _boundAddress, id => Resolve(candidate, id));
+                if (!created.TryArm())
+                {
+                    continue;
+                }
+
+                if (!created.TryReserve(runId, out unitId))
+                {
+                    continue;
+                }
+
                 port = candidate;
-                unitId = free;
-                var slot = new PortSlot(candidate, _boundAddress, unitId1 => Resolve(candidate, unitId1));
-                // 并在这一步就试着起监听：端口被本机别的进程占着时直接跳过，不留给激活时才发现。
-                if (!PortSlot.IsFree(candidate) || !slot.TryArm())
-                {
-                    continue;
-                }
-
-                slot.Reservations.Add(runId);
-                slot.ReservedUnits.Add(free);
-                _ports[candidate] = slot;
-                _byRun[runId] = new Reservation(candidate, free);
+                _ports[candidate] = created;
+                _byRun[runId] = new Reservation(candidate, unitId);
                 return true;
             }
 
@@ -203,7 +215,7 @@ public sealed class ModbusGateway : IAsyncDisposable
         {
             if (_byRun.Remove(runId, out Reservation? reservation) && _ports.TryGetValue(reservation.Port, out PortSlot? slot))
             {
-                slot.Release(runId);
+                slot.Release(runId, reservation.UnitId);
             }
         }
     }
@@ -251,10 +263,30 @@ public sealed class ModbusGateway : IAsyncDisposable
             _resolve = resolve;
         }
 
-        public HashSet<string> Reservations { get; } = [];
+        // 已预留、尚未激活的站号：实例 Id → 站号。
+        private readonly Dictionary<string, int> _reservedByRun = new(StringComparer.Ordinal);
 
-        // 预留站号（含尚未激活的）。preferred 为本实例主站号，由端口统一分配后确定。
-        public HashSet<int> ReservedUnits { get; } = [];
+        /// <summary>给实例预留本端口的下一个空闲站号（1–247，跳过已登记与已预留的）。满了返回 false。</summary>
+        public bool TryReserve(string runId, out int unitId)
+        {
+            lock (_gate)
+            {
+                for (int unit = FirstUnitId; unit <= LastUnitId; unit++)
+                {
+                    if (_stations.ContainsKey(unit) || _reservedByRun.ContainsValue(unit))
+                    {
+                        continue;
+                    }
+
+                    _reservedByRun[runId] = unit;
+                    unitId = unit;
+                    return true;
+                }
+            }
+
+            unitId = 0;
+            return false;
+        }
 
         public bool Armed => _adapter is not null;
 
@@ -354,11 +386,15 @@ public sealed class ModbusGateway : IAsyncDisposable
             }
         }
 
-        public void Release(string runId)
+        public void Release(string runId, int reservedUnit)
         {
             lock (_gate)
             {
-                Reservations.Remove(runId);
+                if (_reservedByRun.TryGetValue(runId, out int unit) && unit == reservedUnit)
+                {
+                    _reservedByRun.Remove(runId);
+                }
+
                 if (_unitsByRun.TryGetValue(runId, out List<int>? units))
                 {
                     foreach (int unitId in units)
@@ -387,7 +423,7 @@ public sealed class ModbusGateway : IAsyncDisposable
         {
             for (int unit = FirstUnitId + startAt; unit <= LastUnitId; unit++)
             {
-                if (!_stations.ContainsKey(unit) && !ReservedUnits.Contains(unit))
+                if (!_stations.ContainsKey(unit) && !_reservedByRun.ContainsValue(unit))
                 {
                     return unit;
                 }

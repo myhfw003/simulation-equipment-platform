@@ -257,10 +257,19 @@ public static class ScenesApi
             request = null;
         }
 
+        InstantiateSceneRequest instantiate = request ?? new InstantiateSceneRequest();
         try
         {
-            SceneInstanceDto instance = await scenes.InstantiateAsync(
-                owner, id, request ?? new InstantiateSceneRequest(), cancellationToken);
+            if (instantiate.Count > 1)
+            {
+                IReadOnlyList<SceneInstanceDto> many = await scenes.InstantiateManyAsync(owner, id, instantiate, cancellationToken);
+                await audit.RecordAsync("scene.instantiate", owner, "scene", id.ToString(),
+                    $"批量展开场景 {many.Count} 个实例（{many[0].Name} 等）",
+                    SourceIp(context), cancellationToken);
+                return Results.Created("/api/scene-instances", many);
+            }
+
+            SceneInstanceDto instance = await scenes.InstantiateAsync(owner, id, instantiate, cancellationToken);
             await audit.RecordAsync("scene.instantiate", owner, "scene", id.ToString(),
                 $"展开场景 {instance.Name}（{instance.Mode}，{instance.Devices.Count} 台设备）",
                 SourceIp(context), cancellationToken);
