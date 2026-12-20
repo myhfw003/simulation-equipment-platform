@@ -14,12 +14,12 @@ internal sealed class SimulationRunner(SimulationEngine engine, TimeProvider? cl
 {
     private const int MaxCatchUpSteps = 100;
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly long _ticksPerStep = TimeSpan.FromSeconds(engine.StepSeconds).Ticks;
+    private readonly long _ticksPerStep = (long)Math.Round(engine.StepSeconds * TimeSpan.TicksPerSecond);
     private long _advanced;
     private long _speedBaseAdvanced;
     private long _speedBaseTimestamp;
     private double _speed = 1.0;
-    private int _stepRequests;
+    private long _stepRequests;
     private volatile bool _paused;
 
     /// <summary>已推进的仿真时长（秒）。与墙上时间无关，只随推进步数增长。</summary>
@@ -56,29 +56,31 @@ internal sealed class SimulationRunner(SimulationEngine engine, TimeProvider? cl
         }
     }
 
+    /// <summary>开始推进前重设基准时刻（仿真起点 = 此刻）。</summary>
+    public void ResetBase() => Rebase();
+
     private void Rebase()
     {
         Interlocked.Exchange(ref _speedBaseAdvanced, Interlocked.Read(ref _advanced));
         Interlocked.Exchange(ref _speedBaseTimestamp, _clock.GetTimestamp());
     }
 
-    private double SecondsAt(long steps) => TimeSpan.FromTicks(checked(steps * _ticksPerStep)).TotalSeconds;
+    // 时钟刻度 → 秒：1 秒 = TimeSpan.TicksPerSecond；步长换算保留足够精度供 ElapsedSeconds 使用。
+    private double SecondsAt(long steps) => (double)steps * _ticksPerStep / TimeSpan.TicksPerSecond;
 
-    /// <summary>只有诊断实验订阅事实；由唯一推进任务在每批已提交步之后顺序落库。</summary>
+    /// <summary>
+    /// 自驱动推进循环（每 2ms 醒来一次），只留给需要逐个事件同步落库的记录用例。
+    /// 服务模式不做同步事件落库；实例由调度器按 <see cref="StepDue"/> / <see cref="ComputeNextDue"/> 推进。
+    /// </summary>
     public async Task RunAsync(
         CancellationToken cancellationToken, Func<SimulationEvent, double, Task>? record = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_ticksPerStep);
-        // 先固定激活时刻，再让出启动线程；极小步长可能一直需要追帧。
-        // 顺序不能反：基准定在让出之后，就成了「续体恰好被调度的那一刻」。
-        // 激活与计时之间隔着的任何时间都会被整段吞掉，仿真停在起点永远不动。
         Interlocked.Exchange(ref _speedBaseTimestamp, _clock.GetTimestamp());
         await Task.Yield();
         Queue<SimulationEvent>? events = record is null ? null : new();
         if (events is not null)
         {
-            // 脚本描述的是计划，观察是学生判断；只有引擎提交的状态转换才是真值。
-            // 例如热源开启不代表温度已经越阈。回调只入队，不在仿真步内等待数据库。
             engine.EventOccurred += events.Enqueue;
         }
 
@@ -86,32 +88,13 @@ internal sealed class SimulationRunner(SimulationEngine engine, TimeProvider? cl
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                int requested = Interlocked.Exchange(ref _stepRequests, 0);
-                if (requested > 0)
-                {
-                    // 单步：只推进请求的步数，暂停状态下也一样。
-                    await AdvanceAsync(requested, events, record, cancellationToken);
-                    continue;
-                }
-
-                if (_paused)
+                int steps = ComputeSteps();
+                if (steps <= 0)
                 {
                     await Task.Delay(2, cancellationToken);
                     continue;
                 }
 
-                long baseAdvanced = Interlocked.Read(ref _speedBaseAdvanced);
-                long baseTimestamp = Interlocked.Read(ref _speedBaseTimestamp);
-                long elapsed = _clock.GetElapsedTime(baseTimestamp).Ticks;
-                long target = baseAdvanced + (long)(elapsed * _speed / _ticksPerStep);
-                long advanced = Interlocked.Read(ref _advanced);
-                if (target <= advanced)
-                {
-                    await Task.Delay(2, cancellationToken);
-                    continue;
-                }
-
-                int steps = (int)Math.Min(target - advanced, MaxCatchUpSteps);
                 await AdvanceAsync(steps, events, record, cancellationToken);
             }
         }
@@ -124,14 +107,97 @@ internal sealed class SimulationRunner(SimulationEngine engine, TimeProvider? cl
         }
     }
 
+    /// <summary>调度器每轮到点调用一次：按倍速、暂停与单步请求算出这次应推进的步数（最多追帧上限）。</summary>
+    public int StepDue() => ComputeSteps();
+
+    /// <summary>
+    /// 下一次需要唤醒的时刻（TimeProvider 时间戳）。暂停且没有单步请求时返回 long.MaxValue，不入队。
+    /// </summary>
+    public long ComputeNextDue(long now)
+    {
+        if (Interlocked.Read(ref _stepRequests) > 0)
+        {
+            // 有单步请求：立刻推进，不必等步长时间。
+            return now;
+        }
+
+        if (_paused)
+        {
+            return long.MaxValue;
+        }
+
+        double speed = Volatile.Read(ref _speed);
+        long baseAdvanced = Interlocked.Read(ref _speedBaseAdvanced);
+        long baseTimestamp = Interlocked.Read(ref _speedBaseTimestamp);
+        long elapsed = _clock.GetElapsedTime(baseTimestamp).Ticks;
+        long advanced = Interlocked.Read(ref _advanced);
+        if (ComputeSteps() > 0)
+        {
+            return now;
+        }
+
+        if (_ticksPerStep <= 0 || speed <= 0)
+        {
+            return now;
+        }
+
+        // 下一次到期 = 从此刻起，推进到 advanced + 1 步还需要的基准时长（按倍速折算）。
+        // TimeProvider 时间戳的刻度来自 TimestampFrequency（Linux 上常为 1e9），与 TimeSpan 的 1e7 不同，必须换算。
+        long elapsedAtNext = (long)Math.Ceiling((advanced + 1 - baseAdvanced) * _ticksPerStep / speed);
+        long remainingTicks = elapsedAtNext - elapsed;
+        if (remainingTicks <= 0)
+        {
+            return now;
+        }
+
+        long due = now + TimeSpanTicksToTimestamp(remainingTicks);
+        return due > now ? due : now;
+    }
+
+    private long TimeSpanTicksToTimestamp(long timeSpanTicks) =>
+        Math.Max(1, (long)Math.Ceiling(timeSpanTicks * (double)_clock.TimestampFrequency / TimeSpan.TicksPerSecond));
+
+    private int ComputeSteps()
+    {
+        long requested = Interlocked.Exchange(ref _stepRequests, 0);
+        if (requested > 0)
+        {
+            // 单步：只推进请求的步数，暂停状态下也一样。
+            return (int)Math.Min(requested, int.MaxValue);
+        }
+
+        if (_paused)
+        {
+            return 0;
+        }
+
+        double speed = Volatile.Read(ref _speed);
+        long baseAdvanced = Interlocked.Read(ref _speedBaseAdvanced);
+        long baseTimestamp = Interlocked.Read(ref _speedBaseTimestamp);
+        long elapsed = _clock.GetElapsedTime(baseTimestamp).Ticks;
+        long target = baseAdvanced + (long)(elapsed * speed / Math.Max(1, _ticksPerStep));
+        long advanced = Interlocked.Read(ref _advanced);
+        return target <= advanced ? 0 : (int)Math.Min(target - advanced, MaxCatchUpSteps);
+    }
+
+    /// <summary>
+    /// 调度器调用：推进一次。诊断记录回调不在这里调用（由 RunAsync 单独处理），保持同步、不阻塞调度线程。
+    /// </summary>
+    public void AdvanceFromScheduler(int steps) => AdvanceCore(steps);
+
+    private void AdvanceCore(int steps)
+    {
+        engine.Advance(steps);
+        Interlocked.Add(ref _advanced, steps);
+    }
+
     private async Task AdvanceAsync(
         int steps,
         Queue<SimulationEvent>? events,
         Func<SimulationEvent, double, Task>? record,
         CancellationToken cancellationToken)
     {
-        engine.Advance(steps);
-        Interlocked.Add(ref _advanced, steps);
+        AdvanceCore(steps);
         // 停止不能截断已发生的事件；写入失败则向宿主报告推进故障，不伪造成功。
         if (events is null)
         {

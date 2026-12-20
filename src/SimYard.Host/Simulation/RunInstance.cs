@@ -29,11 +29,10 @@ public enum RunState
 /// <summary>
 /// 一个运行实例：一份场景、一套协议接入、一条仿真推进线程。
 /// </summary>
-public sealed class RunInstance : IAsyncDisposable
+public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
 {
     private readonly CancellationTokenSource _cts = new();
     private readonly SimulationRunner _runner;
-    private readonly PortPool _ports;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly object _clients = new();
     private readonly Func<RunInstance, Task> _release;
@@ -41,7 +40,6 @@ public sealed class RunInstance : IAsyncDisposable
     private readonly ILogger _logger;
     private readonly TrustedNetworks _trusted;
     private int _connected;
-    private volatile Task? _runnerTask;
     private volatile RunState _state = RunState.Created;
 
     internal RunInstance(
@@ -50,25 +48,40 @@ public sealed class RunInstance : IAsyncDisposable
         string ownerId,
         RunContext context,
         MqttAdapter mqtt,
-        PortPool ports,
         Func<RunInstance, Task> release,
         TimeProvider clock,
         ILogger logger,
-        TrustedNetworks trusted)
+        TrustedNetworks trusted,
+        SimulationScheduler scheduler,
+        ModbusGateway modbus,
+        int historyCapacitySeconds = RunHistory.DefaultCapacitySeconds)
     {
         Id = id;
         Name = name;
         OwnerId = ownerId;
         Context = context;
         Mqtt = mqtt;
-        _ports = ports;
         _release = release;
         _clock = clock;
         _logger = logger;
         _trusted = trusted;
         CreatedAt = clock.GetUtcNow();
         _runner = new SimulationRunner(context.Engine, clock);
+        _scheduler = scheduler;
+        _schedulerId = scheduler.Register(this);
+        _modbus = modbus;
+        History = new RunHistory(Math.Max(1, historyCapacitySeconds));
     }
+
+    private readonly ModbusGateway _modbus;
+
+    /// <summary>激活期间挂到网关上的站号（共享端口模式）。未激活为 null。</summary>
+    private IReadOnlyList<ModbusStation>? _stations;
+
+    private readonly SimulationScheduler _scheduler;
+    private readonly long _schedulerId;
+
+    internal long SchedulerId => _schedulerId;
 
     /// <summary>实例 Id。</summary>
     public string Id { get; }
@@ -91,8 +104,8 @@ public sealed class RunInstance : IAsyncDisposable
     /// <summary>仿真内核。</summary>
     public SimulationEngine Engine => Context.Engine;
 
-    /// <summary>Modbus 从站。未激活时为 null——端口分配了但不监听。</summary>
-    public ModbusTcpAdapter? Modbus { get; private set; }
+    /// <summary>激活期间挂到网关上的站号。未激活为 null——站号还没有登记到端口上。</summary>
+    public IReadOnlyList<int>? ActiveUnits => _stations?.Select(station => station.UnitId).ToArray();
 
     /// <summary>允许连入的来源 IP。共享实例里多人各自激活，名单里会有好几个。</summary>
     public IReadOnlyList<string> AllowedIps => _allowedIps.ToArray();
@@ -187,8 +200,8 @@ public sealed class RunInstance : IAsyncDisposable
         }
     }
 
-    /// <summary>Modbus 端口是否已激活（正在监听）。</summary>
-    public bool IsActivated => Modbus is not null;
+    /// <summary>Modbus 接入是否已激活（站号已挂到端口上）。</summary>
+    public bool IsActivated => _stations is not null;
 
     /// <summary>激活或最后一个已准入客户端断开的时间。未激活时为 null。</summary>
     public DateTimeOffset? LastConnectionAt { get; private set; }
@@ -234,10 +247,10 @@ public sealed class RunInstance : IAsyncDisposable
     public double Speed => _runner.Speed;
 
     /// <summary>已推进的仿真时长（秒）。</summary>
-    public double ElapsedSeconds => _runner.ElapsedSeconds;
+    public double ElapsedSeconds => Engine.ElapsedSeconds;
 
-    /// <summary>每仿真秒一帧的点位历史（最近 30 分钟）。只读，随实例停止一起回收。</summary>
-    public RunHistory History { get; } = new();
+    /// <summary>每仿真秒一帧的点位历史（默认最近 30 分钟，批量开的实例可设短一些）。只读，随实例停止一起回收。</summary>
+    public RunHistory History { get; }
 
     /// <summary>暂停仿真时钟。已推进的步数保留，继续后接着走。</summary>
     public void PauseClock()
@@ -247,6 +260,8 @@ public sealed class RunInstance : IAsyncDisposable
         {
             _state = RunState.Paused;
         }
+
+        _scheduler.Notify(_schedulerId);
     }
 
     /// <summary>继续仿真时钟。暂停期间的挂钟时长不计入，不会突跳。</summary>
@@ -257,13 +272,23 @@ public sealed class RunInstance : IAsyncDisposable
         {
             _state = RunState.Running;
         }
+
+        _scheduler.Notify(_schedulerId);
     }
 
     /// <summary>单步推进。只在暂停时由界面调用；请求的步数固定。</summary>
-    public void StepClock(int steps = 1) => _runner.RequestStep(steps);
+    public void StepClock(int steps = 1)
+    {
+        _runner.RequestStep(steps);
+        _scheduler.Notify(_schedulerId);
+    }
 
     /// <summary>设置倍速。0.1~60。</summary>
-    public void SetClockSpeed(double speed) => _runner.SetSpeed(speed);
+    public void SetClockSpeed(double speed)
+    {
+        _runner.SetSpeed(speed);
+        _scheduler.Notify(_schedulerId);
+    }
 
     /// <summary>请求令牌只影响启动，不拥有已提交实例的生命周期。</summary>
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -289,33 +314,58 @@ public sealed class RunInstance : IAsyncDisposable
 
     private void StartClock()
     {
-        // 记录历史帧。挂在 TagChanged 上：差不多每一步都有点位变化，正好拿来判整秒；
-        // 没有点位变化的步（极少数）不会触发，丢了也不影响曲线。
-        Engine.TagChanged += OnTagChangedForHistory;
-        _runnerTask = _runner.RunAsync(_cts.Token);
-        _ = ObserveRunnerAsync(_runnerTask);
+        // 仿真起点 = 启动时刻；不设基准的话调度器会把开机以来的时长都当成待推进。
+        _runner.ResetBase();
+        // 历史帧在每轮推进后由 RecordHistoryFrame 记录（步计数已更新）。
+        _running = true;
+        _scheduler.Notify(_schedulerId);
     }
 
-    private void OnTagChangedForHistory(TagState state)
+    // 只由调度器线程调用：推进一次并记历史帧。
+    private volatile bool _running;
+
+    internal long ComputeNextDue(long now) => _state == RunState.Running || _state == RunState.Paused || _state == RunState.Created
+        ? (_running ? _runner.ComputeNextDue(now) : long.MaxValue)
+        : long.MaxValue;
+
+    internal void StepFromScheduler()
     {
-        // 回调在推进线程里，尽量轻：没跨过整秒就立刻返回，不取快照。
+        int steps = _runner.StepDue();
+        if (steps <= 0)
+        {
+            return;
+        }
+
+        try
+        {
+            // 整批推进后再记历史帧（此时步计数已经加上）。
+            _runner.AdvanceFromScheduler(steps);
+            RecordHistoryFrame();
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "实例 {RunId} 推进失败，自动停止", Id);
+            _ = StopAsync();
+        }
+    }
+
+    /// <summary>整批推进后（步计数已更新）按仿真秒边界记一帧历史；两步/单步推进可能跨过多个整秒，这里补当前秒。</summary>
+    private void RecordHistoryFrame()
+    {
         double elapsed = ElapsedSeconds;
-        if (!double.IsFinite(elapsed) || Math.Floor(elapsed) <= History.LastRecordedSecond)
+        if (!double.IsFinite(elapsed) || elapsed < 0)
+        {
+            return;
+        }
+
+        long second = (long)Math.Floor(elapsed + 1e-6);
+        // 第 0 秒是仿真起点：传感器尚未完成首次有效采样，不记这一帧；第一帧落在第 1 个整秒。
+        if (second <= 0 || second <= History.LastRecordedSecond)
         {
             return;
         }
 
         History.Record(elapsed, Engine.SimTime, Engine.Snapshot());
-    }
-
-    private async Task ObserveRunnerAsync(Task runner)
-    {
-        await runner.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        if (runner.IsFaulted || (runner.IsCanceled && !_cts.IsCancellationRequested))
-        {
-            _logger.LogError(runner.Exception, "实例 {RunId} 推进失败，自动停止", Id);
-            await StopAsync();
-        }
     }
 
     /// <summary>激活、换端口、撤销及停止共享同一把异步锁。</summary>
@@ -325,7 +375,7 @@ public sealed class RunInstance : IAsyncDisposable
         await _lifecycle.WaitAsync();
         try
         {
-            if (State != RunState.Running)
+            if (State is not (RunState.Running or RunState.Paused))
             {
                 return false;
             }
@@ -341,18 +391,18 @@ public sealed class RunInstance : IAsyncDisposable
                 LastConnectionAt = _clock.GetUtcNow();
             }
 
-            if (Modbus is not null)
+            if (_stations is not null)
             {
                 return true;
             }
 
-            await StartListenerAsync();
-            // 撤销激活只关监听，不回拨仿真。重连沿用这条时钟。
+            _stations = await StartStationsAsync();
+            // 撤销激活只摘站号，不回拨仿真。重连沿用这条时钟。
             return true;
         }
         finally
         {
-            if (Modbus is null)
+            if (_stations is null)
             {
                 lock (_clients)
                 {
@@ -377,17 +427,17 @@ public sealed class RunInstance : IAsyncDisposable
         await _lifecycle.WaitAsync();
         try
         {
-            if (Modbus is not null)
+            if (_stations is not null)
             {
                 return true;
             }
 
-            if (State != RunState.Running)
+            if (State is not (RunState.Running or RunState.Paused))
             {
                 return false;
             }
 
-            await StartListenerAsync();
+            _stations = await StartStationsAsync();
             return true;
         }
         finally
@@ -396,60 +446,43 @@ public sealed class RunInstance : IAsyncDisposable
         }
     }
 
-    /// <summary>启动从站监听。端口被占时换一个，最多试三次。调用方须持有生命周期锁。</summary>
-    private async Task StartListenerAsync()
+    /// <summary>
+    /// 把本实例的站号登记到 Modbus 网关（共享端口模式）。一个设备组一个站号；
+    /// 没有设备组时按旧的单一站号行为登记一个站号。调用方须持有生命周期锁。
+    /// </summary>
+    private Task<IReadOnlyList<ModbusStation>> StartStationsAsync()
     {
-        for (int attempt = 1; ; attempt++)
-        {
-            ModbusTcpAdapter adapter = new(new ModbusTcpOptions
-            {
-                BoundAddress = _ports.BoundAddress,
-                UnitId = Context.ConnectionInfo.UnitId,
-                AuthorizeClient = Admit,
-                OnClientDisconnected = _ => Disconnected(),
-            });
-
-            try
-            {
-                await adapter.StartAsync(Context, _cts.Token);
-                Modbus = adapter;
-                return;
-            }
-            catch (SocketException exception)
-            {
-                await adapter.DisposeAsync();
-                if (attempt >= 3 || !_ports.TryAllocate(out int next))
-                {
-                    throw new InvalidOperationException("Modbus 端口暂时不可用，请稍后重试。", exception);
-                }
-
-                int previous = Port;
-                Context.ConnectionInfo.Port = next;
-                _ports.Release(previous);
-            }
-            catch
-            {
-                await adapter.DisposeAsync();
-                throw;
-            }
-        }
+        List<int> units = Context.ModbusPartitions.Count > 0
+            ? Context.ModbusPartitions.Select(partition => partition.UnitId).ToList()
+            : [Context.ConnectionInfo.UnitId];
+        List<ModbusStation> stations = units
+            .Select(unitId => new ModbusStation { UnitId = unitId, Run = Context, Access = this })
+            .ToList();
+        _modbus.Register(Id, stations);
+        return Task.FromResult<IReadOnlyList<ModbusStation>>(stations);
     }
 
-    // 准入与计数不能分开，否则超时检查可能在两者之间撤销刚接入的会话。
-    private bool Admit(string ipAddress)
+    // IModbusStationAccess：按（来源 IP，站号）的准入由本实例的三条通道判定。
+    bool IModbusStationAccess.IsAllowed(string ipAddress)
     {
         lock (_clients)
         {
             // 三条放行通道：激活绑定的 IP、令牌换来的 IP、受信任网段。
             bool known = _allowedIps.Contains(ipAddress, StringComparer.Ordinal);
-            bool sameSubnet = _sameSubnetAllowed && _trusted.Contains(ipAddress);
-            if (!known && !sameSubnet)
-            {
-                return false;
-            }
+            return known || (_sameSubnetAllowed && _trusted.Contains(ipAddress));
+        }
+    }
 
+    void IModbusStationAccess.OnRequest() => Connected();
+
+    void IModbusStationAccess.OnClosed() => Disconnected();
+
+    // 准入与计数不能分开，否则超时检查可能在两者之间撤销刚接入的会话。
+    private void Connected()
+    {
+        lock (_clients)
+        {
             _connected++;
-            return true;
         }
     }
 
@@ -529,28 +562,28 @@ public sealed class RunInstance : IAsyncDisposable
         }
     }
 
-    private async Task<bool> CloseListenerAsync(DateTimeOffset? idleDeadline)
+    private Task<bool> CloseListenerAsync(DateTimeOffset? idleDeadline)
     {
-        if (Modbus is not { } adapter)
+        if (_stations is not { } stations)
         {
-            return false;
+            return Task.FromResult(false);
         }
 
         lock (_clients)
         {
             if (idleDeadline.HasValue && (_connected != 0 || LastConnectionAt > idleDeadline))
             {
-                return false;
+                return Task.FromResult(false);
             }
 
             _allowedIps.Clear();
             LastConnectionAt = null;
             LastDeactivatedAt = _clock.GetUtcNow();
-            Modbus = null;
+            _stations = null;
         }
 
-        await adapter.DisposeAsync();
-        return true;
+        _modbus.Unregister(Id, stations);
+        return Task.FromResult(true);
     }
 
     /// <summary>停止只执行一次；某个清理步骤失败不应阻止其余资源回收。</summary>
@@ -569,17 +602,11 @@ public sealed class RunInstance : IAsyncDisposable
             {
                 await CleanupAsync(_cts.CancelAsync);
                 await CleanupAsync(() => CloseListenerAsync(null));
-                if (_runnerTask is not null)
-                {
-                    await _runnerTask.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                }
-
                 await CleanupAsync(() => Mqtt.StopAsync(CancellationToken.None));
                 await CleanupAsync(() => Mqtt.DisposeAsync().AsTask());
             }
             finally
             {
-                Engine.TagChanged -= OnTagChangedForHistory;
                 _state = RunState.Stopped;
                 _cts.Dispose();
                 await CleanupAsync(() => _release(this));

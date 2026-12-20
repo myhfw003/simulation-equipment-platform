@@ -10,6 +10,9 @@ namespace SimYard.Host.Simulation;
 /// <summary>实例层面的冲突：配额、端口池、状态机等。消息是给人看的。</summary>
 internal sealed class RunConflictException(string message) : InvalidOperationException(message);
 
+/// <summary>一页实例与符合条件的总数。</summary>
+public sealed record PagedRuns(IReadOnlyList<RunInstance> Items, int Total);
+
 /// <summary>停止运行实例的结果。</summary>
 public enum StopOutcome
 {
@@ -30,7 +33,9 @@ public enum StopOutcome
 public sealed partial class RunManager : IHostedService, IAsyncDisposable
 {
     private readonly MqttBroker _broker;
-    private readonly PortPool _ports;
+    private readonly ModbusGateway _gateway;
+    private readonly SimulationScheduler _scheduler;
+    private readonly MqttAdapterOptions _mqttOptions;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<RunManager> _logger;
     private readonly TimeProvider _clock;
@@ -45,24 +50,38 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     public RunManager(
         MqttBroker broker,
         IServiceScopeFactory scopeFactory,
-        PortPool ports,
+        ModbusGateway gateway,
+        SimulationScheduler scheduler,
+        MqttAdapterOptions mqttOptions,
         ILogger<RunManager>? logger = null,
         TimeProvider? clock = null)
     {
         _broker = broker;
         _scopeFactory = scopeFactory;
-        _ports = ports;
+        _gateway = gateway;
+        _scheduler = scheduler;
+        _mqttOptions = mqttOptions;
         _logger = logger ?? NullLogger<RunManager>.Instance;
         _clock = clock ?? TimeProvider.System;
     }
 
-    /// <summary>每个用户同时能有多少个运行实例。</summary>
-    /// <remarks>
-    /// 课次那套“一个学生一个实例”的用法下，两个够用；改成场景与实例之后，
-    /// 一个使用者可能要同时开着几个场景做对比，放宽到五个。
-    /// </remarks>
-    public int MaxRunsPerUser { get; init; } = 5;
+    /// <summary>每个用户同时能有多少个运行实例；0 表示不限。默认 20。</summary>
+    public int MaxRunsPerUser { get; init; } = 20;
+
+    /// <summary>整个进程同时能有多少个运行实例；0 表示不限。默认 1000。</summary>
+    public int MaxTotalRuns { get; init; } = 1000;
+
+    /// <summary>实例最长运行分钟数；0 表示不到期。默认 240。</summary>
     public int MaxDurationMinutes { get; init; } = 240;
+
+    /// <summary>每个实例默认保留的点位历史秒数。</summary>
+    public int HistoryCapacitySeconds { get; init; } = RunHistory.DefaultCapacitySeconds;
+
+    /// <summary>全部实例历史的总内存预算（MB），超出时按最久未访问优先缩短。</summary>
+    public int HistoryBudgetMegabytes { get; init; } = 512;
+
+    /// <summary>当前入队推进的实例数（调度器口径）。</summary>
+    public int ActiveScheduled => _scheduler.ActiveCount;
     public int ActivationTimeoutMinutes { get; init; } = 120;
     public int ActivationCheckSeconds { get; init; } = 30;
     public string ModbusPublicHost { get; init; } = "127.0.0.1";
@@ -92,8 +111,10 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     /// <inheritdoc />
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxRunsPerUser);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxDurationMinutes);
+        ArgumentOutOfRangeException.ThrowIfNegative(MaxRunsPerUser);
+        ArgumentOutOfRangeException.ThrowIfNegative(MaxTotalRuns);
+        ArgumentOutOfRangeException.ThrowIfNegative(MaxDurationMinutes);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(HistoryCapacitySeconds);
         ArgumentOutOfRangeException.ThrowIfNegative(ActivationTimeoutMinutes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ActivationCheckSeconds);
         await _broker.StartAsync(cancellationToken);
@@ -150,7 +171,12 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                 throw new RunConflictException("服务正在停止。");
             }
 
-            if (_runs.Values.Count(run => run.OwnerId == ownerId) >= MaxRunsPerUser)
+            if (MaxTotalRuns > 0 && _runs.Count >= MaxTotalRuns)
+            {
+                throw new RunConflictException($"本节点同时最多运行 {MaxTotalRuns} 个实例，请稍后再试或联系管理员。");
+            }
+
+            if (MaxRunsPerUser > 0 && _runs.Values.Count(run => run.OwnerId == ownerId) >= MaxRunsPerUser)
             {
                 throw new RunConflictException($"每个用户最多创建 {MaxRunsPerUser} 个运行实例。");
             }
@@ -171,6 +197,14 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             catch
             {
                 await instance.DisposeAsync();
+                lock (_gate)
+                {
+                    // 启动失败：停止清理时可能还没登记停止记录，这里把预留名额一并还掉。
+                    _runs.Remove(instance.Id);
+                    _gateway.Release(instance.Id);
+                    _scheduler.Unregister(instance.SchedulerId);
+                }
+
                 throw;
             }
         }
@@ -189,9 +223,21 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         }
         while (_runs.ContainsKey(runId));
 
-        if (!_ports.TryAllocate(out int port))
+        if (!_gateway.TryReserve(runId, out int port, out int unitId))
         {
-            throw new RunConflictException("Modbus 端口池已耗尽，请稍后再试或联系管理员。");
+            throw new RunConflictException("Modbus 网关站号已耗尽，请稍后再试或联系管理员。");
+        }
+
+        // 创建时确定端口与站号；激活时挂到网关上。多设备组时主站号取预留值，其余分区由网关顺延。
+        // ConnectionInfo.UnitId 是默认站号（1）：单分区实例就是它；多分区实例的实际站号以分区为准。
+        if (partitions.Count > 0)
+        {
+            partitions = partitions
+                .Select((partition, index) => index == 0 ? partition with { UnitId = unitId } : partition)
+                .ToList();
+            deviceGroups = deviceGroups
+                .Select((group, index) => index == 0 ? group with { UnitId = unitId } : group)
+                .ToList();
         }
 
         try
@@ -234,8 +280,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                 MqttBindings = mqttBindings,
             };
 
-            RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(), _ports, Release,
-                _clock, _logger, Trusted)
+            RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(_mqttOptions), Release,
+                _clock, _logger, Trusted, _scheduler, _gateway, HistoryCapacitySeconds)
             {
                 DeviceGroups = deviceGroups,
                 ComponentTypes = scene.Engine.Components.ToDictionary(
@@ -249,7 +295,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         catch
         {
             _broker.RevokeCredentials(runId);
-            _ports.Release(port);
+            _gateway.Release(runId);
             throw;
         }
     }
@@ -264,7 +310,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             }
 
             _broker.RevokeCredentials(instance.Id);
-            _ports.Release(instance.Port);
+            _gateway.Release(instance.Id);
+            _scheduler.Unregister(instance.SchedulerId);
             _runs.Remove(instance.Id);
             RememberStop(instance.Id, instance.OwnerId);
         }
@@ -326,6 +373,27 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         return snapshot.FirstOrDefault(run => run.VerifyConnectionToken(token));
     }
 
+    /// <summary>某用户的已发布实例数（内存口径，分页与配额提示用）。</summary>
+    public int CountOwned(string ownerId)
+    {
+        lock (_gate)
+        {
+            return _runs.Values.Count(run => run.OwnerId == ownerId && IsPublished(run));
+        }
+    }
+
+    /// <summary>全部已发布实例数。</summary>
+    public int PublishedCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _runs.Values.Count(IsPublished);
+            }
+        }
+    }
+
     public IReadOnlyList<RunInstance> ListFor(string ownerId)
     {
         lock (_gate)
@@ -335,6 +403,36 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                 .OrderBy(run => run.CreatedAt)
                 .ToList();
         }
+    }
+
+    /// <summary>某用户已发布实例的分页视图（按创建时间升序）。千级实例时列表接口不再一次返回全部。</summary>
+    public PagedRuns PageFor(string ownerId, int skip, int take)
+    {
+        lock (_gate)
+        {
+            IEnumerable<RunInstance> query = _runs.Values
+                .Where(run => run.OwnerId == ownerId && IsPublished(run))
+                .OrderBy(run => run.CreatedAt);
+            return Page(query, skip, take);
+        }
+    }
+
+    /// <summary>全部已发布实例的分页视图（教师与管理员用）。</summary>
+    public PagedRuns PageAll(int skip, int take, string? ownerId = null)
+    {
+        lock (_gate)
+        {
+            IEnumerable<RunInstance> query = _runs.Values
+                .Where(run => IsPublished(run) && (ownerId is null || run.OwnerId == ownerId))
+                .OrderBy(run => run.CreatedAt);
+            return Page(query, skip, take);
+        }
+    }
+
+    private static PagedRuns Page(IEnumerable<RunInstance> ordered, int skip, int take)
+    {
+        List<RunInstance> all = ordered.ToList();
+        return new PagedRuns(all.Skip(skip).Take(take).ToList(), all.Count);
     }
 
     /// <summary>全部已发布实例，供教师巡视与管理员排障使用。</summary>
@@ -486,7 +584,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
 
     private async Task ExpireAsync(RunInstance instance, DateTimeOffset now)
     {
-        bool expired = now - instance.CreatedAt >= TimeSpan.FromMinutes(MaxDurationMinutes);
+        bool expired = MaxDurationMinutes > 0 && now - instance.CreatedAt >= TimeSpan.FromMinutes(MaxDurationMinutes);
         bool changed = expired
             ? await instance.StopAsync()
             : await instance.DeactivateAsync(now.AddMinutes(-ActivationTimeoutMinutes));
@@ -524,6 +622,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
 
         await Task.WhenAll(snapshot.Select(instance => instance.StopAsync()));
         await _broker.StopAsync();
+        await _gateway.DisposeAsync();
+        await _scheduler.DisposeAsync();
         _shutdown.Dispose();
     }
 

@@ -26,7 +26,7 @@ public sealed record MqttBrokerOptions
 /// <para>隔离靠三件事：连接时校验凭据、发布时校验主题前缀、订阅时校验主题过滤器。</para>
 /// <para>凭据按运行实例发放，主题前缀形如 <c>sim/{runId}</c>，实例之间互不可见。</para>
 /// </remarks>
-public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
+public sealed class MqttBroker : IMqttBroker, MqttServerInjector, IAsyncDisposable
 {
     private readonly MqttBrokerOptions _options;
     private readonly MqttServerFactory _factory = new();
@@ -293,6 +293,8 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
             _commandSinks.Remove(runId);
         }
     }
+
+    bool MqttServerInjector.TryInject(string topic, string payload, int qos, bool retain) => TryInject(topic, payload, qos, retain);
 
     /// <summary>服务端注入：像已认证的设备客户端一样投递一条消息（保留消息会更新，订阅者按正常路由收到）。</summary>
     public bool TryInject(string topic, string payload, int qos, bool retain)

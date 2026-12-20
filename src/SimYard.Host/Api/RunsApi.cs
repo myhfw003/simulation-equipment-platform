@@ -819,11 +819,13 @@ public static class RunsApi
 
         context.Response.Headers.CacheControl = "private, no-store";
         var info = run.Context.ConnectionInfo;
+        // 一个实例的主站号以（网关分配的）分区为准，共享端口下各实例的站号不同。
+        int unitId = run.Context.ModbusPartitions.Count > 0 ? run.Context.ModbusPartitions[0].UnitId : info.UnitId;
 
         return Results.Ok(new ConnectionInfoDto(
             manager.ModbusPublicHost,
             info.Port,
-            info.UnitId,
+            unitId,
             manager.MqttPublicHost,
             info.MqttPort,
             info.MqttUserName,
@@ -860,8 +862,9 @@ public static class RunsApi
 
         context.Response.Headers.CacheControl = "private, no-store";
         RunConnectionInfo info = run.Context.ConnectionInfo;
+        int unitId = run.Context.ModbusPartitions.Count > 0 ? run.Context.ModbusPartitions[0].UnitId : info.UnitId;
         return Results.Ok(new RunEndpointsDto(
-            manager.ModbusPublicHost, info.Port, info.UnitId,
+            manager.ModbusPublicHost, info.Port, unitId,
             manager.MqttPublicHost, info.MqttPort, info.MqttTopicPrefix));
     }
 
@@ -1158,11 +1161,13 @@ public static class RunsApi
             SourceIp(context),
             cancellationToken);
 
+        int activatedUnit = run.Context.ModbusPartitions.Count > 0 ? run.Context.ModbusPartitions[0].UnitId : run.Context.ConnectionInfo.UnitId;
         return Results.Ok(new ConnectionActivationDto(
             run.Id,
             run.Port,
             run.IsActivated,
-            run.AllowedIp));
+            run.AllowedIp,
+            activatedUnit));
     }
 
     /// <summary>撤销激活：停止监听。</summary>

@@ -76,21 +76,39 @@ builder.Services.AddSingleton(services =>
     });
 });
 
+// Modbus 网关端口：默认 1502–1699 共 198 个端口 × 247 站号，容量约 4.9 万个实例槽位。
 builder.Services.AddSingleton(services =>
 {
     IConfiguration config = services.GetRequiredService<IConfiguration>();
-    return new PortPool(
+    return new ModbusGateway(
         config.GetValue<int?>("Modbus:PortStart") ?? 1502,
         config.GetValue<int?>("Modbus:PortEnd") ?? 1699,
         BindAddress(config, "Modbus"));
 });
+// 设备侧 MQTT 连接方式：默认每实例一条连接（Mqtt:Transport=ClientSingle / ClientPerDevice / ServerInject）。
+builder.Services.AddSingleton(services =>
+{
+    IConfiguration config = services.GetRequiredService<IConfiguration>();
+    MqttAdapterOptions options = config.GetSection("Mqtt").Get<MqttAdapterOptions>() ?? new MqttAdapterOptions();
+    if (string.IsNullOrEmpty(config["Mqtt:Transport"]))
+    {
+        options = options with { Transport = MqttDeviceTransport.ClientSingle };
+    }
+
+    return options.Transport == MqttDeviceTransport.ServerInject
+        ? options with { Injector = services.GetRequiredService<MqttBroker>() }
+        : options;
+});
+builder.Services.AddSingleton(services => new SimulationScheduler(services.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton(services =>
 {
     IConfiguration config = services.GetRequiredService<IConfiguration>();
     return new RunManager(
         services.GetRequiredService<MqttBroker>(),
         services.GetRequiredService<IServiceScopeFactory>(),
-        services.GetRequiredService<PortPool>(),
+        services.GetRequiredService<ModbusGateway>(),
+        services.GetRequiredService<SimulationScheduler>(),
+        services.GetRequiredService<MqttAdapterOptions>(),
         services.GetRequiredService<ILogger<RunManager>>(),
         services.GetRequiredService<TimeProvider>())
     {
@@ -102,11 +120,14 @@ builder.Services.AddSingleton(services =>
             (config["Modbus:TrustedCidrs"] ?? "")
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             PublicHost(config, "Modbus")),
-        // 课次那套用法下两个够用；改成场景与实例之后，一个使用者可能要同时开着几个场景做对比。
-        MaxRunsPerUser = config.GetValue<int?>("Runs:MaxPerUser") ?? 5,
+        // 配额：0 表示不限。总上限按人数与节点算（见 docs/20 §4.5）。
+        MaxRunsPerUser = config.GetValue<int?>("Runs:MaxPerUser") ?? 20,
+        MaxTotalRuns = config.GetValue<int?>("Runs:MaxTotal") ?? 1000,
         MaxDurationMinutes = config.GetValue<int?>("Runs:MaxDurationMinutes") ?? 240,
         ActivationTimeoutMinutes = config.GetValue<int?>("Modbus:ActivationTimeoutMinutes") ?? 120,
         ActivationCheckSeconds = config.GetValue<int?>("Modbus:ActivationCheckSeconds") ?? 30,
+        HistoryCapacitySeconds = config.GetValue<int?>("Runs:HistorySeconds") ?? RunHistory.DefaultCapacitySeconds,
+        HistoryBudgetMegabytes = config.GetValue<int?>("Runs:HistoryBudgetMB") ?? 512,
     };
 });
 builder.Services.AddHostedService(services => services.GetRequiredService<RunManager>());

@@ -34,8 +34,6 @@ internal sealed class MqttDeviceClient
     private volatile bool _stopping;
     private volatile bool _connected;
 
-    /// <param name="bindings">本连接承载的设备绑定。</param>
-    /// <param name="routes">同实例全部设备的绑定，用于按组件路由变化；单连接模式与 bindings 相同。</param>
     public MqttDeviceClient(MqttClientFactory factory, RunContext run, IReadOnlyList<MqttBinding> bindings,
         MqttAdapterOptions options, IReadOnlyList<MqttBinding>? routes = null)
     {

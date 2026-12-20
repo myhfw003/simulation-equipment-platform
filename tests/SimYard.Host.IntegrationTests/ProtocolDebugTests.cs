@@ -29,7 +29,10 @@ public sealed class ProtocolDebugTests : IClassFixture<TestHostFactory>
 
         Assert.True(preview.Ok);
         Assert.Equal(3, preview.FunctionCode);
-        Assert.Equal(1, preview.UnitId);
+        // 站号由网关分配（1–247），以 connection-info 为准。
+        ConnectionInfoDto info = (await user.GetFromJsonAsync<ConnectionInfoDto>($"/api/runs/{run.Id}/connection-info"))!;
+        Assert.Equal(info.UnitId, preview.UnitId);
+        Assert.InRange(info.UnitId, 1, 247);
         Assert.Equal(0, preview.StartAddress);
         Assert.Equal(2, preview.Quantity);
         Assert.Equal(2, preview.Words.Count);
@@ -70,9 +73,12 @@ public sealed class ProtocolDebugTests : IClassFixture<TestHostFactory>
         Assert.NotNull(preview);
         Assert.True(preview.Ok);
         Assert.Equal(1, preview.FunctionCode);
-        Assert.EndsWith("0100000001", preview.Tx, StringComparison.Ordinal);
-        // 响应：功能码 01 + 字节数 1 + 一个数据字节。
-        Assert.EndsWith("01010100", preview.Rx, StringComparison.Ordinal);
+        int unit = preview.UnitId;
+        Assert.InRange(unit, 1, 247);
+        // 请求：事务号 0001、长度 0006、站号、功能码 01、起始 0000、数量 0001。
+        Assert.Equal($"000100000006{unit:X2}0100000001", preview.Tx);
+        // 响应：事务号 0001、长度 0004、站号、功能码 01、字节数 01、数据字节 0x00（风机 run 初始为 0）。
+        Assert.Equal($"000100000004{unit:X2}010100", preview.Rx);
         Assert.Single(preview.Values);
         Assert.Equal("run", preview.Values[0].TagName);
     }
@@ -169,7 +175,8 @@ public sealed class ProtocolDebugTests : IClassFixture<TestHostFactory>
         Assert.NotNull(sample);
 
         Assert.Equal("th", sample.ComponentId);
-        Assert.Equal(1, sample.GroupId);
+        ConnectionInfoDto info = (await user.GetFromJsonAsync<ConnectionInfoDto>($"/api/runs/{run.Id}/connection-info"))!;
+        Assert.Equal(info.UnitId, sample.GroupId);
         Assert.True(sample.Writable);
         Assert.Contains("th", sample.TelemetryTopic, StringComparison.Ordinal);
         Assert.Contains("telemetry", sample.TelemetryTopic, StringComparison.Ordinal);

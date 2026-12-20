@@ -28,12 +28,21 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
         var info = await client.GetFromJsonAsync<ConnectionInfoDto>($"/api/runs/{detail.Id}/connection-info");
         Assert.NotNull(info);
 
-        // 端口已经分配，但没人监听：连不上。
-        await Assert.ThrowsAnyAsync<SocketException>(async () =>
+        // 站号已预留，但未激活：网关端口可能因别的实例在监听，这一台不可访问——读不到任何字节。
+        // 若这个端口还没有实例激活，连不上；有别的实例在用同一端口时，连上也是无回包。
+        int port = info.Port;
+        int unitId = info.UnitId;
+        Assert.True(port > 0);
+        if (!await GatewayPortListeningAsync(port))
         {
-            using var socket = new TcpClient();
-            await socket.ConnectAsync(IPAddress.Loopback, info.Port);
-        });
+            await Assert.ThrowsAnyAsync<SocketException>(async () =>
+            {
+                using var socket = new TcpClient();
+                await socket.ConnectAsync(IPAddress.Loopback, port);
+            });
+        }
+
+        Assert.False(TryReadHoldingRegister(port, unitId));
 
         await client.PostAsync($"/api/runs/{detail.Id}/stop", null);
     }
@@ -53,11 +62,8 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
         Assert.True(state.Activated);
         Assert.Equal("127.0.0.1", state.AllowedIp);
 
-        // 现在能连上了。
-        using (var socket = new TcpClient())
-        {
-            await socket.ConnectAsync(IPAddress.Loopback, state.Port);
-        }
+        // 激活之后端口在监听，按站号读得到寄存器。
+        Assert.True(TryReadHoldingRegister(state.Port, state.UnitId));
 
         var deactivated = await client.PostAsync($"/api/runs/{detail.Id}/deactivate", null);
         Assert.Equal(HttpStatusCode.OK, deactivated.StatusCode);
@@ -66,12 +72,8 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
         Assert.NotNull(after);
         Assert.False(after.Activated);
 
-        // 撤销之后又连不上了。
-        await Assert.ThrowsAnyAsync<SocketException>(async () =>
-        {
-            using var socket = new TcpClient();
-            await socket.ConnectAsync(IPAddress.Loopback, state.Port);
-        });
+        // 撤销之后同一端口上的这个站号不再应答。
+        Assert.False(TryReadHoldingRegister(state.Port, state.UnitId));
 
         await client.PostAsync($"/api/runs/{detail.Id}/stop", null);
     }
@@ -93,15 +95,13 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
     }
 
     [Fact]
-    public async Task 端口被占时并发激活仅更换一次且保持单一租约()
+    public async Task 并发激活只挂一次站号_停止后归还槽位()
     {
         RunManager manager = _factory.Services.GetRequiredService<RunManager>();
-        PortPool ports = _factory.Services.GetRequiredService<PortPool>();
-        int before = ports.UsedCount;
+        ModbusGateway gateway = _factory.Services.GetRequiredService<ModbusGateway>();
+        int before = gateway.ReservedCount;
         await using RunInstance run = await manager.CreateAsync("sameRun", "并发激活", GreenhouseTemplate.CreateDefault());
         int original = run.Port;
-        using TcpListener occupied = new(IPAddress.Loopback, original);
-        occupied.Start();
 
         TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task<bool> ActivateAsync()
@@ -113,13 +113,16 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
         Task<bool>[] attempts = [ActivateAsync(), ActivateAsync()];
         ready.SetResult();
         Assert.All(await Task.WhenAll(attempts), succeeded => Assert.True(succeeded));
-        Assert.NotEqual(original, run.Port);
-        Assert.Equal(run.Port, run.Modbus?.BoundPort);
-        Assert.Equal(before + 1, ports.UsedCount);
+        // 激活不改端口：端口与站号在创建时就固定了，激活只是在网关上把站号挂到该端口的槽位。
+        Assert.Equal(original, run.Port);
+        Assert.True(run.IsActivated);
+        Assert.Contains(run.Context.ConnectionInfo.UnitId, run.ActiveUnits ?? []);
+        Assert.Equal(before + 1, gateway.ReservedCount);
+        Assert.True(gateway.ListeningPortCount >= 1);
 
         Assert.True(await run.StopAsync());
         Assert.False(await run.ActivateAsync(IPAddress.Loopback.ToString()));
-        Assert.Equal(before, ports.UsedCount);
+        Assert.Equal(before, gateway.ReservedCount);
     }
 
     [Fact]
@@ -127,7 +130,7 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
     {
         await using TestHostFactory host = new();
         RunManager manager = host.Services.GetRequiredService<RunManager>();
-        PortPool ports = host.Services.GetRequiredService<PortPool>();
+        ModbusGateway ports = host.Services.GetRequiredService<ModbusGateway>();
         MqttBroker broker = host.Services.GetRequiredService<MqttBroker>();
         RunInstance first = await manager.CreateAsync("a", "激活", GreenhouseTemplate.CreateDefault());
         RunInstance second = await manager.CreateAsync("b", "未激活", GreenhouseTemplate.CreateDefault());
@@ -138,8 +141,42 @@ public sealed class RunActivationTests : IClassFixture<TestHostFactory>
         Assert.Equal(RunState.Stopped, second.State);
         Assert.False(first.IsActivated);
         Assert.Equal(0, manager.Count);
-        Assert.Equal(0, ports.UsedCount);
+        Assert.Equal(0, ports.ReservedCount);
         Assert.Null(broker.GetTopicPrefix(first.Context.ConnectionInfo.MqttUserName));
         Assert.Null(broker.GetTopicPrefix(second.Context.ConnectionInfo.MqttUserName));
+    }
+
+    private static async Task<bool> GatewayPortListeningAsync(int port)
+    {
+        try
+        {
+            using var socket = new TcpClient();
+            await socket.ConnectAsync(IPAddress.Loopback, port);
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>发一帧读保持寄存器（站号 + 功能码 03），收到响应即视为站号可访问。</summary>
+    private static bool TryReadHoldingRegister(int port, int unitId)
+    {
+        try
+        {
+            using var socket = new TcpClient();
+            socket.Connect(IPAddress.Loopback, port);
+            using NetworkStream stream = socket.GetStream();
+            stream.ReadTimeout = 1500;
+            byte[] request = [0x00, 0x01, 0x00, 0x00, 0x00, 0x06, (byte)unitId, 0x03, 0x00, 0x00, 0x00, 0x01];
+            stream.Write(request, 0, request.Length);
+            byte[] buffer = new byte[64];
+            return stream.Read(buffer, 0, buffer.Length) > 0;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 }

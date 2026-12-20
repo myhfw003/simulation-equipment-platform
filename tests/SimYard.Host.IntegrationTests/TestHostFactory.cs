@@ -21,11 +21,11 @@ public class TestHostFactory : WebApplicationFactory<Program>
     private readonly string _databasePath =
         Path.Combine(Path.GetTempPath(), $"simyard-test-{Guid.NewGuid():N}.db");
 
-    // 并行运行的测试各自用一段不同的 Modbus 端口，避免互相抢端口。
+    // 并行运行的测试各自用一段不同的 Modbus 网关端口（每段 20 个端口 × 247 站号），避免互相抢端口。
     // 静态计数器保证同一进程内各测试类的端口段不重叠。
-    private static int _nextPortBase = Random.Shared.Next(10000, 15000);
+    private static int _nextPortBase = Random.Shared.Next(10000, 14000);
 
-    private readonly int _modbusPortStart = Interlocked.Add(ref _nextPortBase, 200);
+    private readonly int _modbusPortStart = Interlocked.Add(ref _nextPortBase, 20);
 
     private readonly IReadOnlyDictionary<string, string?> _extraConfiguration;
 
@@ -80,7 +80,7 @@ public class TestHostFactory : WebApplicationFactory<Program>
                 ["Database:AdminPassword"] = AdminPassword,
                 ["ConnectionStrings:SimYard"] = $"Data Source={_databasePath};Pooling=False",
                 ["Modbus:PortStart"] = _modbusPortStart.ToString(),
-                ["Modbus:PortEnd"] = (_modbusPortStart + 99).ToString(),
+                ["Modbus:PortEnd"] = (_modbusPortStart + 19).ToString(),
                 ["Modbus:ActivationTimeoutMinutes"] = ActivationTimeoutMinutes.ToString(),
                 ["Modbus:ActivationCheckSeconds"] = "1",
                 // 固定每人同时可开的实例数，配额相关的测试才不受默认值变动影响。

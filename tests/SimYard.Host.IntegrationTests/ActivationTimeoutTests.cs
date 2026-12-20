@@ -80,9 +80,17 @@ public sealed class ActivationTimeoutTests : IClassFixture<ActivationTimeoutTest
         await using RunInstance run = await manager.CreateAsync("active", "持续连接", SimYard.Scenes.GreenhouseTemplate.CreateDefault());
         await run.ActivateAsync(IPAddress.Loopback.ToString());
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
+        int unit = run.Context.ModbusPartitions.Count > 0 ? run.Context.ModbusPartitions[0].UnitId : run.Context.ConnectionInfo.UnitId;
+        int port = run.Port;
         using (TcpClient client = new())
         {
-            await client.ConnectAsync(IPAddress.Loopback, run.Port, timeout.Token);
+            await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
+            // 共享端口上「连上」不等于被实例接纳：要发一条发往本站号的请求才计入活跃连接。
+            NetworkStream stream = client.GetStream();
+            byte[] request = [0x00, 0x01, 0x00, 0x00, 0x00, 0x06, (byte)unit, 0x03, 0x00, 0x00, 0x00, 0x01];
+            await stream.WriteAsync(request, timeout.Token);
+            byte[] reply = new byte[64];
+            Assert.True(await stream.ReadAsync(reply, timeout.Token) > 0);
             while (run.ConnectedClients == 0)
             {
                 await Task.Delay(20, timeout.Token);
@@ -111,12 +119,12 @@ public sealed class ActivationTimeoutTests : IClassFixture<ActivationTimeoutTest
     {
         using HttpClient admin = await _factory.LoginAsync("admin", TestHostFactory.AdminPassword);
         RunManager manager = _factory.Services.GetRequiredService<RunManager>();
-        PortPool ports = _factory.Services.GetRequiredService<PortPool>();
-        int before = ports.UsedCount;
+        ModbusGateway ports = _factory.Services.GetRequiredService<ModbusGateway>();
+        int before = ports.ReservedCount;
         await using RunInstance run = await manager.CreateAsync("age", "未激活", SimYard.Scenes.GreenhouseTemplate.CreateDefault());
         _factory.Advance(241);
         await AwaitAuditAsync(admin, "run.stop.timeout", run.Id);
-        Assert.Equal(before, ports.UsedCount);
+        Assert.Equal(before, ports.ReservedCount);
         Assert.Null(manager.Find(run.Id));
     }
 

@@ -60,7 +60,7 @@ public sealed class SceneTests : IClassFixture<TestHostFactory>
     }
 
     [Fact]
-    public async Task 展开后的点表地址连续_站号是1()
+    public async Task 展开后的点表地址连续_站号由网关分配()
     {
         using HttpClient user = await NewUserAsync("点表甲");
         SceneDto scene = await CreateSceneAsync(user, "点表用场景", [
@@ -79,7 +79,8 @@ public sealed class SceneTests : IClassFixture<TestHostFactory>
         Assert.Single(connection.Groups);
 
         GuideDeviceGroup group = connection.Groups[0];
-        Assert.Equal(1, group.UnitId);
+        // 站号由网关按端口槽位分配（1–247），不再固定是 1；同一实例内唯一且为正。
+        Assert.InRange(group.UnitId, 1, 247);
         Assert.True(group.Writable);
 
         // 两台设备各占两个寄存器：40001、40002 与 40003、40004。

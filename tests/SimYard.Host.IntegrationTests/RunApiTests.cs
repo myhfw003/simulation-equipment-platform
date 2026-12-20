@@ -135,13 +135,13 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
         // 用专属账号：实例配额按人算，管理员是全类共用的，别把名额占掉。
         string userName = await _factory.ImportStudentAsync("并发同学");
         using HttpClient client = await _factory.LoginAsync(userName, "student123");
-        PortPool ports = _factory.Services.GetRequiredService<PortPool>();
-        int before = ports.UsedCount;
+        ModbusGateway ports = _factory.Services.GetRequiredService<ModbusGateway>();
+        int before = ports.ReservedCount;
         HttpResponseMessage[] results = await Task.WhenAll(Enumerable.Range(0, TestHostFactory.MaxRunsPerUser + 2)
             .Select(index => _factory.ExpandSceneAsync(client, $"并行{index}")));
         Assert.Equal(TestHostFactory.MaxRunsPerUser, results.Count(result => result.StatusCode == HttpStatusCode.Created));
         Assert.Equal(2, results.Count(result => result.StatusCode == HttpStatusCode.Conflict));
-        Assert.Equal(before + TestHostFactory.MaxRunsPerUser, ports.UsedCount);
+        Assert.Equal(before + TestHostFactory.MaxRunsPerUser, ports.ReservedCount);
 
         foreach (HttpResponseMessage response in results.Where(result => result.IsSuccessStatusCode))
         {
@@ -154,23 +154,23 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
             Assert.DoesNotContain(stopped, result => result.StatusCode == HttpStatusCode.NotFound);
         }
 
-        Assert.Equal(before, ports.UsedCount);
+        Assert.Equal(before, ports.ReservedCount);
     }
 
     [Fact]
     public async Task 场景构建失败和已取消的启动均不占配额与端口()
     {
         RunManager manager = _factory.Services.GetRequiredService<RunManager>();
-        PortPool ports = _factory.Services.GetRequiredService<PortPool>();
+        ModbusGateway ports = _factory.Services.GetRequiredService<ModbusGateway>();
         int runs = manager.Count;
-        int used = ports.UsedCount;
+        int used = ports.ReservedCount;
         SceneTemplate invalid = GreenhouseTemplate.CreateDefault();
         invalid.Components.Add(invalid.Components[0]);
         await Assert.ThrowsAsync<SceneValidationException>(() => manager.CreateAsync("test", "配置错误", invalid));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             manager.CreateAsync("test", "取消", GreenhouseTemplate.CreateDefault(), new CancellationToken(true)));
         Assert.Equal(runs, manager.Count);
-        Assert.Equal(used, ports.UsedCount);
+        Assert.Equal(used, ports.ReservedCount);
     }
 
     [Fact]
@@ -200,9 +200,9 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
     public async Task 推进故障后自动回收实例端口和凭据()
     {
         RunManager manager = _factory.Services.GetRequiredService<RunManager>();
-        PortPool ports = _factory.Services.GetRequiredService<PortPool>();
+        ModbusGateway ports = _factory.Services.GetRequiredService<ModbusGateway>();
         MqttBroker broker = _factory.Services.GetRequiredService<MqttBroker>();
-        int used = ports.UsedCount;
+        int used = ports.ReservedCount;
         await using RunInstance run = await manager.CreateAsync("fault", "异常组件", GreenhouseTemplate.CreateDefault());
         string? user = run.Context.ConnectionInfo.MqttUserName;
         Assert.NotNull(broker.GetTopicPrefix(user));
@@ -216,7 +216,7 @@ public sealed class RunApiTests : IClassFixture<TestHostFactory>
 
         Assert.Null(manager.Find(run.Id));
         Assert.Equal(RunState.Stopped, run.State);
-        Assert.Equal(used, ports.UsedCount);
+        Assert.Equal(used, ports.ReservedCount);
         Assert.Null(broker.GetTopicPrefix(user));
     }
 

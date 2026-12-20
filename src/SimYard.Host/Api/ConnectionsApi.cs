@@ -90,7 +90,8 @@ public static class ConnectionsApi
             run.Name,
             guide.Host,
             guide.Port,
-            run.Context.ConnectionInfo.UnitId,
+            // 主站号以分区为准（网关分配的站号），没有分区时才用默认站号。
+            run.Context.ModbusPartitions.Count > 0 ? run.Context.ModbusPartitions[0].UnitId : run.Context.ConnectionInfo.UnitId,
             guide.Groups,
             guide.CSharp,
             guide.Python);

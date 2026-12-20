@@ -95,7 +95,9 @@ public static class ModbusPreview
                     : "数量必须在 1–125 之间（保持寄存器）。");
         }
 
-        int station = unitId ?? run.ConnectionInfo.UnitId;
+        // 默认站号：有分区时是第一个分区（共享端口下它由网关分配），没有分区时是实例默认站号。
+        int defaultUnit = run.ModbusPartitions.Count > 0 ? run.ModbusPartitions[0].UnitId : run.ConnectionInfo.UnitId;
+        int station = unitId ?? defaultUnit;
         if (station is < 0 or > 255)
         {
             return Fail(area, station, startAddress, quantity, "站号必须在 0–255 之间。");

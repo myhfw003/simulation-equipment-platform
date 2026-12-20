@@ -87,7 +87,7 @@ public sealed record RunDetail(
 /// <param name="Port">Modbus 端口。</param>
 /// <param name="Activated">是否正在监听。</param>
 /// <param name="AllowedIp">允许连接的来源 IP。</param>
-public sealed record ConnectionActivationDto(string RunId, int Port, bool Activated, string? AllowedIp);
+public sealed record ConnectionActivationDto(string RunId, int Port, bool Activated, string? AllowedIp, int UnitId = 1);
 
 /// <summary>实例的接入方式。</summary>
 /// <param name="RunId">实例 Id。</param>

@@ -52,11 +52,12 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     /// 不调用 <see cref="StartAsync"/>，而是 <see cref="StartSharedAsync"/>。
     /// </summary>
     /// <param name="options">监听地址与端口（端口取 <c>BoundPort</c> 或端口池分配后设置）。</param>
-    /// <param name="authorize">给定来源 IP 与站号，返回该站号对应的接入对象；站号未注册或来源不获准时返回 null。</param>
-    public static ModbusTcpAdapter CreateShared(ModbusTcpOptions options, Func<string, int, ModbusStation?> authorize) =>
-        new(options, stationMode: true) { _resolveStation = authorize };
+    /// <param name="resolveStation">按站号找当前登记的站号对象；该站号此刻没有实例挂上来时返回 null。</param>
+    public static ModbusTcpAdapter CreateShared(ModbusTcpOptions options, Func<int, ModbusStation?> resolveStation) =>
+        new(options, stationMode: true) { _resolveStation = resolveStation };
 
-    private Func<string, int, ModbusStation?>? _resolveStation;
+    // 只按站号查：共享端口的站号表由网关维护，准入由站号自己的 Access 判定。
+    private Func<int, ModbusStation?>? _resolveStation;
 
     /// <inheritdoc />
     public string ProtocolId => "modbus-tcp";
@@ -116,7 +117,10 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         }
     }
 
-    /// <summary>共享端口上注册一个站号。站号重复或超出 1–247 时抛异常。</summary>
+    /// <summary>
+    /// 共享端口上注册一个站号。站号不变时只换掉站号背后的实例（同一端口槽位复用），不重挂监听。
+    /// 站号重复且属于别的实例、或超出 1–247 时抛异常。
+    /// </summary>
     public void Register(ModbusStation station)
     {
         ArgumentNullException.ThrowIfNull(station);
@@ -128,11 +132,6 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         Partition partition = BuildPartition(station.Run) with { Access = station.Access, Context = station.Run };
         lock (_stationsGate)
         {
-            if (_stations.ContainsKey(station.UnitId))
-            {
-                throw new InvalidOperationException($"Modbus 站号重复：{station.UnitId}。");
-            }
-
             _stations[station.UnitId] = new ActiveStation(station, partition, station.Run);
         }
     }
@@ -383,17 +382,6 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
 
     private readonly List<IModbusStationAccess> _admittedAccesses = [];
 
-    private IModbusStationAccess? ResolveStationAccess(string remote, int unitId)
-    {
-        if (_resolveStation is null)
-        {
-            return null;
-        }
-
-        ModbusStation? station = _resolveStation(remote, unitId);
-        return station is not null && station.Access.IsAllowed(remote) ? station.Access : null;
-    }
-
     /// <summary>共享端口模式：按站号找实例。没有对应站号或来源不获准的帧一律不回，连接保持。</summary>
     private async Task HandleStationClientAsync(TcpClient client, CancellationToken cancellationToken)
     {
@@ -431,10 +419,17 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
                     return;
                 }
 
+                // 共享端口：站号可以随时被别的实例复用，先问外部查找函数，再查本适配器自己的登记表。
+                ModbusStation? station = _resolveStation is not null ? _resolveStation(unitId) : null;
                 ActiveStation? active;
                 lock (_stationsGate)
                 {
                     _stations.TryGetValue(unitId, out active);
+                }
+
+                if (station is not null)
+                {
+                    active = new ActiveStation(station, active?.Partition ?? BuildPartition(station.Run) with { Access = station.Access, Context = station.Run }, station.Run);
                 }
 
                 if (active is null || !active.Station.Access.IsAllowed(remote))

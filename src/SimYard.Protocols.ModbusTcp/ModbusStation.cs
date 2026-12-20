@@ -27,9 +27,9 @@ public interface IModbusStationAccess
     /// <summary>这条连接（来源 IP）此刻是否可以访问这个站号。</summary>
     bool IsAllowed(string ipAddress);
 
-    /// <summary>Connection 级通知：获准访问的站号收到了一条请求（宿主可刷新会话时间）。</summary>
+    /// <summary>请求计数：获准访问的来源发来一条请求（宿主按连接计数判断是否空闲）。</summary>
     void OnRequest();
 
-    /// <summary>连接结束通知：只为配平计数器，参数是站号。</summary>
+    /// <summary>连接结束时调用一次，与首次 <see cref="OnRequest"/> 配对，用于把请求计数归零。</summary>
     void OnClosed();
 }

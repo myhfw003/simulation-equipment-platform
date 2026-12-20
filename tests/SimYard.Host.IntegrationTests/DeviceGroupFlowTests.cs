@@ -119,22 +119,23 @@ public sealed class DeviceGroupFlowTests : IClassFixture<TestHostFactory>
         Assert.Equal("modbus-tcp", guide.Protocol);
         Assert.Equal("classroom.example.test", guide.Host);
 
-        // 一个实例一个站号：站号 1，可写。
+        // 一个实例一个站号：站号由网关分配（1–247），可写。
         GuideDeviceGroup group = Assert.Single(guide.Groups);
-        Assert.Equal(1, group.UnitId);
+        int unit = group.UnitId;
+        Assert.InRange(unit, 1, 247);
         Assert.True(group.Writable);
 
         // 点表里的地址与设备目录一致。
         GuidePoint first = group.Points[0];
         Assert.Equal(40001, first.DisplayAddress);
         Assert.Equal("temperature", first.TagName);
-        Assert.Equal(1, first.UnitId);
+        Assert.Equal(unit, first.UnitId);
 
         // 示例代码里填的是真实的地址与站号，不是占位符。
         Assert.Contains("classroom.example.test", guide.CSharp, StringComparison.Ordinal);
-        Assert.Contains("ReadHoldingRegisters(1, 0, 1)", guide.CSharp, StringComparison.Ordinal);
-        Assert.Contains("device_id=1", guide.Python, StringComparison.Ordinal);
-        Assert.Contains("read_holding_registers(0, count=1, device_id=1)", guide.Python, StringComparison.Ordinal);
+        Assert.Contains($"ReadHoldingRegisters({unit}, 0, 1)", guide.CSharp, StringComparison.Ordinal);
+        Assert.Contains($"device_id={unit}", guide.Python, StringComparison.Ordinal);
+        Assert.Contains($"read_holding_registers(0, count=1, device_id={unit})", guide.Python, StringComparison.Ordinal);
 
         await student.PostAsync($"/api/runs/{detail.Id}/stop", null);
     }

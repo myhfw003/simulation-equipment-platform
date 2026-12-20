@@ -86,13 +86,17 @@ public sealed class ModbusGatewayTests
     }
 
     [Fact]
-    public async Task 共享端口_站号重复与越界被拒绝()
+    public async Task 共享端口_同站号重新登记由新实例应答_越界被拒绝()
     {
         await using var gateway = new GatewayFixture();
         gateway.Register(gateway.CreateInstance("a", 25.3, unitId: 5, new StubAccess(["127.0.0.1"])));
+        // 槽位复用：同一站号换挂新实例，应答跟着换，不需要重起监听。
+        gateway.Register(gateway.CreateInstance("b", 31.2, unitId: 5, new StubAccess(["127.0.0.1"])));
+        await using (ModbusTestClient client = await gateway.ConnectAsync())
+        {
+            Assert.Equal(new byte[] { 0x03, 2, 0x01, 0x38 }, await client.SendAsync(5, [0x03, 0, 0, 0, 1]));
+        }
 
-        Assert.Throws<InvalidOperationException>(() =>
-            gateway.Register(gateway.CreateInstance("b", 31.2, unitId: 5, new StubAccess(["127.0.0.1"]))));
         // 248 不在 1–247 内：注册直接抛，而不是占用。
         var invalid = gateway.CreateInstance("c", 22.0, unitId: 248, new StubAccess(["127.0.0.1"]));
         Assert.Throws<ArgumentOutOfRangeException>(() => gateway.Adapter.Register(invalid));
@@ -122,16 +126,7 @@ public sealed class ModbusGatewayTests
         {
             Adapter = ModbusTcpAdapter.CreateShared(
                 new ModbusTcpOptions { BoundAddress = IPAddress.Loopback },
-                (remote, unitId) =>
-                {
-                    if (!_stations.TryGetValue(unitId, out var entry))
-                    {
-                        return null;
-                    }
-
-                    // 网关按来源 IP 查找：只有获准的来源才拿得到站号。
-                    return entry.Station.Access.IsAllowed(remote) ? entry.Station : null;
-                });
+                unitId => _stations.TryGetValue(unitId, out var entry) ? entry.Station : null);
             Adapter.StartSharedAsync(0, _cts.Token).GetAwaiter().GetResult();
         }
 
