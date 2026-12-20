@@ -50,6 +50,9 @@ export type Run = {
   // 查看者能不能像归属者一样操作：归属者或共享实例的参与者。
   canOperate?: boolean;
 };
+export type RunPage = { items: Run[]; total: number; skip: number; take: number };
+export type BatchActivateItem = { runId: string; ok: boolean; port: number | null; unitId: number | null; error: string | null };
+export type BatchStopItem = { runId: string; ok: boolean; error: string | null };
 export type Endpoints = {
   host: string; port: number; unitId: number; mqttHost: string; mqttPort: number;
   mqttTopicPrefix: string;
@@ -394,6 +397,21 @@ export function createApi(expire: () => void) {
     detail: (id: string) => send(run(id)).then(json<Run>),
     // 学生只返回自己的实例；教师与管理员返回全部，可用 owner 过滤。
     runs: (owner?: string) => send('/runs' + (owner ? '?owner=' + encodeURIComponent(owner) : '')).then(json<Run[]>),
+    // 分页 + 筛选的实例列表（带 skip/take 时后端返回 {items,total,skip,take}）。
+    runsPage: (query: { owner?: string; skip?: number; take?: number; status?: string } = {}) => {
+      const search = new URLSearchParams();
+      if (query.owner) search.set('owner', query.owner);
+      search.set('skip', String(query.skip ?? 0));
+      search.set('take', String(query.take ?? 50));
+      if (query.status) search.set('status', query.status);
+      return send('/runs?' + search.toString()).then(json<RunPage>);
+    },
+    batchActivate: (runIds: string[]) =>
+      send('/runs/batch/activate', 'POST', { runIds }).then(json<BatchActivateItem[]>),
+    batchStop: (runIds: string[]) =>
+      send('/runs/batch/stop', 'POST', { runIds }).then(json<BatchStopItem[]>),
+    batchConnectionCsv: (runIds: string[]) =>
+      send('/runs/batch/connection-info?format=csv', 'POST', { runIds }).then(result => result.blob()),
     connection: (id: string) => send(run(id) + '/connection-info').then(json<Connection>),
     // 展示地址用这个：只取端口与地址，不把 MQTT 口令带回浏览器。
     endpoints: (id: string) => send(run(id) + '/endpoints').then(json<Endpoints>),

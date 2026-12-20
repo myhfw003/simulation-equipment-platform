@@ -219,7 +219,9 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 | `Modbus:PortStart`、`Modbus:PortEnd` | 1502–1699，含两端 |
 | `Modbus:ActivationTimeoutMinutes` | 120。未接入时从激活开始，接入过则从最后一个已准入连接断开开始 |
 | `Modbus:TrustedCidrs` | 空。追加受信任网段（逗号分隔的 CIDR，如 `172.16.90.0/24`）。另自动信任 `Modbus:PublicHost` 所在的 /24。实例开启「同网段放行」后，这些网段里的机器可直接连 Modbus |
-| `Runs:MaxPerUser`、`Runs:MaxDurationMinutes` | 每人 5 个，创建起 240 分钟到期停止；与端口空闲无关 |
+| `Runs:MaxPerUser`、`Runs:MaxTotal`、`Runs:MaxDurationMinutes` | 每人 20 个、单节点总共 1000 个、创建起 240 分钟到期停止；0 表示不限；与端口空闲无关 |
+| `Runs:HistorySeconds`、`Runs:HistoryBudgetMB` | 每实例点位历史保留 1800 秒、全部实例历史总预算 512 MB（超出按最久未访问优先缩短，下限 60 秒）；批量创建的实例默认保留 300 秒 |
+| 批量与分页 | `POST /api/scenes/{id}/instances` 加 `count`（≤50）；`POST /api/runs/batch/activate`、`/api/runs/batch/stop`、`/api/runs/batch/connection-info`（JSON/CSV）；`GET /api/runs?skip=&take=&status=&sceneId=` 返回 `{items,total,skip,take}`，不带分页参数保持数组格式 |
 | `Demo:Enabled` | 空（关）。设为 `true` 时启动会创建 `stu_demo` / `tch_demo` / `adm_demo` 三个演示账号（口令 `Demo@SimYard-2026`），登录页显示并支持点击直接登录；正式上线保持关闭 |
 | `Classroom:NeverActivatedMinutes` | 10。实例创建后多久仍未激活就在课堂总览上提示；只影响提示，不影响运行 |
 | `Web:TrustedProxyAddresses` | 空。登记可信反向代理的 IP（逗号分隔），服务端据此还原真实来源 IP；默认只信回环 |
