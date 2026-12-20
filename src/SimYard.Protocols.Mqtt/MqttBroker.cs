@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using MQTTnet.Formatter;
+using MQTTnet;
 using MQTTnet.Protocol;
 using MQTTnet.Server;
 using SimYard.Protocols.Abstractions;
@@ -34,7 +35,12 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
     private readonly Dictionary<string, string> _runIdByUser = new(StringComparer.Ordinal);
     // 客户端 Id 到运行实例的对照：连接时记下，实例停止时据此断开该实例的会话。
     private readonly Dictionary<string, string> _runIdByClient = new(StringComparer.Ordinal);
+    // 服务端注入方式下，实例命令主题的转发目标：由宿主的 RunManager 在实例启动时登记。
+    private readonly Dictionary<string, Func<string, string, bool>> _commandSinks = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+
+    // 服务端注入消息的发送方标识前缀。注入消息没有登录用户名，拦截器必须认得它，否则会被当成越权发布丢弃。
+    internal const string InjectSenderPrefix = "simyard-inject-";
 
     private MqttServer? _server;
     private int? _assignedPort;
@@ -270,6 +276,73 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
         }
     }
 
+    /// <summary>登记一个实例的命令转交目标（服务端注入方式）。返回的参数是主题与载荷，返回 false 表示不是本实例的命令。</summary>
+    public void SetCommandSink(string runId, Func<string, string, bool> sink)
+    {
+        lock (_gate)
+        {
+            _commandSinks[runId] = sink;
+        }
+    }
+
+    /// <summary>注销命令转交目标。</summary>
+    public void ClearCommandSink(string runId)
+    {
+        lock (_gate)
+        {
+            _commandSinks.Remove(runId);
+        }
+    }
+
+    /// <summary>服务端注入：像已认证的设备客户端一样投递一条消息（保留消息会更新，订阅者按正常路由收到）。</summary>
+    public bool TryInject(string topic, string payload, int qos, bool retain)
+    {
+        MqttServer? server;
+        lock (_gate)
+        {
+            server = _server;
+        }
+
+        if (server is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var message = new MqttApplicationMessageBuilder()
+                .WithTopic(topic)
+                .WithPayload(payload)
+                .WithQualityOfServiceLevel((MqttQualityOfServiceLevel)qos)
+                .WithRetainFlag(retain)
+                .Build();
+            // 发送方标识只用于区分来源，不参与认证与授权。
+            var injected = new InjectedMqttApplicationMessage(message)
+            {
+                SenderClientId = InjectSenderPrefix + Convert.ToHexString(RandomNumberGenerator.GetBytes(8)),
+            };
+            server.InjectApplicationMessage(injected).WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public bool TryInjectConcat(string topic, string payload, int qos, bool retain)
+    {
+        var message = new MqttApplicationMessageBuilder()
+            .WithTopic(topic)
+            .WithPayload(System.Text.Encoding.UTF8.GetBytes(payload))
+            .WithQualityOfServiceLevel((MqttQualityOfServiceLevel)qos)
+            .WithRetainFlag(retain)
+            .Build();
+        var injected = new InjectedMqttApplicationMessage(message) { SenderClientId = "zz-" + Guid.NewGuid().ToString("N") };
+        _server!.InjectApplicationMessage(injected).WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+        return true;
+    }
+
     /// <summary>取某个用户名允许访问的主题前缀；凭据不存在时返回 null。</summary>
     public string? GetTopicPrefix(string? userName)
     {
@@ -310,6 +383,12 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
 
     private Task OnInterceptingPublishAsync(InterceptingPublishEventArgs args)
     {
+        // 服务端注入：来源是适配器自己，不经过前缀、只读与命令转交规则（消息内容本来就由平台生成）。
+        if (args.ClientId?.StartsWith(InjectSenderPrefix, StringComparison.Ordinal) == true)
+        {
+            return Task.CompletedTask;
+        }
+
         var prefix = GetTopicPrefix(args.UserName);
         var topic = args.ApplicationMessage?.Topic ?? string.Empty;
 
@@ -332,7 +411,34 @@ public sealed class MqttBroker : IMqttBroker, IAsyncDisposable
             }
         }
 
+        // 服务端注入方式下，设备没有客户端连接：命令由 Broker 转交给实例的命令接收目标。
+        // 前缀与只读规则已在上方判定，这里只做转发。客户端连接方式下没有登记接收目标，命令照常路由给设备客户端。
+        if (topic.EndsWith("/command", StringComparison.Ordinal))
+        {
+            Func<string, string, bool>? sink = GetCommandSink(args.UserName);
+            if (sink is not null && !sink(topic, args.ApplicationMessage?.ConvertPayloadToString() ?? string.Empty))
+            {
+                args.ProcessPublish = false;
+            }
+        }
+
         return Task.CompletedTask;
+    }
+
+    private Func<string, string, bool>? GetCommandSink(string? userName)
+    {
+        if (string.IsNullOrEmpty(userName))
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            return _credentialsByUser.TryGetValue(userName, out var entry)
+                && _commandSinks.TryGetValue(entry.RunId, out Func<string, string, bool>? sink)
+                ? sink
+                : null;
+        }
     }
 
     /// <summary>取某个用户名下的只读主题前缀。</summary>
