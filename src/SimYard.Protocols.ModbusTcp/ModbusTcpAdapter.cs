@@ -31,8 +31,32 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     private Partition? _fallback;
     private RunContext? _run;
 
-    /// <summary>创建适配器。</summary>
-    public ModbusTcpAdapter(ModbusTcpOptions? options = null) => _options = options ?? new ModbusTcpOptions();
+    // 组合（共享端口）模式：站号注册表。为 null 表示单实例模式（StartAsync）。
+    private readonly bool _stationMode;
+    private readonly object _stationsGate = new();
+    private readonly Dictionary<int, ActiveStation> _stations = [];
+
+    /// <summary>创建单实例适配器。</summary>
+    public ModbusTcpAdapter(ModbusTcpOptions? options = null) : this(options, stationMode: false)
+    {
+    }
+
+    private ModbusTcpAdapter(ModbusTcpOptions? options, bool stationMode)
+    {
+        _options = options ?? new ModbusTcpOptions();
+        _stationMode = stationMode;
+    }
+
+    /// <summary>
+    /// 创建一个共享端口从站（网关端口模式）：不绑定单一实例，站号由 <see cref="Register"/> 在运行中增删。
+    /// 不调用 <see cref="StartAsync"/>，而是 <see cref="StartSharedAsync"/>。
+    /// </summary>
+    /// <param name="options">监听地址与端口（端口取 <c>BoundPort</c> 或端口池分配后设置）。</param>
+    /// <param name="authorize">给定来源 IP 与站号，返回该站号对应的接入对象；站号未注册或来源不获准时返回 null。</param>
+    public static ModbusTcpAdapter CreateShared(ModbusTcpOptions options, Func<string, int, ModbusStation?> authorize) =>
+        new(options, stationMode: true) { _resolveStation = authorize };
+
+    private Func<string, int, ModbusStation?>? _resolveStation;
 
     /// <inheritdoc />
     public string ProtocolId => "modbus-tcp";
@@ -56,6 +80,82 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             return Task.CompletedTask;
         }
     }
+
+    /// <summary>启动共享端口从站。站号用 <see cref="Register"/> 注册后才可访问。</summary>
+    public Task StartSharedAsync(int port, CancellationToken cancellationToken)
+    {
+        lock (_lifecycle)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_stationMode)
+            {
+                throw new InvalidOperationException("只有共享端口从站可以调用 StartSharedAsync。");
+            }
+
+            if (_cts is not null || _shutdown is { IsCompleted: false })
+            {
+                throw new InvalidOperationException("Modbus 从站已启动。");
+            }
+
+            _shutdown = null;
+            _listener = new TcpListener(_options.BoundAddress, port);
+            try
+            {
+                _listener.Start();
+            }
+            catch
+            {
+                _listener.Stop();
+                throw;
+            }
+
+            BoundPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _acceptLoop = AcceptLoopAsync(_cts.Token);
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>共享端口上注册一个站号。站号重复或超出 1–247 时抛异常。</summary>
+    public void Register(ModbusStation station)
+    {
+        ArgumentNullException.ThrowIfNull(station);
+        if (station.UnitId is < 1 or > 247)
+        {
+            throw new ArgumentOutOfRangeException(nameof(station), $"站号必须在 1–247 之间：{station.UnitId}");
+        }
+
+        Partition partition = BuildPartition(station.Run) with { Access = station.Access, Context = station.Run };
+        lock (_stationsGate)
+        {
+            if (_stations.ContainsKey(station.UnitId))
+            {
+                throw new InvalidOperationException($"Modbus 站号重复：{station.UnitId}。");
+            }
+
+            _stations[station.UnitId] = new ActiveStation(station, partition, station.Run);
+        }
+    }
+
+    /// <summary>共享端口上注销一个站号。已是另一个实例占用时不动它。</summary>
+    public bool Unregister(int unitId, RunContext run)
+    {
+        lock (_stationsGate)
+        {
+            if (_stations.TryGetValue(unitId, out ActiveStation? active) && ReferenceEquals(active.Station.Run, run))
+            {
+                _stations.Remove(unitId);
+                return true;
+            }
+
+            return false;
+        }
+    }
+
+    private static Partition BuildPartition(RunContext run) =>
+        run.ModbusPartitions.Count > 0
+            ? new Partition(new BindingIndex(run.ModbusPartitions[0].Bindings, run.FindTag), run.ModbusPartitions[0].Writable)
+            : new Partition(new BindingIndex(run.RegisterBindings, run.FindTag), true);
 
     private void Start(RunContext run, CancellationToken cancellationToken)
     {
@@ -190,6 +290,12 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     {
         using (client)
         {
+            if (_stationMode)
+            {
+                await HandleStationClientAsync(client, cancellationToken);
+                return;
+            }
+
             // 来源 IP 不在允许名单里：立刻断开，不做任何响应。
             var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? string.Empty;
             if (_options.AuthorizeClient is not null && !_options.AuthorizeClient(remote))
@@ -264,15 +370,127 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             }
             finally
             {
+                foreach (IModbusStationAccess access in _admittedAccesses)
+                {
+                    access.OnClosed();
+                }
+
+                _admittedAccesses.Clear();
                 _options.OnClientDisconnected?.Invoke(remote);
             }
         }
     }
 
+    private readonly List<IModbusStationAccess> _admittedAccesses = [];
+
+    private IModbusStationAccess? ResolveStationAccess(string remote, int unitId)
+    {
+        if (_resolveStation is null)
+        {
+            return null;
+        }
+
+        ModbusStation? station = _resolveStation(remote, unitId);
+        return station is not null && station.Access.IsAllowed(remote) ? station.Access : null;
+    }
+
+    /// <summary>共享端口模式：按站号找实例。没有对应站号或来源不获准的帧一律不回，连接保持。</summary>
+    private async Task HandleStationClientAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? string.Empty;
+        List<IModbusStationAccess> admitted = [];
+        try
+        {
+            var stream = client.GetStream();
+            var header = new byte[7];
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (!await ReadExactAsync(stream, header, cancellationToken))
+                {
+                    return;
+                }
+
+                var transactionId = BinaryPrimitives.ReadUInt16BigEndian(header);
+                var protocolId = BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(2));
+                var length = BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(4));
+                var unitId = header[6];
+
+                if (protocolId != 0)
+                {
+                    return;
+                }
+
+                if (length < 2 || length > MaxPduLength + 1)
+                {
+                    return;
+                }
+
+                var pdu = new byte[length - 1];
+                if (!await ReadExactAsync(stream, pdu, cancellationToken))
+                {
+                    return;
+                }
+
+                ActiveStation? active;
+                lock (_stationsGate)
+                {
+                    _stations.TryGetValue(unitId, out active);
+                }
+
+                if (active is null || !active.Station.Access.IsAllowed(remote))
+                {
+                    // 站号未注册或来源不获准：不回任何字节，连接保持（与未知站号一致）。
+                    continue;
+                }
+
+                if (!admitted.Contains(active.Station.Access))
+                {
+                    admitted.Add(active.Station.Access);
+                }
+
+                active.Station.Access.OnRequest();
+                var response = await HandleRequestAsync(transactionId, unitId, pdu, active.Station.Run, active.Partition, cancellationToken);
+                if (response is null)
+                {
+                    return;
+                }
+
+                await stream.WriteAsync(response, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (IOException)
+        {
+        }
+        catch (SocketException)
+        {
+        }
+        finally
+        {
+            foreach (IModbusStationAccess access in admitted)
+            {
+                access.OnClosed();
+            }
+        }
+    }
+
+    private sealed record ActiveStation(ModbusStation Station, Partition Partition, RunContext Run);
+
+    private Task<byte[]?> HandleRequestAsync(
+        ushort transactionId,
+        byte unitId,
+        byte[] pdu,
+        Partition partition,
+        CancellationToken cancellationToken) =>
+        HandleRequestAsync(transactionId, unitId, pdu, _run!, partition, cancellationToken);
+
     private async Task<byte[]?> HandleRequestAsync(
         ushort transactionId,
         byte unitId,
         byte[] pdu,
+        RunContext run,
         Partition partition,
         CancellationToken cancellationToken)
     {
@@ -305,35 +523,35 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             {
                 case ModbusFunction.ReadCoils:
                     RequireLength(pdu, 5);
-                    return ReadBits(transactionId, unitId, function, pdu, RegisterArea.Coil, partition);
+                    return ReadBits(transactionId, unitId, function, pdu, RegisterArea.Coil, partition, run);
 
                 case ModbusFunction.ReadDiscreteInputs:
                     RequireLength(pdu, 5);
-                    return ReadBits(transactionId, unitId, function, pdu, RegisterArea.DiscreteInput, partition);
+                    return ReadBits(transactionId, unitId, function, pdu, RegisterArea.DiscreteInput, partition, run);
 
                 case ModbusFunction.ReadHoldingRegisters:
                     RequireLength(pdu, 5);
-                    return ReadRegisters(transactionId, unitId, function, pdu, RegisterArea.HoldingRegister, partition);
+                    return ReadRegisters(transactionId, unitId, function, pdu, RegisterArea.HoldingRegister, partition, run);
 
                 case ModbusFunction.ReadInputRegisters:
                     RequireLength(pdu, 5);
-                    return ReadRegisters(transactionId, unitId, function, pdu, RegisterArea.InputRegister, partition);
+                    return ReadRegisters(transactionId, unitId, function, pdu, RegisterArea.InputRegister, partition, run);
 
                 case ModbusFunction.WriteSingleCoil:
                     RequireLength(pdu, 5);
-                    return WriteSingleCoil(transactionId, unitId, pdu, partition);
+                    return WriteSingleCoil(transactionId, unitId, pdu, partition, run);
 
                 case ModbusFunction.WriteSingleRegister:
                     RequireLength(pdu, 5);
-                    return WriteSingleRegister(transactionId, unitId, pdu, partition);
+                    return WriteSingleRegister(transactionId, unitId, pdu, partition, run);
 
                 case ModbusFunction.WriteMultipleCoils:
                     RequireLength(pdu, 6);
-                    return WriteMultipleCoils(transactionId, unitId, pdu, partition);
+                    return WriteMultipleCoils(transactionId, unitId, pdu, partition, run);
 
                 case ModbusFunction.WriteMultipleRegisters:
                     RequireLength(pdu, 6);
-                    return WriteMultipleRegisters(transactionId, unitId, pdu, partition);
+                    return WriteMultipleRegisters(transactionId, unitId, pdu, partition, run);
 
                 default:
                     throw new ModbusException(ModbusExceptionCode.IllegalFunction);
@@ -351,7 +569,7 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         byte function,
         byte[] pdu,
         RegisterArea area,
-        Partition partition)
+        Partition partition, RunContext run)
     {
         var startAddress = ReadUInt16(pdu, 1);
         var quantity = ReadUInt16(pdu, 3);
@@ -366,7 +584,7 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         response[0] = function;
         response[1] = (byte)byteCount;
 
-        double[] values = ReadBlock(area, startAddress, quantity, partition);
+        double[] values = ReadBlock(area, startAddress, quantity, partition, run);
         for (var i = 0; i < quantity; i++)
         {
             if (values[i] != 0)
@@ -384,7 +602,8 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         byte function,
         byte[] pdu,
         RegisterArea area,
-        Partition partition)
+        Partition partition,
+        RunContext run)
     {
         var startAddress = ReadUInt16(pdu, 1);
         var quantity = ReadUInt16(pdu, 3);
@@ -398,7 +617,7 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         response[0] = function;
         response[1] = (byte)(quantity * 2);
 
-        double[] values = ReadBlock(area, startAddress, quantity, partition);
+        double[] values = ReadBlock(area, startAddress, quantity, partition, run);
         for (var i = 0; i < quantity;)
         {
             var address = startAddress + i;
@@ -416,7 +635,7 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     // 每个请求地址保留一个位置，多字点和别名可重复出现，保证从低字起读时仍按地址对齐。
     // SnapshotValues 与仿真推进共用 SimulationEngine._gate，只在锁内复制本帧所需的值。
     // 同帧的温度和质量来自同一步；拆成多帧轮询则不保证跨帧一致。
-    private double[] ReadBlock(RegisterArea area, int startAddress, int quantity, Partition partition)
+    private static double[] ReadBlock(RegisterArea area, int startAddress, int quantity, Partition partition, RunContext run)
     {
         (string ComponentId, string TagName)[] points = new (string, string)[quantity];
         for (int i = 0; i < quantity; i++)
@@ -425,10 +644,10 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             points[i] = (binding.ComponentId, binding.TagName);
         }
 
-        return _run!.Engine.SnapshotValues(points);
+        return run.Engine.SnapshotValues(points);
     }
 
-    private byte[] WriteSingleCoil(ushort transactionId, byte unitId, byte[] pdu, Partition partition)
+    private byte[] WriteSingleCoil(ushort transactionId, byte unitId, byte[] pdu, Partition partition, RunContext run)
     {
         var address = ReadUInt16(pdu, 1);
         var value = ReadUInt16(pdu, 3);
@@ -438,22 +657,22 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             throw new ModbusException(ModbusExceptionCode.IllegalDataValue);
         }
 
-        ApplyCoilWrite(address, 1, [(byte)(value == 0xFF00 ? 1 : 0)], partition);
+        ApplyCoilWrite(address, 1, [(byte)(value == 0xFF00 ? 1 : 0)], partition, run);
 
         return BuildResponse(transactionId, unitId, pdu);
     }
 
-    private byte[] WriteSingleRegister(ushort transactionId, byte unitId, byte[] pdu, Partition partition)
+    private byte[] WriteSingleRegister(ushort transactionId, byte unitId, byte[] pdu, Partition partition, RunContext run)
     {
         var address = ReadUInt16(pdu, 1);
         var value = ReadUInt16(pdu, 3);
 
-        ApplyRegisterWrite(RegisterArea.HoldingRegister, address, [value], partition);
+        ApplyRegisterWrite(RegisterArea.HoldingRegister, address, [value], partition, run);
 
         return BuildResponse(transactionId, unitId, pdu);
     }
 
-    private byte[] WriteMultipleCoils(ushort transactionId, byte unitId, byte[] pdu, Partition partition)
+    private byte[] WriteMultipleCoils(ushort transactionId, byte unitId, byte[] pdu, Partition partition, RunContext run)
     {
         var startAddress = ReadUInt16(pdu, 1);
         var quantity = ReadUInt16(pdu, 3);
@@ -469,11 +688,11 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             throw new ModbusException(ModbusExceptionCode.IllegalDataValue);
         }
 
-        ApplyCoilWrite(startAddress, quantity, pdu.AsSpan(6), partition);
+        ApplyCoilWrite(startAddress, quantity, pdu.AsSpan(6), partition, run);
         return BuildResponse(transactionId, unitId, pdu[..5]);
     }
 
-    private byte[] WriteMultipleRegisters(ushort transactionId, byte unitId, byte[] pdu, Partition partition)
+    private byte[] WriteMultipleRegisters(ushort transactionId, byte unitId, byte[] pdu, Partition partition, RunContext run)
     {
         var startAddress = ReadUInt16(pdu, 1);
         var quantity = ReadUInt16(pdu, 3);
@@ -495,33 +714,33 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             words[i] = ReadUInt16(pdu, 6 + (i * 2));
         }
 
-        ApplyRegisterWrite(RegisterArea.HoldingRegister, startAddress, words, partition);
+        ApplyRegisterWrite(RegisterArea.HoldingRegister, startAddress, words, partition, run);
 
         return BuildResponse(transactionId, unitId, pdu[..5]);
     }
 
-    private void ApplyCoilWrite(int startAddress, int quantity, ReadOnlySpan<byte> bits, Partition partition)
+    private void ApplyCoilWrite(int startAddress, int quantity, ReadOnlySpan<byte> bits, Partition partition, RunContext run)
     {
         RequireWritable(partition);
         List<TagWriteCommand> commands = [];
         for (int i = 0; i < quantity; i++)
         {
             BindingIndex.Entry entry = partition.Index.GetEntry(RegisterArea.Coil, startAddress + i);
-            if (IsWritable(entry))
+            if (IsWritable(entry, run))
             {
                 int bit = (bits[i / 8] >> (i % 8)) & 1;
-                commands.Add(Command(entry, bit));
+                commands.Add(Command(entry, bit, run));
             }
         }
 
-        if (commands.Count > 0 && !_run!.Engine.TryWriteBatch(commands))
+        if (commands.Count > 0 && !run.Engine.TryWriteBatch(commands))
         {
             throw new ModbusException(ModbusExceptionCode.IllegalDataValue);
         }
     }
 
     /// <summary>先核对整段映射，再在引擎的同一把锁内完成多字点位的读改写。</summary>
-    private void ApplyRegisterWrite(RegisterArea area, int startAddress, ushort[] words, Partition partition)
+    private void ApplyRegisterWrite(RegisterArea area, int startAddress, ushort[] words, Partition partition, RunContext run)
     {
         RequireWritable(partition);
         List<(BindingIndex.Entry Entry, int Source, int Offset, int Length)> parts = [];
@@ -530,7 +749,7 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             BindingIndex.Entry entry = partition.Index.GetEntry(area, startAddress + i);
             int offset = startAddress + i - entry.Binding.StartAddress;
             int length = Math.Min(words.Length - i, entry.Span - offset);
-            if (IsWritable(entry))
+            if (IsWritable(entry, run))
             {
                 parts.Add((entry, i, offset, length));
             }
@@ -543,7 +762,7 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             return;
         }
 
-        bool committed = _run!.Engine.TryWriteBatch(snapshot =>
+        bool committed = run.Engine.TryWriteBatch(snapshot =>
         {
             Dictionary<(string, string), double> values = snapshot
                 .ToDictionary(state => (state.ComponentId, state.TagName), state => state.Value);
@@ -553,7 +772,7 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
                 ushort[] current = EncodeCurrent(entry, values[(entry.Binding.ComponentId, entry.Binding.TagName)]);
                 Array.Copy(words, source, current, offset, length);
                 double raw = RegisterCodec.DecodeWords(entry.Tag.DataType, current, entry.Binding.ByteOrder);
-                commands.Add(Command(entry, raw));
+                commands.Add(Command(entry, raw, run));
             }
 
             return commands;
@@ -566,14 +785,14 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     }
 
     // 保持已公布的仪表行为：只读测量点忽略写入，不影响本次的可写点。
-    private bool IsWritable(BindingIndex.Entry entry)
+    private static bool IsWritable(BindingIndex.Entry entry, RunContext run)
     {
         if (entry.Tag.Access != TagAccess.Read)
         {
             return true;
         }
 
-        _run!.Log("Warn", $"忽略只读点位写入：{entry.Binding.ComponentId}.{entry.Binding.TagName}");
+        run.Log("Warn", $"忽略只读点位写入：{entry.Binding.ComponentId}.{entry.Binding.TagName}");
         return false;
     }
 
@@ -583,14 +802,14 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     /// </summary>
     private void RequireWritable(Partition partition)
     {
-        if (!partition.Writable || !_run!.WriteAllowed)
+        if (!partition.Writable || (partition.Context ?? _run)?.WriteAllowed != true)
         {
             throw new ModbusException(ModbusExceptionCode.IllegalDataAddress);
         }
     }
 
-    private TagWriteCommand Command(BindingIndex.Entry entry, double raw) =>
-        new(entry.Binding.ComponentId, entry.Binding.TagName, TagValueConverter.ToEngineering(entry.Tag, raw), ProtocolId);
+    private static TagWriteCommand Command(BindingIndex.Entry entry, double raw, RunContext run) =>
+        new(entry.Binding.ComponentId, entry.Binding.TagName, TagValueConverter.ToEngineering(entry.Tag, raw), "modbus-tcp");
 
     private static ushort[] EncodeCurrent(BindingIndex.Entry entry, double value)
     {
@@ -625,7 +844,11 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
         BuildResponse(transactionId, unitId, [(byte)(function | 0x80), code]);
 
     /// <summary>一个站号下的绑定索引与写权限。</summary>
-    private sealed record Partition(BindingIndex Index, bool Writable);
+    private sealed record Partition(BindingIndex Index, bool Writable, RunContext? Run = null, IModbusStationAccess? Access = null)
+    {
+        /// <summary>本次请求所属的运行上下文：单实例模式取适配器的实例，共享端口模式取站号所属实例。</summary>
+        public RunContext? Context { get; init; }
+    }
 
     /// <summary>
     /// 建立站号到分区的对照。
