@@ -202,6 +202,39 @@ namespace SimYard.Storage.Migrations
                     b.ToTable("DeviceRecipes", (string)null);
                 });
 
+            modelBuilder.Entity("SimYard.Storage.RunDeclarationRow", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OwnerId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RunId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SceneId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("RunDeclarations");
+                });
+
             modelBuilder.Entity("SimYard.Storage.SceneInstanceRow", b =>
                 {
                     b.Property<int>("Id")

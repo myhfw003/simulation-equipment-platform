@@ -131,7 +131,19 @@ builder.Services.AddSingleton(services =>
         HistoryBudgetMegabytes = config.GetValue<int?>("Runs:HistoryBudgetMB") ?? 512,
     };
 });
-builder.Services.AddHostedService(services => services.GetRequiredService<RunManager>());
+// 声明式恢复：用场景展开的同一套路径重建，保留原名称与归属，仿真从起点重跑。
+builder.Services.AddHostedService(services =>
+{
+    RunManager manager = services.GetRequiredService<RunManager>();
+    manager.Declarations ??= services.GetRequiredService<RunDeclarationStore>();
+    manager.DeclarationRestorer ??= async (row, token) =>
+    {
+        using IServiceScope scope = services.CreateScope();
+        SceneService sceneService = scope.ServiceProvider.GetRequiredService<SceneService>();
+        return await sceneService.RestoreFromDeclarationAsync(row, token);
+    };
+    return manager;
+});
 
 // 实时推送：订阅中的实例才挂引擎事件，没有订阅者时没有推送开销。
 builder.Services.AddSingleton<RunBroadcaster>();
@@ -145,6 +157,7 @@ builder.Services.AddScoped<ConnectionGuideService>();
 
 // 场景：过程底座加若干种设备，展开成可连接的运行实例。
 builder.Services.AddScoped<SceneService>();
+builder.Services.AddSingleton<RunDeclarationStore>();
 
 // 设备类型元数据：前端画布与参数表单据此渲染，不在前端硬编码设备清单。
 builder.Services.AddSingleton(_ => GreenhouseTemplate.CreateBuilder().DescribeTypes());

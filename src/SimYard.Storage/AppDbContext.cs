@@ -46,6 +46,31 @@ public sealed class UserAccount
     public int? RunQuota { get; set; }
 }
 
+/// <summary>声明式恢复记录：宿主重启后按它从场景重新展开实例（历史与仿真进度不恢复）。</summary>
+public sealed class RunDeclarationRow
+{
+    /// <summary>主键。</summary>
+    public long Id { get; set; }
+
+    /// <summary>从哪个场景展开。</summary>
+    public int SceneId { get; set; }
+
+    /// <summary>实例名称（批量展开时带序号）。</summary>
+    public required string Name { get; set; }
+
+    /// <summary>归属用户。</summary>
+    public required string OwnerId { get; set; }
+
+    /// <summary>使用方式：Independent 或 Shared。</summary>
+    public string Mode { get; set; } = "Independent";
+
+    /// <summary>创建时刻（原样保留，恢复的实例时间线不跳）。</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>当前运行实例 Id；恢复时写回新 Id。空串表示已停止。</summary>
+    public string RunId { get; set; } = string.Empty;
+}
+
 /// <summary>
 /// 平台数据库。账号与场景模板等需要长期保存的数据都在这里。
 /// </summary>
@@ -56,6 +81,9 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
 {
     /// <summary>账号。</summary>
     public DbSet<UserAccount> Users => Set<UserAccount>();
+
+    /// <summary>声明式恢复记录：重启后按它从场景重新展开的实例。</summary>
+    public DbSet<RunDeclarationRow> RunDeclarations => Set<RunDeclarationRow>();
 
     /// <summary>设备实例。平台库存里的具体设备。</summary>
     public DbSet<DeviceInstanceRow> Devices => Set<DeviceInstanceRow>();

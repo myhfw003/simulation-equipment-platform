@@ -91,6 +91,18 @@ public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
     /// <summary>本实例的最长运行分钟数（创建时按归属者角色确定）；0 表示不到期。</summary>
     public int DurationMinutes { get; }
 
+    /// <summary>最近一次停止的原因（用户停止、到期或宿主关闭）。</summary>
+    public string StopReason { get; private set; } = RunStopReasons.User;
+
+    /// <summary>声明式恢复记录 Id：从场景展开、重启时要重建的实例才有值；对应用户手动停掉后置空。</summary>
+    public long? DeclarationId { get; init; }
+
+    /// <summary>所属场景 Id 与名称（重启恢复用）；不是从场景展开的实例为 null。</summary>
+    public int? SourceSceneId { get; init; }
+
+    /// <summary>所属场景名称；场景已删时为空串。</summary>
+    public string SourceSceneName { get; init; } = string.Empty;
+
     /// <summary>实例 Id。</summary>
     public string Id { get; }
 
@@ -101,7 +113,7 @@ public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
     public string OwnerId { get; }
 
     /// <summary>创建时间。</summary>
-    public DateTimeOffset CreatedAt { get; }
+    public DateTimeOffset CreatedAt { get; init; }
 
     /// <summary>分配到的 Modbus TCP 端口。激活时若端口被占会换一个。</summary>
     public int Port => Context.ConnectionInfo.Port;
@@ -595,7 +607,7 @@ public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
     }
 
     /// <summary>停止只执行一次；某个清理步骤失败不应阻止其余资源回收。</summary>
-    public async Task<bool> StopAsync()
+    public async Task<bool> StopAsync(string reason = RunStopReasons.User)
     {
         await _lifecycle.WaitAsync();
         try
@@ -605,6 +617,8 @@ public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
                 return false;
             }
 
+            // 停止原因要在状态变成 Stopping 之前记下：Release 回调会立刻读它并落库。
+            StopReason = reason;
             _state = RunState.Stopping;
             try
             {
@@ -642,4 +656,14 @@ public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
 
     /// <inheritdoc />
     public ValueTask DisposeAsync() => new(StopAsync());
+}
+
+/// <summary>实例停止原因的固定取值（声明式恢复靠它决定重启后是否重建）。</summary>
+public static class RunStopReasons
+{
+    /// <summary>用户主动停止或到期停止：不从场景恢复。</summary>
+    public const string User = "user";
+
+    /// <summary>宿主正常关闭：重启后按声明重建。</summary>
+    public const string HostShutdown = "shutdown";
 }

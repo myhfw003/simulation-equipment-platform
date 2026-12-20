@@ -44,6 +44,40 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     private const int RecentStopLimit = 256;
     private readonly Dictionary<string, string> _recentStops = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _shutdown = new();
+    private RunDeclarationStore? _declarations;
+    private Func<RunDeclarationRow, Task<RunInstance?>>? _restorer;
+    private bool _shuttingDown;
+    private bool _restoring;
+    private readonly Dictionary<string, long> _declarationIds = new(StringComparer.Ordinal);
+
+    // 可以写日志的停止器由宿主设置；不设时只改内存状态（单元测试直接构造 RunManager 的情形）。
+    private Func<RunInstance, string, Task>? _stopRecorder;
+
+    /// <summary>声明式恢复的存储；由宿主注入后，实例的创建与停止会同步落库，启动时据此重建。</summary>
+    internal RunDeclarationStore? Declarations
+    {
+        get => _declarations;
+        set => _declarations = value;
+    }
+
+    /// <summary>声明式恢复时重建一个实例的委托（由宿主设置：走正常的场景展开路径）。</summary>
+    internal Func<RunDeclarationRow, Task<RunInstance?>>? Restorer
+    {
+        get => _restorer;
+        set => _restorer = value;
+    }
+
+    /// <summary>
+    /// 声明式恢复委托：重启后按声明从原场景重新展开。由宿主在启动时设置（需要走 SceneService 的展开路径）。
+    /// 返回 <c>(Instance, Error)</c>：声明对应的场景已不存在时抛出带明确消息的异常，由恢复循环跳过。
+    /// </summary>
+    internal Func<RunDeclarationRow, CancellationToken, Task<RunInstance>>? DeclarationRestorer { get; set; }
+
+    /// <summary>最近一次启动时从声明恢复成功的实例数。</summary>
+    public int LastRestoredCount { get; private set; }
+
+    /// <summary>最近一次启动恢复时失败的声明数。</summary>
+    public int LastRestoreFailedCount { get; private set; }
     private Task? _watchdog;
     private Task? _stopping;
 
@@ -122,8 +156,91 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         ArgumentOutOfRangeException.ThrowIfNegative(ActivationTimeoutMinutes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ActivationCheckSeconds);
         await _broker.StartAsync(cancellationToken);
+        await RestoreDeclarationsAsync(cancellationToken);
         _watchdog = WatchdogAsync(_shutdown.Token);
     }
+
+    /// <summary>
+    /// 重启后按声明重建实例：逐个调用恢复委托（从原场景重新展开，仿真从起点重跑、历史不恢复），
+    /// 新实例记下声明 Id 并把它写回声明；失败（场景已删、配额已满等）记日志并删除孤立声明。
+    /// </summary>
+    private async Task RestoreDeclarationsAsync(CancellationToken cancellationToken)
+    {
+        if (_declarations is null || DeclarationRestorer is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<RunDeclarationRow> rows;
+        try
+        {
+            await _declarations.RemoveOrphansAsync(cancellationToken);
+            rows = await _declarations.ListAsync(cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "读取声明式恢复记录失败，跳过恢复");
+            return;
+        }
+
+        // 恢复不受新建配额限制：之前的实例本来就占着名额，重启只是把它们找回来。
+        int restored = 0;
+        int failed = 0;
+        _restoring = true;
+        try
+        {
+            foreach (RunDeclarationRow row in rows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    await DeclarationRestorer(row, cancellationToken);
+                    restored++;
+                }
+                catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    failed++;
+                    _logger.LogWarning(exception, "恢复声明实例 {DeclarationId}（{Name}）失败，已移除该声明", row.Id, row.Name);
+                    await _declarations.RemoveAsync(row.Id, cancellationToken);
+                }
+            }
+        }
+        finally
+        {
+            _restoring = false;
+        }
+
+        LastRestoredCount = restored;
+        LastRestoreFailedCount = failed;
+    }
+
+    /// <summary>
+    /// 声明式恢复用的创建入口：按原名称、原归属、原创建时刻创建并立即启动；运行实例 Id 由调用方在成功后写回声明。
+    /// </summary>
+    internal async Task<RunInstance?> CreateRestoredAsync(RunDeclarationRow declaration, SceneTemplate template,
+        IReadOnlyList<ModbusPartition> partitions, IReadOnlyList<RunDeviceGroup> deviceGroups,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(declaration);
+        return await StartNewAsync(declaration.OwnerId, declaration.Name, template, partitions, deviceGroups, cancellationToken,
+            RunHistory.BulkCapacitySeconds, declaration.CreatedAt, declaration.Id, declaration.Id);
+    }
+
+    /// <summary>公开的创建入口加声明元数据（场景展开路径用）：sourceSceneId 非空时创建后落一条声明。</summary>
+    public Task<RunInstance> CreateFromSceneAsync(
+        string ownerId,
+        string name,
+        SceneTemplate template,
+        IReadOnlyList<ModbusPartition> partitions,
+        IReadOnlyList<RunDeviceGroup>? deviceGroups,
+        int sceneId,
+        string mode,
+        CancellationToken cancellationToken = default,
+        int? historyCapacitySeconds = null,
+        long? declarationId = null,
+        DateTimeOffset? createdAt = null) =>
+        StartNewAsync(ownerId, name, template, partitions, deviceGroups ?? [], cancellationToken, historyCapacitySeconds,
+            createdAt, declarationId, sourceSceneId: sceneId, mode: mode);
 
     /// <summary>某用户的有效实例配额：账号单独设定的值优先，否则用全局 <see cref="MaxRunsPerUser"/>。0 表示不限。</summary>
     public async Task<int> EffectiveQuotaAsync(string ownerId, CancellationToken cancellationToken = default)
@@ -218,7 +335,12 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         IReadOnlyList<ModbusPartition> partitions,
         IReadOnlyList<RunDeviceGroup> deviceGroups,
         CancellationToken cancellationToken,
-        int? historyCapacitySeconds = null)
+        int? historyCapacitySeconds = null,
+        DateTimeOffset? createdAt = null,
+        long? declarationId = null,
+        long? restoreDeclarationId = null,
+        int? sourceSceneId = null,
+        string? mode = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
         cancellationToken.ThrowIfCancellationRequested();
@@ -235,19 +357,40 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                 throw new RunConflictException("服务正在停止。");
             }
 
-            CheckQuotaLocked(ownerId, 1, quota);
+            // 恢复不进配额检查：重启前已经占着名额，配置降低后也不能把原有实例丢掉。
+            if (!_restoring)
+            {
+                CheckQuotaLocked(ownerId, 1, quota);
+            }
             cancellationToken.ThrowIfCancellationRequested();
-            instance = Reserve(ownerId, string.IsNullOrWhiteSpace(name) ? template.Name : name, scene, partitions, deviceGroups,
-                historyCapacitySeconds ?? HistoryCapacitySeconds, durationMinutes);
+            string effectiveName = string.IsNullOrWhiteSpace(name) ? template.Name : name;
+            instance = Reserve(ownerId, effectiveName, scene, partitions, deviceGroups,
+                historyCapacitySeconds ?? HistoryCapacitySeconds, durationMinutes, createdAt, declarationId);
             startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         }
-
         using (startup)
         {
             try
             {
                 await instance.StartAsync(startup.Token);
                 startup.Token.ThrowIfCancellationRequested();
+                if (_declarations is not null)
+                {
+                    if (instance.DeclarationId is not null)
+                    {
+                        // 恢复路径：旧声明保留，只把运行实例 Id 换成新的。
+                        await _declarations.BindRunAsync(instance.DeclarationId.Value, instance.Id, startup.Token);
+                        _declarationIds[instance.Id] = instance.DeclarationId.Value;
+                    }
+                    else if (sourceSceneId is not null)
+                    {
+                        // 新建：落一条声明，重启后据此重建（与创建实例同一路径，不经过异步队列）。
+                        RunDeclarationRow row = await _declarations.AddAndBindAsync(sourceSceneId.Value, instance.Name,
+                            ownerId, mode ?? "Independent", instance.CreatedAt, instance.Id, startup.Token);
+                        _declarationIds[instance.Id] = row.Id;
+                    }
+                }
+
                 return instance;
             }
             catch
@@ -259,6 +402,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
                     _runs.Remove(instance.Id);
                     _gateway.Release(instance.Id);
                     _scheduler.Unregister(instance.SchedulerId);
+                    _declarationIds.Remove(instance.Id);
                 }
 
                 throw;
@@ -281,9 +425,9 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     // 在 _gate 内预留；Created 占配额，但不会通过查询接口提前公布。
     private RunInstance Reserve(string ownerId, string name, BuiltScene scene,
         IReadOnlyList<ModbusPartition> partitions, IReadOnlyList<RunDeviceGroup> deviceGroups, int historyCapacitySeconds,
-        int durationMinutes)
+        int durationMinutes, DateTimeOffset? createdAt = null, long? declarationId = null)
     {
-        // 持久化尝试的标识须跨宿主重启保持唯一；普通练习延续已有短编号。
+        // 运行实例 Id 每次新建都换一个（重启恢复也换新 Id，旧 Id 作废，避免客户端连到已消失的端点）。
         string runId;
         do
         {
@@ -352,6 +496,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             RunInstance instance = new(runId, name, ownerId, context, new MqttAdapter(_mqttOptions), Release,
                 _clock, _logger, Trusted, _scheduler, _gateway, historyCapacitySeconds, durationMinutes)
             {
+                CreatedAt = createdAt ?? _clock.GetUtcNow(),
+                DeclarationId = declarationId,
                 DeviceGroups = deviceGroups,
                 ComponentTypes = scene.Engine.Components.ToDictionary(
                     component => component.Id,
@@ -372,6 +518,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
 
     private async Task Release(RunInstance instance)
     {
+        long? declarationId;
+        bool removeDeclaration;
         lock (_gate)
         {
             if (_runs.GetValueOrDefault(instance.Id) != instance)
@@ -383,7 +531,24 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             _gateway.Release(instance.Id);
             _scheduler.Unregister(instance.SchedulerId);
             _runs.Remove(instance.Id);
+            _declarationIds.Remove(instance.Id, out long id);
+            declarationId = id != 0 ? id : instance.DeclarationId;
             RememberStop(instance.Id, instance.OwnerId);
+            // 宿主正常关闭时保留声明（重启后重建）；用户主动停止或到期则删掉声明。
+            removeDeclaration = declarationId is not null && !_shuttingDown
+                && instance.StopReason != RunStopReasons.HostShutdown;
+        }
+
+        if (removeDeclaration && _declarations is not null && declarationId is not null)
+        {
+            try
+            {
+                await _declarations.RemoveAsync(declarationId.Value);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "删除实例 {RunId} 的声明记录失败", instance.Id);
+            }
         }
 
         // 凭据撤销只让后续发布被拒，已经建立的连接还挂着。
@@ -617,7 +782,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     /// <param name="ownerId">发起停止的人。</param>
     /// <param name="runId">运行实例 Id。</param>
     /// <param name="participant">发起停止的是共享实例的参与者。参与者与创建者同权。</param>
-    public async Task<StopOutcome> StopAsync(string ownerId, string runId, bool participant = false)
+    public async Task<StopOutcome> StopAsync(string ownerId, string runId, bool participant = false, string reason = RunStopReasons.User)
     {
         RunInstance? instance;
         lock (_gate)
@@ -644,7 +809,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             return StopOutcome.NotOwned;
         }
 
-        return await instance.StopAsync() ? StopOutcome.Stopped : StopOutcome.AlreadyStopped;
+        return await instance.StopAsync(reason) ? StopOutcome.Stopped : StopOutcome.AlreadyStopped;
     }
 
     /// <summary>
@@ -709,7 +874,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
         int durationMinutes = instance.DurationMinutes;
         bool expired = durationMinutes > 0 && now - instance.CreatedAt >= TimeSpan.FromMinutes(durationMinutes);
         bool changed = expired
-            ? await instance.StopAsync()
+            ? await instance.StopAsync(RunStopReasons.User)
             : await instance.DeactivateAsync(now.AddMinutes(-ActivationTimeoutMinutes));
         if (!changed)
         {
@@ -731,6 +896,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     {
         lock (_gate)
         {
+            _shuttingDown = true;
             return _stopping ??= ShutdownAsync(_runs.Values.ToArray());
         }
     }
@@ -743,7 +909,8 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             await _watchdog;
         }
 
-        await Task.WhenAll(snapshot.Select(instance => instance.StopAsync()));
+        // 宿主关闭时保留声明，重启后重建；其余停止原因（到期等）照常删除声明。
+        await Task.WhenAll(snapshot.Select(instance => instance.StopAsync(RunStopReasons.HostShutdown)));
         await _broker.StopAsync();
         await _gateway.DisposeAsync();
         await _scheduler.DisposeAsync();

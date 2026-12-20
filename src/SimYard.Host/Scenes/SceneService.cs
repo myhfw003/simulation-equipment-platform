@@ -32,7 +32,8 @@ public sealed class SceneService(
     DeviceRepository devices,
     DeviceLibraryService library,
     RunManager manager,
-    AccountService accounts)
+    AccountService accounts,
+    RunDeclarationStore? declarations = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -158,7 +159,14 @@ public sealed class SceneService(
     public async Task<bool> DeleteAsync(int id, string ownerId, CancellationToken cancellationToken = default)
     {
         SceneRow row = await FindOwnAsync(id, ownerId, cancellationToken);
-        return await repository.DeleteAsync(row.Id, cancellationToken);
+        bool deleted = await repository.DeleteAsync(row.Id, cancellationToken);
+        if (deleted && declarations is not null)
+        {
+            // 场景没了，重启后没法再展开：同步删掉它的声明记录。
+            await declarations.RemoveBySceneAsync(row.Id, cancellationToken);
+        }
+
+        return deleted;
     }
 
     /// <summary>
@@ -214,27 +222,24 @@ public sealed class SceneService(
         List<RunInstance> started = [];
         try
         {
-            return await repository.InTransactionAsync(async () =>
+            List<SceneInstanceDto> results = [];
+            for (int i = 1; i <= count; i++)
             {
-                List<SceneInstanceDto> results = [];
-                for (int i = 1; i <= count; i++)
-                {
-                    SceneInstanceDto dto = await InstantiateCoreAsync(
-                        ownerId,
-                        sceneId,
-                        request with { Name = $"{baseName}-{i:00}", Count = 1 },
-                        RunHistory.BulkCapacitySeconds,
-                        started,
-                        cancellationToken);
-                    results.Add(dto);
-                }
+                SceneInstanceDto dto = await InstantiateCoreAsync(
+                    ownerId,
+                    sceneId,
+                    request with { Name = $"{baseName}-{i:00}", Count = 1 },
+                    RunHistory.BulkCapacitySeconds,
+                    started,
+                    cancellationToken);
+                results.Add(dto);
+            }
 
-                return results;
-            }, cancellationToken);
+            return results;
         }
         catch
         {
-            // 数据库事务已回滚，把已经起的实例也停掉，不留半截。
+            // 中途失败：把已经起的实例停掉，不留半截。
             await Task.WhenAll(started.Select(run => run.StopAsync()));
             throw;
         }
@@ -251,6 +256,21 @@ public sealed class SceneService(
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
         // 展开公开的场景不需要是它的作者：场景库的意义就在这儿。
         SceneRow scene = await FindVisibleAsync(sceneId, ownerId, cancellationToken);
+        InstantiateCoreResult result = await InstantiateCoreAsync(
+            ownerId, scene, request, historyCapacitySeconds, started, null, null, cancellationToken);
+        return await ToInstanceDtoAsync(result.Row, true, cancellationToken);
+    }
+
+    private async Task<InstantiateCoreResult> InstantiateCoreAsync(
+        string ownerId,
+        SceneRow scene,
+        InstantiateSceneRequest request,
+        int? historyCapacitySeconds,
+        List<RunInstance>? started,
+        long? declarationId,
+        DateTimeOffset? createdAt,
+        CancellationToken cancellationToken)
+    {
 
         string mode = string.IsNullOrWhiteSpace(request.Mode)
             ? SceneInstanceMode.Independent
@@ -368,9 +388,12 @@ public sealed class SceneService(
             .ToList();
 
         string name = string.IsNullOrWhiteSpace(request.Name) ? scene.Name : request.Name.Trim();
-        RunInstance run = await manager.CreateAsync(
+        // 场景展开的实例落一条声明：宿主重启后按它从同一场景重新展开（历史与仿真进度不恢复）。
+        // 恢复路径带着声明 Id 进来，不重复落声明。
+        RunInstance run = await manager.CreateFromSceneAsync(
             ownerId, name, assembled.Template, partitions, [new RunDeviceGroup(
-                DeviceGroupService.PersonalUnitId, true, runDevices)], cancellationToken, historyCapacitySeconds);
+                DeviceGroupService.PersonalUnitId, true, runDevices)], scene.Id, mode, cancellationToken, historyCapacitySeconds,
+            declarationId, createdAt);
         started?.Add(run);
 
         IReadOnlyList<SceneInstanceDeviceDetailDto> detail = BuildDetail(assembly, assembled.Groups, bySerial);
@@ -391,8 +414,35 @@ public sealed class SceneService(
             CreatedAt = DateTimeOffset.UtcNow,
         }, cancellationToken);
 
-        return await ToInstanceDtoAsync(instance, true, cancellationToken);
+        return new InstantiateCoreResult(run, instance);
     }
+
+    /// <summary>
+    /// 声明式恢复：按声明记录从原场景重新展开一个实例（名称、归属、使用方式照旧；仿真从起点重跑，历史不恢复）。
+    /// 场景已不存在时抛 <see cref="SceneNotFoundException"/>，由恢复循环移除该声明。
+    /// </summary>
+    public async Task<RunInstance> RestoreFromDeclarationAsync(RunDeclarationRow declaration, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(declaration);
+        SceneRow scene = await repository.FindAsync(declaration.SceneId, cancellationToken)
+            ?? throw new SceneNotFoundException($"场景 {declaration.SceneId} 已不存在，跳过恢复。");
+        string mode = string.IsNullOrWhiteSpace(declaration.Mode) ? SceneInstanceMode.Independent : declaration.Mode;
+
+        InstantiateSceneRequest request = new(declaration.Name, mode, Persist: true);
+        InstantiateCoreResult result = await InstantiateCoreAsync(
+            declaration.OwnerId,
+            scene,
+            request,
+            RunHistory.BulkCapacitySeconds,
+            started: null,
+            declarationId: declaration.Id,
+            createdAt: declaration.CreatedAt,
+            cancellationToken);
+        return result.Run;
+    }
+
+    /// <summary>展开结果：运行实例与落库的场景实例行。</summary>
+    private readonly record struct InstantiateCoreResult(RunInstance Run, SceneInstanceRow Row);
 
     /// <summary>
     /// 生成或轮换共享实例的邀请码。
