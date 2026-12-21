@@ -124,6 +124,12 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     public string ModbusPublicHost { get; init; } = "127.0.0.1";
     public string MqttPublicHost { get; init; } = "127.0.0.1";
 
+    /// <summary>节点号（多节点部署时写入实例 Id，如 run-n3-9f2a1c07）；0 表示单节点，Id 不带节点号。</summary>
+    public int NodeId { get; init; }
+
+    /// <summary>本节点对外可用的 API 地址（多节点时 connection-info 之外的提示与参考用）；未配置为空串。</summary>
+    public string PublicApiUrl { get; init; } = string.Empty;
+
     /// <summary>
     /// 受信任网段：这些网段里的机器算「同网段」，实例开启同网段放行后可直接连 Modbus。
     /// </summary>
@@ -429,10 +435,11 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
     {
         // 运行实例 Id 每次新建都换一个（重启恢复也换新 Id，旧 Id 作废，避免客户端连到已消失的端点）。
         string runId;
+        string prefix = NodeId > 0 ? $"run-n{NodeId}-" : "run-";
         do
         {
             byte[] id = System.Security.Cryptography.RandomNumberGenerator.GetBytes(4);
-            runId = "run-" + Convert.ToHexStringLower(id);
+            runId = prefix + Convert.ToHexStringLower(id);
         }
         while (_runs.ContainsKey(runId));
 

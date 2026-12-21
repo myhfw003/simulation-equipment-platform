@@ -33,6 +33,8 @@ public static class AuthApi
         // .NET 10 没有 RequireRole 端点扩展，用 AuthorizeAttribute 指定角色。
         group.MapGet("/admin/audit", ListAudit)
             .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
+        // 节点信息：多节点部署时每个节点自报身份与容量，供反向代理路由与运维核对。
+        group.MapGet("/cluster/node", GetNodeInfo);
         // 容量实验指标：只读，管理员可看；读取即清零窗口（两次调用之间的增量）。
         group.MapGet("/admin/metrics", GetMetrics)
             .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
@@ -198,6 +200,24 @@ public static class AuthApi
     /// 动作按前缀匹配：<c>run</c> 命中 <c>run.pause</c> 这类同前缀动作。
     /// 记录里不出现 MQTT 凭据与接线单口令。
     /// </remarks>
+    private static IResult GetNodeInfo(
+        HttpContext context,
+        SimYard.Host.Simulation.RunManager manager,
+        SimYard.Host.Simulation.ModbusGateway gateway)
+    {
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(new NodeInfoDto(
+            manager.NodeId,
+            manager.PublicApiUrl,
+            manager.ModbusPublicHost,
+            manager.MqttPublicHost,
+            manager.PublishedCount,
+            manager.MaxTotalRuns,
+            gateway.PortCount,
+            gateway.Capacity,
+            gateway.ReservedCount));
+    }
+
     private static DateTimeOffset _metricsWindowStart = DateTimeOffset.UtcNow;
 
     private static IResult GetMetrics(

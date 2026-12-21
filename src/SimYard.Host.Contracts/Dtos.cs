@@ -229,6 +229,27 @@ public sealed record ConnectionInfoDto(
 /// <param name="Take">本页最多条数。</param>
 public sealed record RunPageDto(IReadOnlyList<RunDetail> Items, int Total, int Skip, int Take);
 
+/// <summary>节点信息：多节点部署时用于核对节点身份与容量。</summary>
+/// <param name="NodeId">节点号；0 表示单节点（实例 Id 不带节点号）。</param>
+/// <param name="PublicUrl">对外 API 地址（Cluster:PublicUrl）；未配置为空串。</param>
+/// <param name="ModbusPublicHost">Modbus 对外主机。</param>
+/// <param name="MqttPublicHost">MQTT 对外主机。</param>
+/// <param name="PublishedInstances">当前已发布（运行中或暂停）的实例数。</param>
+/// <param name="MaxTotalRuns">单节点实例上限（0 为不限）。</param>
+/// <param name="ModbusPortCount">网关端口数。</param>
+/// <param name="ModbusCapacity">网关理论容量（端口数 × 247）。</param>
+/// <param name="ModbusReserved">已预留槽位的实例数。</param>
+public sealed record NodeInfoDto(
+    int NodeId,
+    string PublicUrl,
+    string ModbusPublicHost,
+    string MqttPublicHost,
+    int PublishedInstances,
+    int MaxTotalRuns,
+    int ModbusPortCount,
+    int ModbusCapacity,
+    int ModbusReserved);
+
 /// <summary>批量操作请求：实例 Id 列表。</summary>
 /// <param name="RunIds">要操作的实例 Id。</param>
 public sealed record BatchRunsRequest(IReadOnlyList<string> RunIds);

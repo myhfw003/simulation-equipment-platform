@@ -114,6 +114,8 @@ builder.Services.AddSingleton(services =>
     {
         ModbusPublicHost = PublicHost(config, "Modbus"),
         MqttPublicHost = PublicHost(config, "Mqtt"),
+        NodeId = config.GetValue<int?>("Cluster:NodeId") ?? 0,
+        PublicApiUrl = config["Cluster:PublicUrl"] ?? string.Empty,
         // 受信任网段：配置里写的那些，加上对外地址所在的 /24。
         // 网段写错要在启动时就炸，不能等到课堂上连不上才发现。
         Trusted = TrustedNetworks.FromConfiguration(
