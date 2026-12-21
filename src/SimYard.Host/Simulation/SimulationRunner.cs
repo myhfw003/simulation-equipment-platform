@@ -187,8 +187,27 @@ internal sealed class SimulationRunner(SimulationEngine engine, TimeProvider? cl
 
     private void AdvanceCore(int steps)
     {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         engine.Advance(steps);
+        double microseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMicroseconds;
+        SimulationMetrics.RecordStep(microseconds / Math.Max(1, steps));
         Interlocked.Add(ref _advanced, steps);
+    }
+
+    /// <summary>仿真时间与挂钟应推进时长之差（毫秒）：正数表示落后于挂钟。</summary>
+    public double ClockJitterMilliseconds(long now)
+    {
+        if (_paused || Interlocked.Read(ref _stepRequests) > 0)
+        {
+            return 0;
+        }
+
+        double speed = Volatile.Read(ref _speed);
+        long baseAdvanced = Interlocked.Read(ref _speedBaseAdvanced);
+        long advanced = Interlocked.Read(ref _advanced);
+        double wall = _clock.GetElapsedTime(Interlocked.Read(ref _speedBaseTimestamp), now).TotalMilliseconds;
+        double sim = SecondsAt(advanced - baseAdvanced) * 1000.0 / speed;
+        return wall - sim;
     }
 
     private async Task AdvanceAsync(

@@ -361,6 +361,11 @@ public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
             // 整批推进后再记历史帧（此时步计数已经加上）。
             _runner.AdvanceFromScheduler(steps);
             RecordHistoryFrame();
+            double jitter = _runner.ClockJitterMilliseconds(_clock.GetTimestamp());
+            if (double.IsFinite(jitter) && jitter != 0)
+            {
+                SimulationMetrics.RecordJitter(jitter);
+            }
         }
         catch (Exception exception)
         {

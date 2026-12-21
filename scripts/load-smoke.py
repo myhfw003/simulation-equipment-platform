@@ -220,12 +220,17 @@ def main() -> int:
     sample_thread = threading.Thread(target=sampler, daemon=True)
     sample_thread.start()
 
+    # 先取一次指标清零窗口，跑完再取：得到本轮运行期间的调度指标（需管理员账号）。
+    request(opener, args.url + "/api/admin/metrics")
+
     threads = [threading.Thread(target=worker, args=(run,), daemon=True) for run in runs]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
     sampling.set()
+
+    _, metrics = request(opener, args.url + "/api/admin/metrics")
 
     for offset in range(0, len(runs), BULK_ACTION_CHUNK):
         part = [run["runId"] for run in runs[offset:offset + BULK_ACTION_CHUNK]]
@@ -247,6 +252,13 @@ def main() -> int:
         cpu = (usage[0] - cpu_start) if (usage and cpu_start is not None) else 0.0
         print(f"Host 进程 pid={args.pid}：平均 CPU {cpu / args.seconds * 100:.1f}%"
               f"（{os.cpu_count()} 核机器），RSS 峰值 {rss_peak:.1f} MB")
+    if isinstance(metrics, dict):
+        window = max(0.001, metrics.get("seconds", 1))
+        steps = metrics.get("steps", 0)
+        wakes = metrics.get("wakes", 0)
+        print(f"调度：{steps / window:.0f} 步/秒，每步均值 {metrics.get('meanStepMicroseconds', 0):.1f} us；"
+              f"唤醒 {wakes / window:.1f} 次/秒；tick 抖动均值 {metrics.get('meanJitterMilliseconds', 0):.1f} ms"
+              f"（样本 {metrics.get('jitterSamples', 0)}）；历史占用 {metrics.get('historyMegabytes', 0)} MB")
     return 0 if errors == 0 else 1
 
 

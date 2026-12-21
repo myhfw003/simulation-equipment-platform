@@ -116,7 +116,10 @@ public sealed class SimulationScheduler : IAsyncDisposable
             long waitTicks = long.MaxValue;
             try
             {
+                // 每一轮到这里 = 一次唤醒（进程启动后的第一轮也算）：把它处理到期项的耗时记下。
+                Stopwatch passStart = Stopwatch.StartNew();
                 waitTicks = ProcessDue(_clock.GetTimestamp());
+                SimulationMetrics.RecordWake(passStart.Elapsed.TotalMicroseconds);
             }
             catch (Exception exception)
             {
@@ -127,6 +130,13 @@ public sealed class SimulationScheduler : IAsyncDisposable
             if (waitTicks <= 0)
             {
                 continue;
+            }
+
+            // 计数「真正睡下」的次数：有到期项但算出的等待太短时，循环会连续补跑而不睡。
+            // 桌面/服务器计时器粒度约 1~15ms，界限内不足 1ms 的等待不会实际入眠。
+            if (waitTicks < _clock.TimestampFrequency / 1000)
+            {
+                await Task.Delay(1, cancellationToken).ConfigureAwait(false);
             }
 
             // waitTicks 是 TimeProvider 时间戳刻度（TimestampFrequency），换算成时长再等。

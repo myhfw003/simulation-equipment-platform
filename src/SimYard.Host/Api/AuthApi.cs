@@ -33,6 +33,9 @@ public static class AuthApi
         // .NET 10 没有 RequireRole 端点扩展，用 AuthorizeAttribute 指定角色。
         group.MapGet("/admin/audit", ListAudit)
             .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
+        // 容量实验指标：只读，管理员可看；读取即清零窗口（两次调用之间的增量）。
+        group.MapGet("/admin/metrics", GetMetrics)
+            .RequireAuthorization(new AuthorizeAttribute { Roles = nameof(UserRole.Admin) });
         group.MapGet("/admin/users", ListUsers)
             .RequireAuthorization(new AuthorizeAttribute { Roles = UserRole.Admin.ToString() });
         // 新建单个账号：控制台的「新建账号」表单走这里，批量导入另走 import。
@@ -195,6 +198,34 @@ public static class AuthApi
     /// 动作按前缀匹配：<c>run</c> 命中 <c>run.pause</c> 这类同前缀动作。
     /// 记录里不出现 MQTT 凭据与接线单口令。
     /// </remarks>
+    private static DateTimeOffset _metricsWindowStart = DateTimeOffset.UtcNow;
+
+    private static IResult GetMetrics(
+        HttpContext context,
+        SimYard.Host.Simulation.RunManager manager,
+        SimYard.Host.Simulation.ModbusGateway gateway)
+    {
+        SimYard.Host.Simulation.SimulationMetricsSnapshot snapshot = SimYard.Host.Simulation.SimulationMetrics.Take();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        double seconds = Math.Max(0.001, (now - _metricsWindowStart).TotalSeconds);
+        _metricsWindowStart = now;
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(new SimYard.Host.Simulation.SimulationMetricsDto(
+            now.AddSeconds(-seconds),
+            seconds,
+            manager.PublishedCount,
+            gateway.ListeningPortCount,
+            manager.HistoryEstimatedBytes / (1024 * 1024),
+            snapshot.Steps,
+            snapshot.MeanStepMicroseconds,
+            snapshot.StepHistogram,
+            snapshot.Wakes,
+            snapshot.WakeHistogram,
+            snapshot.JitterSamples,
+            snapshot.MeanJitterMilliseconds,
+            snapshot.JitterHistogram));
+    }
+
     private static async Task<IResult> ListAudit(
         HttpContext context, AuditService audit, CancellationToken cancellationToken)
     {
