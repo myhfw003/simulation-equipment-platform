@@ -91,6 +91,9 @@ public sealed class RunInstance : IAsyncDisposable, IModbusStationAccess
     /// <summary>本实例的最长运行分钟数（创建时按归属者角色确定）；0 表示不到期。</summary>
     public int DurationMinutes { get; }
 
+    /// <summary>实例所属节点号（Cluster:NodeId；单节点为 0）。</summary>
+    public int NodeId { get; init; }
+
     /// <summary>最近一次停止的原因（用户停止、到期或宿主关闭）。</summary>
     public string StopReason { get; private set; } = RunStopReasons.User;
 

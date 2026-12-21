@@ -255,6 +255,8 @@ app.MapSceneEndpoints();
 app.MapConnectionEndpoints();
 
 app.MapHub<RunHub>("/hubs/run");
+// 多节点部署：每个节点的实时通道也挂一个带节点号的路径，前端按实例 Id 里的节点号直连归属节点。
+app.MapHub<RunHub>("/hubs/run/n{node:int}");
 
 if (hasFrontend)
 {

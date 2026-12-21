@@ -54,8 +54,13 @@ export function useRunStream(api: Api, runId: string) {
 
   useEffect(() => {
     let cancelled = false;
+    // 多节点部署时，实例属于哪个节点就只连哪个节点：节点号从实例 Id（run-n{节点}-…）里解析，
+    // 反向代理按 /hubs/run/n{节点} 与 /hubs/run（主节点）分流；Id 不带节点号时仍连 /hubs/run。
+    // 反向代理若是按路径前缀而非正则分开上游，节点号也会作为 ?node= 传一层。
+    const nodeMatch = /^run-n([0-9]+)-/.exec(runId);
+    const hubPath = nodeMatch ? `/hubs/run/n${nodeMatch[1]}?node=${nodeMatch[1]}` : '/hubs/run';
     const hub = new HubConnectionBuilder()
-      .withUrl('/hubs/run')
+      .withUrl(hubPath)
       .withAutomaticReconnect([0, 1000, 3000, 5000, 10000])
       // 客户端自己的日志由界面表达（实时推送中 / 轮询中），
       // 库里的内部日志只会把「组件卸载时中止连接」这类正常情况刷成报错。

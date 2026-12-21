@@ -49,4 +49,22 @@ public sealed class ClusterNodeTests
         Assert.NotNull(info);
         Assert.Equal(0, info!.NodeId);
     }
+
+    [Fact]
+    public async Task 实例详情与连接信息带节点号_节点信息列出对端()
+    {
+        using var factory = new NodeFactory(4);
+        string userName = await factory.ImportStudentAsync("节点详情同学");
+        using HttpClient user = await factory.LoginAsync(userName, "student123");
+        RunDetail run = await factory.CreateRunAsync(user, "节点详情实例");
+        Assert.Equal(4, run.NodeId);
+
+        ConnectionInfoDto? info = await user.GetFromJsonAsync<ConnectionInfoDto>($"/api/runs/{run.Id}/connection-info");
+        Assert.NotNull(info);
+        Assert.Equal(4, info!.NodeId);
+
+        NodeInfoDto? node = await user.GetFromJsonAsync<NodeInfoDto>("/api/cluster/node");
+        Assert.NotNull(node);
+        Assert.NotNull(node!.Peers);
+    }
 }

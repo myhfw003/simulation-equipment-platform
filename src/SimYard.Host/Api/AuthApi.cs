@@ -203,7 +203,8 @@ public static class AuthApi
     private static IResult GetNodeInfo(
         HttpContext context,
         SimYard.Host.Simulation.RunManager manager,
-        SimYard.Host.Simulation.ModbusGateway gateway)
+        SimYard.Host.Simulation.ModbusGateway gateway,
+        ClusterOptions cluster)
     {
         context.Response.Headers.CacheControl = "private, no-store";
         return Results.Ok(new NodeInfoDto(
@@ -215,7 +216,8 @@ public static class AuthApi
             manager.MaxTotalRuns,
             gateway.PortCount,
             gateway.Capacity,
-            gateway.ReservedCount));
+            gateway.ReservedCount,
+            cluster.Peers));
     }
 
     private static DateTimeOffset _metricsWindowStart = DateTimeOffset.UtcNow;

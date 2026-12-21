@@ -80,14 +80,15 @@ public sealed record RunDetail(
     DateTimeOffset SimTime,
     bool ModbusActivated,
     string? AllowedIp,
-    bool CanOperate = false);
+    bool CanOperate = false,
+    int NodeId = 0);
 
 /// <summary>Modbus 连接激活状态。</summary>
 /// <param name="RunId">实例 Id。</param>
 /// <param name="Port">Modbus 端口。</param>
 /// <param name="Activated">是否正在监听。</param>
 /// <param name="AllowedIp">允许连接的来源 IP。</param>
-public sealed record ConnectionActivationDto(string RunId, int Port, bool Activated, string? AllowedIp, int UnitId = 1);
+public sealed record ConnectionActivationDto(string RunId, int Port, bool Activated, string? AllowedIp, int UnitId = 1, int NodeId = 0);
 
 /// <summary>实例的接入方式。</summary>
 /// <param name="RunId">实例 Id。</param>
@@ -220,7 +221,8 @@ public sealed record ConnectionInfoDto(
     int MqttPort,
     string? MqttUserName,
     string? MqttPassword,
-    string MqttTopicPrefix);
+    string MqttTopicPrefix,
+    int NodeId = 0);
 
 /// <summary>实例列表的一页。</summary>
 /// <param name="Items">当前页的实例。</param>
@@ -267,7 +269,8 @@ public sealed record NodeInfoDto(
     int MaxTotalRuns,
     int ModbusPortCount,
     int ModbusCapacity,
-    int ModbusReserved);
+    int ModbusReserved,
+    IReadOnlyList<ClusterPeer>? Peers = null);
 
 /// <summary>批量操作请求：实例 Id 列表。</summary>
 /// <param name="RunIds">要操作的实例 Id。</param>

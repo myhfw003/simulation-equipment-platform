@@ -505,6 +505,7 @@ public sealed partial class RunManager : IHostedService, IAsyncDisposable
             {
                 CreatedAt = createdAt ?? _clock.GetUtcNow(),
                 DeclarationId = declarationId,
+                NodeId = NodeId,
                 DeviceGroups = deviceGroups,
                 ComponentTypes = scene.Engine.Components.ToDictionary(
                     component => component.Id,

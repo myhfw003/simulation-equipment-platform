@@ -975,7 +975,8 @@ public static class RunsApi
             info.MqttPort,
             info.MqttUserName,
             info.MqttPassword,
-            info.MqttTopicPrefix));
+            info.MqttTopicPrefix,
+            manager.NodeId));
     }
 
     /// <summary>
@@ -1336,7 +1337,8 @@ public static class RunsApi
             run.Port,
             run.IsActivated,
             run.AllowedIp,
-            activatedUnit));
+            activatedUnit,
+            manager.NodeId));
     }
 
     /// <summary>撤销激活：停止监听。</summary>
@@ -1616,6 +1618,7 @@ public static class RunsApi
         run.Engine.SimTime,
         run.IsActivated,
         run.AllowedIp,
-        canOperate);
+        canOperate,
+        run.NodeId);
 
 }

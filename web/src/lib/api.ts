@@ -51,8 +51,16 @@ export type Run = {
   modbusActivated: boolean; allowedIp: string | null;
   // 查看者能不能像归属者一样操作：归属者或共享实例的参与者。
   canOperate?: boolean;
+  // 实例所属节点号（多节点部署时 >0；单节点为 0）。
+  nodeId?: number;
 };
 export type RunPage = { items: Run[]; total: number; skip: number; take: number };
+export type ClusterPeer = { nodeId: number; url: string };
+export type NodeInfo = {
+  nodeId: number; publicUrl: string; modbusPublicHost: string; mqttPublicHost: string;
+  publishedInstances: number; maxTotalRuns: number; modbusPortCount: number; modbusCapacity: number;
+  modbusReserved: number; peers?: ClusterPeer[];
+};
 export type BatchActivateItem = { runId: string; ok: boolean; port: number | null; unitId: number | null; error: string | null };
 export type BatchStopItem = { runId: string; ok: boolean; error: string | null };
 export type Endpoints = {
@@ -477,6 +485,8 @@ export function createApi(expire: () => void) {
     deleteScene: (id: number) => send('/scenes/' + id, 'DELETE'),
     instantiateScene: (id: number, name?: string, mode?: string, persist = true) =>
       send('/scenes/' + id + '/instances', 'POST', { name, mode, persist }).then(json<SceneInstance>),
+    // 节点信息：多节点部署时拿到本节点号与对端清单。
+    nodeInfo: () => send('/cluster/node').then(json<NodeInfo>),
     // 过程底座的参数元数据：参数表单照它生成，不在前端硬编码一份。
     processType: (type: string) => send('/process-types/' + encodeURIComponent(type)).then(json<ProcessType>),
     // 可用的过程底座类型清单。

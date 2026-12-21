@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../app/auth';
 import { useAction, useLoad } from '../../components/common/feedback';
-import type { DeviceType, Scene } from '../../lib/api';
+import type { DeviceType, Scene, SceneInstance } from '../../lib/api';
 import { JoinPanel } from './SharePanel';
 
 const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
@@ -99,9 +99,36 @@ export function ScenesPage() {
   const others = (scenes.data ?? []).filter(scene => scene.ownerId !== user?.userName);
 
   async function open(scene: Scene, mode: string) {
-    const instance = await api.instantiateScene(scene.id, undefined, mode);
-    setNotice(`已展开「${instance.name}」，共 ${instance.devices.length} 台设备。`);
-    navigate(`/runs/${encodeURIComponent(instance.runId)}`);
+    try {
+      const instance = await api.instantiateScene(scene.id, undefined, mode);
+      setNotice(`已展开「${instance.name}」，共 ${instance.devices.length} 台设备。`);
+      navigate(`/runs/${encodeURIComponent(instance.runId)}`);
+    } catch (error) {
+      // 多节点：本节点满了（409）时逐个尝试对端节点；全部满或不可达才把原因抛给界面。
+      const message = error instanceof Error ? error.message : '';
+      if (!message.includes('同时最多运行')) throw error;
+      const info = await api.nodeInfo().catch(() => undefined);
+      const peers = info?.peers ?? [];
+      for (const peer of peers) {
+        try {
+          const response = await fetch(peer.url.replace(/\/$/, '') + '/api/scenes/' + scene.id + '/instances', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode }),
+          });
+          if (response.ok) {
+            const instance = await response.json() as SceneInstance;
+            setNotice(`本节点已满，已在节点 ${peer.nodeId} 展开「${instance.name}」。`);
+            navigate(`/runs/${encodeURIComponent(instance.runId)}`);
+            return;
+          }
+        } catch {
+          // 对端不可达：继续尝试下一个。
+        }
+      }
+      throw new Error(peers.length > 0 ? '所有节点都已满或不可达，请稍后再试。' : message);
+    }
   }
 
   async function remove(scene: Scene) {
