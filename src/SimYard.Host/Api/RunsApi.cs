@@ -24,6 +24,9 @@ public static class RunsApi
         var group = app.MapGroup("/api/runs");
 
         group.MapGet("/", List);
+        // 跨节点汇总：按节点登记的其他节点 API 地址拉取实例列表并合并（节点间不共享内存状态）。
+        group.MapGet("/cluster", ClusterList);
+        group.MapGet("/cluster/remote", ClusterRemoteRuns).AllowAnonymous();
         group.MapGet("/{runId}", Get);
         group.MapGet("/{runId}/connection-info", GetConnectionInfo);
         group.MapGet("/{runId}/endpoints", GetEndpoints);
@@ -714,6 +717,117 @@ public static class RunsApi
         return cleared
             ? Results.Ok(new FaultDto(componentId, tagName, "none", 0, 0, 0, run.ElapsedSeconds))
             : Results.NotFound();
+    }
+
+    /// <summary>
+    /// 跨节点汇总列表：本节点实例 + 逐个询问其它节点（Cluster:Peers 配置）的 GET /api/runs。
+    /// 任一节点不可达时该节点的条目留在 errors 里，不隐藏、不伪造空列表。
+    /// </summary>
+    private static async Task<IResult> ClusterList(
+        HttpContext context,
+        RunManager manager,
+        SceneService scenes,
+        ClusterOptions cluster,
+        CancellationToken cancellationToken)
+    {
+        string? owner = CurrentUserResolver.Resolve(context);
+        if (owner is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        bool mayViewAll = CurrentUserResolver.Role(context) is { } role && LessonAccess.CanViewAllInstances(role);
+        string? ownerFilter = context.Request.Query["owner"].FirstOrDefault();
+        string? statusFilter = context.Request.Query["status"].FirstOrDefault();
+        List<ClusterRunItem> items = [];
+        List<ClusterNodeError> errors = [];
+
+        IEnumerable<RunInstance> local = mayViewAll ? manager.ListAll() : manager.ListFor(owner);
+        foreach (RunInstance run in local)
+        {
+            if (!string.IsNullOrWhiteSpace(ownerFilter) && !run.OwnerId.Equals(ownerFilter, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(statusFilter) && !run.State.ToString().Equals(statusFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            items.Add(new ClusterRunItem(manager.NodeId, manager.PublicApiUrl, run.Id, run.Name, run.OwnerId,
+                run.State.ToString(), run.CreatedAt, run.Engine.SimTime.ToString("O")));
+        }
+
+        foreach (ClusterPeer peer in cluster.Peers)
+        {
+            try
+            {
+                using HttpClient client = new() { BaseAddress = new Uri(peer.Url), Timeout = TimeSpan.FromSeconds(5) };
+                if (!string.IsNullOrEmpty(cluster.SharedSecret))
+                {
+                    // 节点间接口用共享口令签名，避免复制用户 Cookie；未配置口令时只能匿名访问（开发/回环测试）。
+                    client.DefaultRequestHeaders.Add("X-SimYard-Cluster", cluster.SharedSecret);
+                }
+
+                List<ClusterRemoteRun>? remote = await client.GetFromJsonAsync<List<ClusterRemoteRun>>("/api/runs/cluster/remote", cancellationToken);
+                if (remote is null)
+                {
+                    continue;
+                }
+
+                foreach (ClusterRemoteRun run in remote)
+                {
+                    if (!mayViewAll && !run.OwnerId.Equals(owner, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(ownerFilter) && !run.OwnerId.Equals(ownerFilter, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(statusFilter) && !run.State.Equals(statusFilter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    items.Add(new ClusterRunItem(peer.NodeId, peer.Url, run.Id, run.Name, run.OwnerId, run.State,
+                        run.CreatedAt, run.SimTime));
+                }
+            }
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+            {
+                errors.Add(new ClusterNodeError(peer.NodeId, peer.Url, exception.Message));
+            }
+        }
+
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(new ClusterRunsDto(
+            manager.NodeId,
+            [.. items.OrderBy(item => item.CreatedAt)],
+            errors));
+    }
+
+    /// <summary>节点间取数接口：返回本节点全部实例的精简条目。仅限带共享口令的节点调用（或本机无口令配置）。</summary>
+    private static async Task<IResult> ClusterRemoteRuns(
+        HttpContext context,
+        RunManager manager,
+        ClusterOptions cluster,
+        CancellationToken cancellationToken)
+    {
+        string? provided = context.Request.Headers["X-SimYard-Cluster"].FirstOrDefault();
+        if (string.IsNullOrEmpty(cluster.SharedSecret) || !string.Equals(provided, cluster.SharedSecret, StringComparison.Ordinal))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        List<ClusterRemoteRun> runs = [.. manager.ListAll().Select(run =>
+            new ClusterRemoteRun(run.Id, run.Name, run.OwnerId, run.State.ToString(), run.CreatedAt, run.Engine.SimTime.ToString("O")))];
+        context.Response.Headers.CacheControl = "private, no-store";
+        await Task.CompletedTask;
+        return Results.Ok(runs);
     }
 
     private static async Task<IResult> List(

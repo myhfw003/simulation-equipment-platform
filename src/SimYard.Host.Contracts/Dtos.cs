@@ -229,6 +229,25 @@ public sealed record ConnectionInfoDto(
 /// <param name="Take">本页最多条数。</param>
 public sealed record RunPageDto(IReadOnlyList<RunDetail> Items, int Total, int Skip, int Take);
 
+/// <summary>多节点配置：节点号、对外地址与其它节点清单。</summary>
+public sealed record ClusterOptions(int NodeId, string PublicUrl, string SharedSecret, IReadOnlyList<ClusterPeer> Peers);
+
+/// <summary>其它节点：节点号与 API 地址。</summary>
+public sealed record ClusterPeer(int NodeId, string Url);
+
+/// <summary>跨节点汇总列表里的一条实例。</summary>
+public sealed record ClusterRunItem(
+    int NodeId, string NodeUrl, string RunId, string Name, string OwnerId, string State, DateTimeOffset CreatedAt, string SimTime);
+
+/// <summary>某个节点汇总失败的原因（不可达、超时等）。</summary>
+public sealed record ClusterNodeError(int NodeId, string NodeUrl, string Message);
+
+/// <summary>跨节点汇总的实例列表。</summary>
+public sealed record ClusterRunsDto(int LocalNodeId, IReadOnlyList<ClusterRunItem> Items, IReadOnlyList<ClusterNodeError> Errors);
+
+/// <summary>远端节点 GET /api/runs 返回的条目（只取汇总需要的字段）。</summary>
+public sealed record ClusterRemoteRun(string Id, string Name, string OwnerId, string State, DateTimeOffset CreatedAt, string SimTime);
+
 /// <summary>节点信息：多节点部署时用于核对节点身份与容量。</summary>
 /// <param name="NodeId">节点号；0 表示单节点（实例 Id 不带节点号）。</param>
 /// <param name="PublicUrl">对外 API 地址（Cluster:PublicUrl）；未配置为空串。</param>

@@ -220,7 +220,7 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 | `Modbus:ActivationTimeoutMinutes` | 120。未接入时从激活开始，接入过则从最后一个已准入连接断开开始 |
 | `Modbus:TrustedCidrs` | 空。追加受信任网段（逗号分隔的 CIDR，如 `172.16.90.0/24`）。另自动信任 `Modbus:PublicHost` 所在的 /24。实例开启「同网段放行」后，这些网段里的机器可直接连 Modbus |
 | `Runs:MaxPerUser`、`Runs:MaxTotal`、`Runs:MaxDurationMinutes`、`Runs:StaffMaxDurationMinutes` | 每人 20 个、单节点总共 1000 个、学生创建起 240 分钟到期停止，教师与管理员默认不限时长；0 表示不限；与端口空闲无关。单个账号可在账号管理页或 `POST /api/admin/users/{userName}/run-quota` 单独设定上限 |
-| `Cluster:NodeId`、`Cluster:PublicUrl` | 0（单节点，实例 Id 形如 `run-xxxxxxxx`）与空串。多节点部署时每个节点设不同 NodeId（>0，实例 Id 变为 `run-n{NodeId}-xxxxxxxx`），PublicUrl 写该节点对外 API 地址；`GET /api/cluster/node` 可核对 |
+| `Cluster:NodeId`、`Cluster:PublicUrl`、`Cluster:Peers`、`Cluster:SharedSecret` | 0（单节点，实例 Id 形如 `run-xxxxxxxx`）、空串、空、空。多节点部署时每节点设不同 NodeId（>0，实例 Id 变为 `run-n{NodeId}-xxxxxxxx`）、PublicUrl 写该节点对外 API 地址、Peers 写其它节点（如 `2=http://10.0.0.12:8080`）、SharedSecret 各节点一致；`GET /api/cluster/node` 可核对；Nginx 路由示例见 `deploy/nginx/simyard-multi-node.conf` 与 docs/18 §3.7 |
 | `Runs:HistorySeconds`、`Runs:HistoryBudgetMB` | 每实例点位历史保留 1800 秒、全部实例历史总预算 512 MB（超出按最久未访问优先缩短，下限 60 秒）；批量创建的实例默认保留 300 秒 |
 | 批量与分页 | `POST /api/scenes/{id}/instances` 加 `count`（≤50）；`POST /api/runs/batch/activate`、`/api/runs/batch/stop`、`/api/runs/batch/connection-info`（JSON/CSV）；`GET /api/runs?skip=&take=&status=&sceneId=` 返回 `{items,total,skip,take}`，不带分页参数保持数组格式 |
 | `Demo:Enabled` | 空（关）。设为 `true` 时启动会创建 `stu_demo` / `tch_demo` / `adm_demo` 三个演示账号（口令 `Demo@SimYard-2026`），登录页显示并支持点击直接登录；正式上线保持关闭 |

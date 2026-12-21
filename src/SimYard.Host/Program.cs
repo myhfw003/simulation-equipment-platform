@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using SimYard.Host.Api;
+using SimYard.Host.Contracts;
 using SimYard.Host.Devices;
 using SimYard.Host.Scenes;
 using SimYard.Host.Hubs;
@@ -160,6 +161,26 @@ builder.Services.AddScoped<ConnectionGuideService>();
 // 场景：过程底座加若干种设备，展开成可连接的运行实例。
 builder.Services.AddScoped<SceneService>();
 builder.Services.AddSingleton<RunDeclarationStore>();
+builder.Services.AddSingleton(services =>
+{
+    IConfiguration config = services.GetRequiredService<IConfiguration>();
+    List<ClusterPeer> peers = [];
+    foreach (string entry in (config["Cluster:Peers"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    {
+        // 格式：节点号=URL，如 2=http://10.0.0.12:8080
+        int split = entry.IndexOf('=');
+        if (split > 0 && int.TryParse(entry[..split], out int peerId) && Uri.TryCreate(entry[(split + 1)..], UriKind.Absolute, out Uri? uri))
+        {
+            peers.Add(new ClusterPeer(peerId, uri.ToString().TrimEnd('/')));
+        }
+    }
+
+    return new ClusterOptions(
+        config.GetValue<int?>("Cluster:NodeId") ?? 0,
+        config["Cluster:PublicUrl"] ?? string.Empty,
+        config["Cluster:SharedSecret"] ?? string.Empty,
+        peers);
+});
 
 // 设备类型元数据：前端画布与参数表单据此渲染，不在前端硬编码设备清单。
 builder.Services.AddSingleton(_ => GreenhouseTemplate.CreateBuilder().DescribeTypes());
