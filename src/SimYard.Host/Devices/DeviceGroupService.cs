@@ -91,6 +91,7 @@ public sealed class DeviceGroupService(DeviceAssignmentRepository assignments)
                 continue;
             }
 
+            IReadOnlyDictionary<string, double> parameters = DeviceLibraryService.ParseParameters(row.ParametersJson);
             items.Add(new DeviceAssemblyItem
             {
                 ComponentId = $"{groupPrefix}{index++:D3}",
@@ -98,8 +99,8 @@ public sealed class DeviceGroupService(DeviceAssignmentRepository assignments)
                 // 排序键用序列号：设备的身份，与数据库顺序无关，地址才可重算。
                 SortKey = row.SerialNumber,
                 SerialNumber = row.SerialNumber,
-                Parameters = DeviceLibraryService.ParseParameters(row.ParametersJson),
-                Tags = type.Tags,
+                Parameters = parameters,
+                Tags = DeviceLibraryService.TagsFor(type, parameters),
             });
         }
 
@@ -140,6 +141,7 @@ public sealed class DeviceGroupService(DeviceAssignmentRepository assignments)
             int index = typeCounters.GetValueOrDefault(shortName) + 1;
             typeCounters[shortName] = index;
 
+            IReadOnlyDictionary<string, double> parameters = DeviceLibraryService.ParseParameters(row.ParametersJson);
             items.Add(new DeviceAssemblyItem
             {
                 ComponentId = index == 1 ? shortName : $"{shortName}{index}",
@@ -148,8 +150,10 @@ public sealed class DeviceGroupService(DeviceAssignmentRepository assignments)
                 // 与需求规格的默认点表一致；且与数据库顺序无关，可重算。
                 SortKey = ManifestSortKey(groupIndex, manifestIndex),
                 SerialNumber = row.SerialNumber,
-                Parameters = DeviceLibraryService.ParseParameters(row.ParametersJson),
-                Tags = type.Tags,
+                Parameters = parameters,
+                // 点位随设备参数变化：温度探头打开 exposeQualityPoint 后会多出质量点，
+                // 必须按这台设备自己的参数取点位，不能拿类型在默认参数下的静态清单。
+                Tags = DeviceLibraryService.TagsFor(type, parameters),
             });
         }
 

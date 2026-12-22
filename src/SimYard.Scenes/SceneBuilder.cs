@@ -120,6 +120,45 @@ public sealed class SceneBuilder
         }
     }
 
+    /// <summary>
+    /// 给定参数下这个类型实际会声明的点位。
+    /// </summary>
+    /// <remarks>
+    /// 有些类型按参数增减点位：温度探头打开 <c>exposeQualityPoint</c> 才会声明质量点。
+    /// 地址分配与接线单必须用这里的清单，不能拿类型在默认参数下的
+    /// <see cref="DeviceTypeDescriptor.Tags"/>，否则参数打开了质量点、寄存器却没分到。
+    /// </remarks>
+    public IReadOnlyList<DeviceTagDescriptor> DescribeTags(string type, IReadOnlyDictionary<string, double>? parameters)
+    {
+        if (parameters is null || parameters.Count == 0)
+        {
+            return ProbeTags(type);
+        }
+
+        try
+        {
+            SceneTemplate template = new()
+            {
+                Name = $"probe-{type}",
+                Components =
+                [
+                    new ComponentTemplate
+                    {
+                        Id = "probe",
+                        Type = type,
+                        Parameters = parameters.ToDictionary(pair => pair.Key, pair => pair.Value),
+                    },
+                ],
+            };
+            return TagsOf(Build(template));
+        }
+        catch (Exception)
+        {
+            // 参数组合本身不合法时退回默认点位清单；真正的场景构建仍会按参数报错。
+            return ProbeTags(type);
+        }
+    }
+
     private IReadOnlyList<DeviceTagDescriptor> ProbeTags(string type)
     {
         try
@@ -129,30 +168,31 @@ public sealed class SceneBuilder
                 Name = $"probe-{type}",
                 Components = [new ComponentTemplate { Id = "probe", Type = type }],
             };
-            BuiltScene scene = Build(template);
-            // 按声明顺序排：点表的地址顺序跟仪表的量程顺序一致，
-            // 温度在湿度前面，而不是按名字的字母顺序。
-            return
-            [
-                .. scene.Engine.GetTagsInDeclarationOrder("probe")
-                    .Select(tag => new DeviceTagDescriptor(
-                        tag.Name,
-                        tag.DisplayName,
-                        tag.EffectiveSemantic.ToString(),
-                        tag.Access.ToString(),
-                        tag.DataType.ToString(),
-                        tag.Unit,
-                        tag.Min,
-                        tag.Max,
-                        tag.Scale,
-                        tag.Offset)),
-            ];
+            return TagsOf(Build(template));
         }
         catch (Exception)
         {
             return [];
         }
     }
+
+    private static IReadOnlyList<DeviceTagDescriptor> TagsOf(BuiltScene scene) =>
+    [
+        // 按声明顺序排：点表的地址顺序跟仪表的量程顺序一致，
+        // 温度在湿度前面，而不是按名字的字母顺序。
+        .. scene.Engine.GetTagsInDeclarationOrder("probe")
+            .Select(tag => new DeviceTagDescriptor(
+                tag.Name,
+                tag.DisplayName,
+                tag.EffectiveSemantic.ToString(),
+                tag.Access.ToString(),
+                tag.DataType.ToString(),
+                tag.Unit,
+                tag.Min,
+                tag.Max,
+                tag.Scale,
+                tag.Offset)),
+    ];
 
     /// <summary>按模板构建场景。</summary>
     public BuiltScene Build(SceneTemplate template)

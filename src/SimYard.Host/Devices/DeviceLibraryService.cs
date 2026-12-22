@@ -49,12 +49,32 @@ public sealed class DeviceLibraryService(DeviceRepository repository, AppDbConte
     /// <summary>
     /// 设备类型目录。端口、点位与参数由实际构建的组件推导，厂商与型号取自类型声明。
     /// </summary>
-    public static IReadOnlyList<DeviceTypeDescriptor> Types { get; } =
-        GreenhouseTemplate.CreateBuilder().DescribeTypes();
+    private static readonly SceneBuilder Builder = GreenhouseTemplate.CreateBuilder();
+
+    public static IReadOnlyList<DeviceTypeDescriptor> Types { get; } = Builder.DescribeTypes();
 
     /// <summary>按类型名查类型。找不到返回 null。</summary>
     public static DeviceTypeDescriptor? FindType(string? type) =>
         Types.FirstOrDefault(item => string.Equals(item.Type, type, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// 按这台设备的参数取它实际声明的点位。
+    /// </summary>
+    /// <remarks>
+    /// 温度探头打开 <c>exposeQualityPoint</c> 后多出质量点，地址分配与接线单都要把它算进去。
+    /// </remarks>
+    public static IReadOnlyList<DeviceTagDescriptor> TagsFor(
+        DeviceTypeDescriptor type,
+        IReadOnlyDictionary<string, double>? parameters)
+    {
+        if (parameters is null || parameters.Count == 0)
+        {
+            return type.Tags;
+        }
+
+        IReadOnlyList<DeviceTagDescriptor> described = Builder.DescribeTags(type.Type, parameters);
+        return described.Count == 0 ? type.Tags : described;
+    }
 
     /// <summary>
     /// 按批量项展开出一批设备实例并落库。
