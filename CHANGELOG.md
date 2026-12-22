@@ -56,3 +56,5 @@
 
 [未发布]: https://github.com/myhfw003/simulation-equipment-platform/compare/v0.1.0-rc.1...HEAD
 [0.1.0-rc.1]: https://github.com/myhfw003/simulation-equipment-platform/releases/tag/v0.1.0-rc.1
+[GitHub Releases]: https://github.com/myhfw003/simulation-equipment-platform/releases
+[Gitee 发行版]: https://gitee.com/myhfw003/simulation-equipment-platform/releases
