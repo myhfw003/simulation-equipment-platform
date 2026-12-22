@@ -6,16 +6,16 @@
 
 ## 项目状态
 
-**v0.1 开发中，尚未发布。** 想在本机看温室数据，先[跑一个仿真实例](#跑一个仿真实例)；需要账号、模板和多人实例时，再启动[服务端 API](#运行实例-api)。两种模式默认都用 MQTT 1883，不要同时启动。
+**v0.1.0-rc.1 预发布（公测候选），未正式发布。** 想在本机看温室数据，先[跑一个仿真实例](#跑一个仿真实例)；需要账号、模板和多人实例时，再启动[服务端 API](#运行实例-api)。两种模式默认都用 MQTT 1883，不要同时启动。
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
 | M0 | 仿真内核、温室、Modbus TCP | 已有控制台和自动化测试。仿真步进不等于客户端连续轮询 10 分钟；真实仪表手册核对、Windows Modbus Poll 手测仍待做 |
 | M1 | 多用户、MQTT、实例管理 | 部分实现。已有账号、实例创建和停止、端口池、激活与超时管理。跨机隔离和 MQTTX P99 待验 |
-| M2 | 场景与实例 | **主线已改为场景**：场景是「过程底座 + 若干种设备，各有不同数量」，展开成实例即可连接。有场景库、实例页、连接指南、点表、时钟控制、故障注入、账号与审计页。课次、课堂总览与画布式模板按新定位已摘除；共享实例的参与者、数据导出、库存取件进场景未做 |
-| M3 | 发布与运维 | 已有构建、CI 和部署文件。干净 Debian 部署、整班负载、长稳及备份恢复仍待验 |
+| M2 | 场景与实例 | **主线已改为场景**：场景是「过程底座 + 若干种设备，各有不同数量」，展开成实例即可连接。有场景库、实例页、连接指南、点表、时钟控制、故障注入、共享实例参与者、账号与审计页。课次、课堂总览与画布式模板按新定位已摘除（见下「版本与发布流程」） |
+| M3 | 发布与运维 | 已有构建、CI、部署文件与版本发布流程（tag + CHANGELOG + 两站 Release + 镜像 tag 变量）。干净 Debian 部署、整班负载、长稳及备份恢复仍待验；多节点为实验性能力，未两机验收 |
 
-[原 MVP 验收矩阵](docs/03-MVP计划.md)保留早期里程碑。首课按下方操作单另验；历史协议报告不代表当前版本完整复验。
+[原 MVP 验收矩阵](docs/03-MVP计划.md)保留早期里程碑（课次等已摘除项在表中划线标注）。首课按 [首课实训](docs/10-首课实训.md) 的场景路径另验；历史协议报告不代表当前版本完整复验。
 
 ## 上手路径
 
@@ -37,12 +37,13 @@
 | [Modbus 手测与点表核对](docs/07-Modbus手测与点表核对.md) | 没有 Windows 时用什么替代 Modbus Poll，以及与真实仪表核对寄存器点表的清单 |
 | [Web 控制台设计](docs/08-Web控制台设计.md) | 早期界面方案：信息架构、可视化画布与实时通道，不是当前操作手册 |
 | [课堂实验重设计提案](docs/09-课堂实验重设计提案.md) | 版本化点表、教学接入与容量验证方向（历史提案） |
-| [首课实训](docs/10-首课实训.md) | 教师发课、学生接线及验收步骤 |
-| [设备扩展与多点采集验收](docs/11-温室采集验收.md) | 重组设备、注册新模型、复核实验、复跑百点和千点回环 |
+| [首课实训](docs/10-首课实训.md) | 建 A/B 两个场景、学生展开实例、接线辨认探头、验收步骤（2026-12-21 按场景主线改写） |
+| [设备扩展与多点采集验收](docs/11-温室采集验收.md) | 场景里换设备、注册新模型、带质量点与剧本故障的升温场景、复跑百点和千点回环 |
 | [场景模型](docs/14-场景模型.md) | 平台主线：场景、设备清单、展开流程、地址与站号规则 |
 | [备份与恢复](docs/16-备份与恢复.md) | SQLite / PostgreSQL 备份命令、场景模板导出与导回、不备清单 |
 | [连接与点表](docs/17-连接与点表.md) | 从场景到实例的连接步骤、Modbus 地址与换算、MQTT 主题与报文、点表排法 |
 | [部署说明](docs/18-部署说明.md) | Docker Compose 与原生 + systemd 两条路径、配置项、防火墙、升级回滚、常见问题 |
+| [变更记录](CHANGELOG.md) | 各版本的新增、变更、修正与已知问题 |
 | [设备行为说明](docs/19-设备行为说明.md) | 温室内各设备的点位、执行器爬升、传感器采样与质量戳、故障注入效果与时间尺度 |
 | [规模与并发设计](docs/20-规模与并发设计.md) | 单节点 1000 个并发实例的目标、现状瓶颈、网关端口 + 站号、统一调度器、多节点方案（草案） |
 
@@ -179,8 +180,10 @@ try {
   $body = $null
   $login = $null
 }
-$run = Invoke-RestMethod "$base/runs" -Method Post -WebSession $session -ContentType 'application/json' -Body '{"name":"demo"}'
-$uri = "$base/runs/$($run.id)"
+$sceneBody = @{ name = 'demo'; devices = @(@{ type = 'TempHumiditySensor'; count = 1 }, @{ type = 'Fan'; count = 1 }) } | ConvertTo-Json -Depth 4
+$scene = Invoke-RestMethod "$base/scenes" -Method Post -WebSession $session -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($sceneBody))
+$instance = Invoke-RestMethod "$base/scenes/$($scene.id)/instances" -Method Post -WebSession $session -ContentType 'application/json' -Body '{"mode":"Independent"}'
+$uri = "$base/runs/$($instance.runId)"
 Invoke-RestMethod "$uri/activate" -Method Post -WebSession $session
 $info = Invoke-RestMethod "$uri/connection-info" -WebSession $session
 $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
@@ -189,16 +192,16 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 # Invoke-RestMethod "$base/auth/logout" -Method Post -WebSession $session
 ```
 
-- **实例只归创建人。** 学生、教师和管理员都只能列出、读取和操作自己的实例。未登录返回 401；他人实例通常返回 403，停止他人实例与不存在的实例都返回 404。所有环境使用登录 Cookie。
-- **激活与停止不同。** 创建时预留 Modbus 端口但不监听。所有者应从与控制程序同一来源 IP 的机器激活；若端口被占用，激活后可能换端口，以最新响应为准。撤销只关 Modbus，停止才释放实例资源。服务重启后实例不恢复。
-- **连接信息只给本人。** MQTT 使用实例专属凭据及主题前缀，凭据不能转发。服务实例须把示例中的 `sim/console` 换成实际前缀。点表另取 `GET /api/runs/{runId}/wiring`（JSON）或加 `?format=csv`，不含凭据。
+- **实例只归创建人（及共享参与者）。** 学生只看到并操作自己的实例与参与的共享实例；教师和管理员可只读查看学生实例的快照、历史与故障真值，并可为任何实例注入故障，但拿不到他人凭据与接线单，也不能写入、激活或停掉他人实例。未登录返回 401；他人实例通常返回 403，停止他人实例与不存在的实例都返回 404。所有环境使用登录 Cookie，共享实例可凭邀请码加入（`POST /api/scene-instances/join`）。
+- **激活与停止不同。** 展开时在共享网关端口上预留一个站号（多实例可共用同一个端口的不同站号，见 `GET /api/cluster/node` 的容量），但不监听所列端口。所有者应从与控制程序同一来源 IP 的机器激活，或在实例页签发连接令牌给对方机器在 `/connect` 兑换，或开启「同网段放行」。撤销只关 Modbus，有空闲超时（`Modbus:ActivationTimeoutMinutes`）；停止才释放实例资源。服务正常重启后，从场景展开的实例按 `RunDeclarations` 声明自动重建（新 `runId`，仿真从起点重跑，历史不恢复）；主动停止、到期或场景已删的实例不再恢复。
+- **连接信息只给本人（及共享参与者）。** MQTT 使用实例专属凭据及主题前缀 `sim/{runId}`，凭据不能转发。服务实例的主题是 `sim/{runId}/g{站号}/{设备}/telemetry`，与控制台模式的 `sim/console/...` 不同，以连接信息与接线单为准。点表取 `GET /api/runs/{runId}/wiring`（JSON，或加 `?format=csv`），不含凭据。
 
 | 操作 | 请求与限制 |
 | --- | --- |
 | 本人改密 | `POST /api/auth/change-password`，JSON 字段 `currentPassword`、`newPassword`。新口令至少 12 个字符且不同于原口令。成功 204 后重新登录；旧会话在后续请求时失效 |
 | 批量导入 | `POST /api/admin/users/import`，请求体为 UTF-8 CSV，可选表头 `用户名,显示名,初始密码,角色`。每行四列，用户名和显示名各最多 64 字符，口令非空白。教师只可导入 Student；管理员还可导入 Teacher、Admin。核对 `created`、`skipped`、`failed`，HTTP 200 不代表每行成功 |
-| 提交模板 | 教师或管理员 `POST /api/scene-templates`，请求体见[模板示例](docs/02-架构设计.md#场景模板-json-示例)。新模板公开可见，勿写入敏感信息 |
-| 选择模板 | `POST /api/runs` 可传数字 `sceneTemplateId`，省略则用内置温室。模板校验失败返回 400，配额或端口池耗尽返回 409 |
+| 新建 / 修改场景 | 任何已登录账号 `POST /api/scenes` 或 `PUT /api/scenes/{id}`（只有作者能改），请求体见 [场景模型](docs/14-场景模型.md) 与[首课实训](docs/10-首课实训.md) 的示例；公开场景进场景库，所有人可展开，勿写入敏感信息 |
+| 展开实例 | `POST /api/scenes/{id}/instances`，请求体可选 `{ name, mode, count }`（`mode` 为 `Independent` 或 `Shared`；`count` 批量 ≤ 50）。场景校验失败返回 400，配额或容量耗尽返回 409；旧的 `POST /api/runs` 与 `SceneTemplates` 已于 2026-12-18 摘除 |
 | 查询与撤销 | `GET /api/runs` 列出本人实例；`POST /api/runs/{id}/deactivate` 撤销激活 |
 | 审计 | 管理员 `GET /api/admin/audit`，可按 `action`（前缀）、`actor`、`from`、`to` 过滤，用 `limit` 与 `offset` 分页；返回 `{ items, total, limit, offset }`。管理操作日志不等于协议逐条读写日志 |
 | 场景导出 | 管理员 `GET /api/scenes/export`，导出全部场景（含私有）模板；命令见[备份与恢复](docs/16-备份与恢复.md) |
@@ -216,15 +219,15 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 | `Modbus:BindAddress`、`Mqtt:BindAddress` | 各自监听的本机 IPv4，默认 `127.0.0.1` |
 | `SimYard:PublicHost` | 返回给学生的主机名或 IPv4，默认 `127.0.0.1`；`Modbus:PublicHost`、`Mqtt:PublicHost` 可分别覆盖，不填协议和端口 |
 | `Mqtt:Port` | 1883；0 由系统分配 |
+| `Mqtt:Transport` | 默认 `ClientSingle`（每个实例一条 MQTT 客户端连接）；可选 `ClientPerDevice`（每台设备一条）与 `ServerInject`（设备不建客户端连接，由 Broker 直接注入，规模实验用） |
 | `Modbus:PortStart`、`Modbus:PortEnd` | 1502–1699，含两端 |
 | `Modbus:ActivationTimeoutMinutes` | 120。未接入时从激活开始，接入过则从最后一个已准入连接断开开始 |
 | `Modbus:TrustedCidrs` | 空。追加受信任网段（逗号分隔的 CIDR，如 `172.16.90.0/24`）。另自动信任 `Modbus:PublicHost` 所在的 /24。实例开启「同网段放行」后，这些网段里的机器可直接连 Modbus |
 | `Runs:MaxPerUser`、`Runs:MaxTotal`、`Runs:MaxDurationMinutes`、`Runs:StaffMaxDurationMinutes` | 每人 20 个、单节点总共 1000 个、学生创建起 240 分钟到期停止，教师与管理员默认不限时长；0 表示不限；与端口空闲无关。单个账号可在账号管理页或 `POST /api/admin/users/{userName}/run-quota` 单独设定上限 |
-| `Cluster:NodeId`、`Cluster:PublicUrl`、`Cluster:Peers`、`Cluster:SharedSecret` | 0（单节点，实例 Id 形如 `run-xxxxxxxx`）、空串、空、空。多节点部署时每节点设不同 NodeId（>0，实例 Id 变为 `run-n{NodeId}-xxxxxxxx`）、PublicUrl 写该节点对外 API 地址、Peers 写其它节点（如 `2=http://10.0.0.12:8080`）、SharedSecret 各节点一致；`GET /api/cluster/node` 可核对；Nginx 路由示例见 `deploy/nginx/simyard-multi-node.conf` 与 docs/18 §3.7 |
+| `Cluster:NodeId`、`Cluster:PublicUrl`、`Cluster:Peers`、`Cluster:SharedSecret` | 0（单节点，实例 Id 形如 `run-xxxxxxxx`）、空串、空、空。**多节点为实验性能力，尚未两机验收**：每节点设不同 NodeId（>0，实例 Id 变为 `run-n{NodeId}-xxxxxxxx`）、PublicUrl 写该节点对外 API 地址、Peers 写其它节点（如 `2=http://10.0.0.12:8080`）、SharedSecret 各节点一致；`GET /api/cluster/node` 可核对；Nginx 路由示例见 `deploy/nginx/simyard-multi-node.conf` 与 docs/18 §3.7。已知限制：跨节点创建与跨节点 Cookie 会话不可用，批量接口与令牌兑换不跨节点；v0.1 只承诺单节点 |
 | `Runs:HistorySeconds`、`Runs:HistoryBudgetMB` | 每实例点位历史保留 1800 秒、全部实例历史总预算 512 MB（超出按最久未访问优先缩短，下限 60 秒）；批量创建的实例默认保留 300 秒 |
 | 批量与分页 | `POST /api/scenes/{id}/instances` 加 `count`（≤50）；`POST /api/runs/batch/activate`、`/api/runs/batch/stop`、`/api/runs/batch/connection-info`（JSON/CSV）；`GET /api/runs?skip=&take=&status=&sceneId=` 返回 `{items,total,skip,take}`，不带分页参数保持数组格式 |
 | `Demo:Enabled` | 空（关）。设为 `true` 时启动会创建 `stu_demo` / `tch_demo` / `adm_demo` 三个演示账号（口令 `Demo@SimYard-2026`），登录页显示并支持点击直接登录；正式上线保持关闭 |
-| `Classroom:NeverActivatedMinutes` | 10。实例创建后多久仍未激活就在课堂总览上提示；只影响提示，不影响运行 |
 | `Web:TrustedProxyAddresses` | 空。登记可信反向代理的 IP（逗号分隔），服务端据此还原真实来源 IP；默认只信回环 |
 | `Modbus:ActivationCheckSeconds` | 30。空闲撤销和实例到期共用检查周期，不保证精确到秒 |
 
@@ -255,7 +258,7 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 )
 ```
 
-原生跨机访问需显式设置 Web、两个协议的监听地址和学生可达的 `PublicHost`。上线前还要落实持久目录、服务托管、访问控制、传输保护和备份。分别检查 `/healthz`、首页和静态资源、学生机取得的地址及协议连接，再按[首课验收单](docs/10-首课实训.md#教师与维护者验收单)验证发课到停止的全过程。
+原生跨机访问需显式设置 Web、两个协议的监听地址和学生可达的 `PublicHost`。上线前还要落实持久目录、服务托管、访问控制、传输保护和备份。分别检查 `/healthz`、首页和静态资源、学生机取得的地址及协议连接，再按[首课验收单](docs/10-首课实训.md#教师与维护者验收单)以场景路径验证建场景、展开、接入到停止的全过程。
 
 ### 局域网内让学生机连上来
 

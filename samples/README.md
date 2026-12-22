@@ -22,16 +22,16 @@ python samples/python-pymodbus/modbus_browser.py --host 127.0.0.1 --port 1502
 
 说明见 [docs/07-Modbus手测与点表核对](../docs/07-Modbus手测与点表核对.md)。
 
-## 温室升温报警
+## 超温与停测报警
 
-先由老师发布「温室升温」，再以学生身份领取。将自己的实例 ID 传给示例，密码在终端中输入。可让脚本激活实验；首次激活之前不会开始推进热课时间。
+先在「场景」页建一个带质量点的温度探头场景（温度探头参数「质量寄存器」设为 1，可加一台风机与一条剧本故障让某支探头在指定仿真秒停测；`docs/10-首课实训.md` 的 A/B 场景就是这个格式），公开后学生展开得到自己的实例。把实例 ID 传给示例，密码在终端中输入；`--activate` 会让脚本先激活 Modbus（绑定本机来源 IP）。
 
-```powershell
+```bash
 python -m pip install pymodbus==3.16.3
-python samples/python-pymodbus/greenhouse_alarm.py --url http://127.0.0.1:8080 --user student1 --run-id '从工作台复制的实例ID' --activate
+python samples/python-pymodbus/greenhouse_alarm.py --url http://127.0.0.1:8080 --user lab_a --run-id 'run-xxxxxxxx' --seconds 100 --activate
 ```
 
-脚本从接线单取地址、换算和质量点，根据实际 Modbus 响应判定超温、停采、恢复，使用同一学生会话提交观察。它不会读取教师的真值时间线，也不会把旧温度或整条通信链路中断当作某支探头的新读数。课次停掉后重新领取，换新实例 ID 可重做。此示例只接本机仿真服务。
+脚本从接线单取温度点与质量点的地址、换算，一次连读相邻寄存器窗口，根据实际 Modbus 读数判定超温（默认 ≥ 35.0 ℃）、停测（质量 1）与恢复（停测后首次质量 0），按 `overheat: <pointId>` 的形式打印到终端。它不读取教师视角的故障真值，也没有观察上报（服务端接口已随课次摘除）。脚本退出不等于停止实例，结束后在实例页点「停止」。此示例只接本机仿真服务。
 
 ## MQTT 遥测订阅与命令下发
 

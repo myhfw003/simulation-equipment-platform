@@ -1,6 +1,7 @@
 # Web 控制台设计（M2 · 合并版）
 
-> 状态：设计稿，待评审 · 2026-12-15
+> 状态：历史设计稿（2026-12-15 起草），**不代表当前版本**。
+> **2026-12-21 现状说明**：本稿以「课次 / 领取 / 课堂总览 / 画布式场景模板」为主线描述 2026-12-15 的设计。2026-12-16（提交 `6571956`）平台主线已改为「场景（过程底座 + 设备清单）→ 展开实例」，课次发布与领取（`/api/lessons`）、观察上报与复核（`/experiment/*`）、课堂总览（`/api/classroom`）、画布式模板与 `/api/scene-templates`、`GET /api/component-types`（已改名 `GET /api/devices/types`）**均已摘除**。当前模型见 [场景模型](./14-场景模型.md)，当前界面与状态见 [控制台重做方案](./15-控制台重做方案.md) §9。下文 §4.1–4.10 的页面与 §9 的接口表中涉及上述能力的部分仅作历史记录保留。
 > 关联文档：[需求规格](./01-需求规格.md) §5.4（FR-4.1~4.4）· [架构设计](./02-架构设计.md) §7 · [MVP 计划](./03-MVP计划.md) M2 · [课堂实验重设计提案](./09-课堂实验重设计提案.md) · [首课实训](./10-首课实训.md) · [温室采集验收](./11-温室采集验收.md)
 >
 > 本稿把 PR #1（`lhc`，课堂实训路线）交付的能力，与原 M2 设计合并成一条主线。合并原则：**已交付的部分按现状写，未交付的部分按契约写，两者在文中始终可区分。**
@@ -63,12 +64,12 @@
 | 编号 | 内容 | 状态 |
 | --- | --- | --- |
 | UI-1 | 登录 / 登出、角色化菜单 | 已交付（PR #1） |
-| UI-2 | 课次发布、领取、接线单、点表、实验记录与复核 | 已交付（PR #1） |
-| UI-3 | 统一控制台外壳：多页路由、角色菜单、错误与空态 | 待做 |
+| UI-2 | 课次发布、领取、接线单、点表、实验记录与复核 | ~~已交付（PR #1）~~ 已摘除（提交 `6571956`）；接线单/点表改由场景实例的 `/api/runs/{id}/wiring` 提供 |
+| UI-3 | 统一控制台外壳：多页路由、角色菜单、错误与空态 | 已交付（见 [控制台重做方案](./15-控制台重做方案.md) §9） |
 | UI-4 | 运行实例列表与详情（点位树、趋势曲线、执行器操作、时钟控制） | **已交付**（趋势为轮询版） |
-| UI-5 | 场景模板管理：列表、参数表单、点位绑定表 | **已交付**（表单部分；画布未做） |
-| UI-6 | **可视化连线画布** | **已交付**（画布与表格双视图，React Flow + dagre） |
-| UI-7 | 课堂总览：全部实例巡视、批量发布并分配 | **已交付**（M2b-3） |
+| UI-5 | 场景模板管理：列表、参数表单、点位绑定表 | ~~已交付~~ 已摘除（随画布式模板）；改由「场景」页表单编辑设备清单与逐台参数 |
+| UI-6 | **可视化连线画布** | ~~已交付~~ 已摘除（提交 `6571956`） |
+| UI-7 | 课堂总览：全部实例巡视、批量发布并分配 | ~~已交付（M2b-3）~~ 已摘除（课堂总览，提交 `6571956`）；教师巡视保留在 `/runs` 与实例详情 |
 | UI-8 | 管理员：账号管理（停用 / 启用 / 改密）、审计日志浏览 | **已交付** |
 
 ### 1.3 M2 明确不做
@@ -380,7 +381,7 @@ M2 要补的：
 画布要画端口，就得知道每个组件类型有哪些端口、参数怎么填、点位有哪些。**必须由后端提供**，前端不硬编码——两处一漂移，画布就会连错线。
 
 ```
-GET /api/component-types        # 已交付（后端 + 前端设备目录页）
+GET /api/devices/types          # 设备类型元数据（文档写时名为 /api/component-types，现已改名）
 ```
 
 响应（每个已注册类型一项）：
@@ -595,11 +596,13 @@ Tailwind v4 用 CSS 变量定义主题，语义色只暴露四档：`success`（
 
 ### 9.1 已开放（PR #1 交付，有集成测试覆盖）
 
+> **现状说明**：下列 `/api/lessons*`、`/experiment/*`、`/api/classroom*`、`/api/scene-templates*` 与 `/api/component-types` 均已在 2026-12-16（提交 `6571956`）摘除或改名；当前完整接口清单见 [架构设计](./02-架构设计.md) §7.1 与 [场景模型](./14-场景模型.md) §6。保留的 `/api/runs/*` 与 `/api/auth/*` 仍有效，实例创建改为 `POST /api/scenes/{id}/instances`。
+
 ```
-POST   /api/lessons                          教师发布课次（冻结快照 + 名单）
-GET    /api/lessons                          可见课次列表
-GET    /api/lessons/{id}                     课次详情
-POST   /api/lessons/{id}/claim               学生领取
+POST   /api/lessons                          ~~教师发布课次（冻结快照 + 名单）~~ 已摘除
+GET    /api/lessons                          ~~可见课次列表~~ 已摘除
+GET    /api/lessons/{id}                     ~~课次详情~~ 已摘除
+POST   /api/lessons/{id}/claim               ~~学生领取~~ 已摘除
 GET    /api/runs/{id}/wiring                 接线单（?format=csv）
 GET    /api/runs/{id}/connection-info        连接信息（仅归属者）
 POST   /api/runs/{id}/activate               激活 Modbus（绑定来源 IP）
@@ -607,9 +610,9 @@ POST   /api/runs/{id}/deactivate             撤销激活
 GET    /api/runs/{id}                        实例详情（D1：教师与管理员可看）
 GET    /api/runs                             实例列表（D1：教师与管理员看全部，支持 ?owner=）
 POST   /api/runs/{id}/stop                   停止实例
-POST   /api/runs/{id}/experiment/observations 学生上报观察
-GET    /api/lessons/{id}/experiment          复核列表
-GET    /api/lessons/{id}/experiment/attempts/{runId}  尝试详情
+POST   /api/runs/{id}/experiment/observations ~~学生上报观察~~ 已摘除
+GET    /api/lessons/{id}/experiment          ~~复核列表~~ 已摘除
+GET    /api/lessons/{id}/experiment/attempts/{runId}  ~~尝试详情~~ 已摘除
 POST   /api/auth/change-password             本人改密
 GET    /api/admin/users                      账号列表（含状态、创建时间、来源）
 POST   /api/admin/users/import               CSV 导入
@@ -623,20 +626,20 @@ GET    /api/admin/audit                      审计（可按动作、操作者�
 
 | 接口 | 用途 | 期次 |
 | --- | --- | --- |
-| `GET /api/component-types` | 组件类型元数据（画布与绑定表前提） | **已完成（后端 + 前端）** |
-| `POST /api/scene-templates/{id}/validate` 与 `POST /api/scene-templates/validate` | 服务端校验（V1~V11） | M2b |
+| `GET /api/component-types` | 组件类型元数据（画布与绑定表前提） | **已完成**；接口已改名 `GET /api/devices/types`，画布已摘除 |
+| `POST /api/scene-templates/{id}/validate` 与 `POST /api/scene-templates/validate` | 服务端校验（V1~V11） | 已摘除（随画布式模板） |
 | `GET /api/runs/{id}/snapshot` | 全量点位当前值 + 组件清单 + 时钟状态 | **已完成** |
 | `POST /api/runs/{id}/pause` `/resume` `/step` | 时钟控制（单步仅暂停时可用；接口等这一步走完再返回） | **已完成** |
 | `POST /api/runs/{id}/speed` `{speed}` | 调速 0.1~60 | **已完成** |
 | `POST /api/runs/{id}/tags/{componentId}/{tag}/write` `{value}` | 手动写点位（只读 / 越界 / 非有限值 400） | **已完成** |
 | `POST /api/runs/{id}/reset` | 复位时钟 | **暂缓**：要重建场景，见 D7 |
 | SignalR `Subscribe` / `Snapshot` / `TagsChanged` / `RunStateChanged` / `RunEvent` | 实时推送 | **已完成** |
-| `POST /api/classroom/stop` | 批量收尾：教师停止课堂里的实例 `{runIds[]}` | **已完成** |
-| `GET /api/classroom` | 课堂总览：名册 + 各课次下每个学生的状态 | **已完成** |
-| `POST /api/lessons/batch` | 批量发布并分配（逐条返回成功 / 失败） | M2b（批量发课已由课堂总览承担） |
+| `POST /api/classroom/stop` | 批量收尾：教师停止课堂里的实例 `{runIds[]}` | ~~已完成~~ 已摘除（课堂总览） |
+| `GET /api/classroom` | 课堂总览：名册 + 各课次下每个学生的状态 | ~~已完成~~ 已摘除（课堂总览） |
+| `POST /api/lessons/batch` | 批量发布并分配（逐条返回成功 / 失败） | 已摘除（随课次） |
 | `POST /api/admin/users/{userName}/disable` `/enable` `/reset-password` | 账号停用 / 启用 / 改密 | **已完成** |
 | `GET /api/admin/audit?action=&actor=&from=&to=&limit=&offset=` | 审计过滤与分页 | **已完成** |
-| `GET /api/lessons/{id}/recipients` | 课次名单与领取状态（教师） | M2b（课堂总览已提供） |
+| `GET /api/lessons/{id}/recipients` | 课次名单与领取状态（教师） | 已摘除（随课次） |
 
 ### 9.3 关键契约
 

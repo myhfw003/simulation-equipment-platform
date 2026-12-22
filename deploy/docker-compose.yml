@@ -3,7 +3,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: simyard/host:0.1.0
+    # 镜像 tag 由 deploy/.env 的 SIMYARD_IMAGE_TAG 指定（默认 latest）；发布新版本时改成对应版本号，见 CHANGELOG.md。
+    image: simyard/host:${SIMYARD_IMAGE_TAG:-latest}
     restart: unless-stopped
     ports:
       # 容器内需要通配监听；宿主机默认只允许本机访问。

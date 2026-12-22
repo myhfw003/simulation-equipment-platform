@@ -1,8 +1,21 @@
-"""温室升温采集示例的判定规则；不访问任何网络服务。"""
+"""温室超温与停测示例的判定与接线单解析规则；不访问任何网络服务。"""
 import unittest
 from types import SimpleNamespace
 
-from greenhouse_alarm import infer_observations, read_points
+from greenhouse_alarm import collect_points, infer_observations, read_points
+
+
+def _row(device, tag, data_type, offset, *, unit=7, scale=0.1, value_offset=0, byte_order="ABCD"):
+    return {
+        "deviceId": device,
+        "tagName": tag,
+        "pointId": f"{device}.{tag}",
+        "dataType": data_type,
+        "modbus": [{
+            "area": "HoldingRegister", "unitId": unit, "offset": offset,
+            "wordCount": 1, "scale": scale, "valueOffset": value_offset, "byteOrder": byte_order,
+        }],
+    }
 
 
 class ScenarioTransitions(unittest.TestCase):
@@ -27,25 +40,31 @@ class ScenarioTransitions(unittest.TestCase):
 
     def test_read_uses_declared_address_scaling_and_byte_order(self):
         rows = [
-            {
-                "deviceId": "probe",
-                "tagName": "temperature",
-                "pointId": "probe.temperature",
-                "dataType": "Int16",
-                "modbus": [{
-                    "area": "HoldingRegister", "unitId": 7, "offset": 4,
-                    "wordCount": 1, "scale": 0.1, "valueOffset": 1, "byteOrder": "BADC",
-                }],
-            }
+            _row("probe", "temperature", "Int16", 4, scale=0.1, value_offset=1, byte_order="BADC"),
+            _row("probe", "quality", "UInt16", 5, scale=1),
         ]
 
         class Probe:
             def read_holding_registers(self, offset, *, count, device_id):
-                if (offset, count, device_id) != (4, 1, 7):
+                if (offset, count, device_id) != (4, 2, 7):
                     raise AssertionError("忽略了接线单的点位配置")
-                return SimpleNamespace(registers=[0xF6FF], isError=lambda: False)
+                return SimpleNamespace(registers=[0xF6FF, 2], isError=lambda: False)
 
-        self.assertEqual(read_points(Probe(), rows), {("probe", "temperature"): ("probe.temperature", 0)})
+        self.assertEqual(
+            read_points(Probe(), rows),
+            {("probe", "temperature"): ("probe.temperature", 0), ("probe", "quality"): ("probe.quality", 2)})
+
+    def test_missing_quality_point_is_reported(self):
+        rows = [_row("probe", "temperature", "Int16", 0)]
+        with self.assertRaises(ValueError):
+            collect_points(rows)
+
+    def test_unmapped_quality_row_does_not_count(self):
+        temperature = _row("probe", "temperature", "Int16", 0)
+        quality = _row("probe", "quality", "UInt16", 1)
+        quality["modbus"] = []
+        with self.assertRaises(ValueError):
+            collect_points([temperature, quality])
 
 
 if __name__ == "__main__":
