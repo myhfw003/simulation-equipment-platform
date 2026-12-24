@@ -8,11 +8,13 @@ services:
     restart: unless-stopped
     ports:
       # 容器内需要通配监听；宿主机默认只允许本机访问。
-      # 宿主机端口可改：宿主机上已有 8080/1883 时，端口冲突是常见情况，
-      # 改 deploy/.env 里的 SIMYARD_WEB_PORT / MQTT_PORT / MODBUS_PORT_START / MODBUS_PORT_END 即可。
-      - "${SIMYARD_BIND_IP:-127.0.0.1}:${SIMYARD_WEB_PORT:-8080}:8080"        # Web
-      - "${SIMYARD_BIND_IP:-127.0.0.1}:${SIMYARD_MQTT_PORT:-1883}:1883"        # MQTT
-      - "${SIMYARD_BIND_IP:-127.0.0.1}:${SIMYARD_MODBUS_PORT_START:-1502}-${SIMYARD_MODBUS_PORT_END:-1699}:1502-1699"  # Modbus 端口池
+      #
+      # 对外端口必须与容器内端口一致：平台把连接信息（Modbus 端口、MQTT 端口）告诉学生，
+      # 那是容器内实际监听的端口。宿主与容器端口不一致时，学生照着连会连不上。
+      # 宿主机端口被占用时，改 deploy/.env 里这四个值，容器内端口会跟着变。
+      - "${SIMYARD_BIND_IP:-127.0.0.1}:${SIMYARD_WEB_PORT:-8080}:${SIMYARD_WEB_PORT:-8080}"        # Web
+      - "${SIMYARD_BIND_IP:-127.0.0.1}:${SIMYARD_MQTT_PORT:-1883}:${SIMYARD_MQTT_PORT:-1883}"        # MQTT
+      - "${SIMYARD_BIND_IP:-127.0.0.1}:${SIMYARD_MODBUS_PORT_START:-1502}-${SIMYARD_MODBUS_PORT_END:-1699}:${SIMYARD_MODBUS_PORT_START:-1502}-${SIMYARD_MODBUS_PORT_END:-1699}"  # Modbus 端口池
     environment:
       # 配置项在 ASP.NET Core 里用双下划线表示层级：Database__Provider 即 Database:Provider
       Database__Provider: "PostgreSql"
@@ -20,10 +22,15 @@ services:
       Database__AdminPassword: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in deploy/.env}"
       Modbus__BindAddress: "0.0.0.0"
       Mqtt__BindAddress: "0.0.0.0"
+      # 端口与上面发布的宿主端口保持一致，学生拿到的连接信息才连得上。
+      Modbus__PortStart: "${SIMYARD_MODBUS_PORT_START:-1502}"
+      Modbus__PortEnd: "${SIMYARD_MODBUS_PORT_END:-1699}"
+      Mqtt__Port: "${SIMYARD_MQTT_PORT:-1883}"
       SimYard__PublicHost: "${SIMYARD_PUBLIC_HOST:-127.0.0.1}"
-      ASPNETCORE_URLS: "http://+:8080"
+      # Web 端口跟着宿主端口走：发布出去的端口必须与容器内监听的端口一致。
+      ASPNETCORE_URLS: "http://+:${SIMYARD_WEB_PORT:-8080}"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${SIMYARD_WEB_PORT:-8080}/healthz"]
       interval: 10s
       timeout: 5s
       retries: 12

@@ -1,7 +1,9 @@
 using System.Net;
+using System.Net.Sockets;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using SimYard.Host;
 using SimYard.Host.Api;
 using SimYard.Host.Contracts;
 using SimYard.Host.Devices;
@@ -248,6 +250,15 @@ app.UseAuthorization();
 await using (var scope = app.Services.CreateAsyncScope())
 {
     var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+    // SQLite 的库文件所在的目录必须先存在，否则连接会报「unable to open database file」，
+    // 报错信息里看不出是目录缺失。systemd 的 StateDirectory 只建到 simyard 这一层，
+    // data 子目录要在这里补上。
+    if (!usePostgreSql)
+    {
+        EnsureSqliteDirectory(builder.Configuration);
+    }
+
     // SQLite 用 WAL：读写不互相阻塞，多人同时发布或导入时不会整表锁死。
     if (!usePostgreSql)
     {
@@ -298,7 +309,16 @@ if (hasFrontend)
     app.MapFallbackToFile("index.html");
 }
 
-app.Run();
+try
+{
+    app.Run();
+}
+catch (Exception exception) when (StartupDiagnostics.IsPortConflict(exception))
+{
+    // 端口被占用是最常见的部署问题，给一句能直接照着改的话，别只丢一坨堆栈。
+    Console.Error.WriteLine(StartupDiagnostics.PortConflictMessage);
+    Environment.Exit(2);
+}
 
 static IPAddress BindAddress(IConfiguration config, string protocol)
 {
@@ -322,6 +342,35 @@ static string PublicHost(IConfiguration config, string protocol)
     }
 
     return host;
+}
+
+/// <summary>
+/// 建出 SQLite 库文件所在的目录。目录已存在时什么都不做。
+/// </summary>
+/// <param name="configuration">配置。</param>
+static void EnsureSqliteDirectory(IConfiguration configuration)
+{
+    string dataSource = configuration.GetConnectionString("SimYard") ?? "Data Source=simyard.db";
+    string? path = null;
+    foreach (string part in dataSource.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    {
+        if (part.StartsWith("Data Source=", StringComparison.OrdinalIgnoreCase))
+        {
+            path = part["Data Source=".Length..].Trim();
+            break;
+        }
+    }
+
+    if (string.IsNullOrWhiteSpace(path))
+    {
+        return;
+    }
+
+    string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
+    if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+    {
+        Directory.CreateDirectory(directory);
+    }
 }
 
 /// <summary>供集成测试引用的入口标记。</summary>

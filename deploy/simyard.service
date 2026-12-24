@@ -18,7 +18,8 @@ RestartSec=5
 TimeoutStopSec=30
 
 # 持久目录：SQLite 库与运行时文件都在这里，非 root 用户可写。
-StateDirectory=simyard
+# 写成 simyard/data 是因为库的连接串指向 data 子目录，systemd 只会逐级创建写明的层级。
+StateDirectory=simyard/data
 StateDirectoryMode=0750
 # 站点前端静态文件（wwwroot 随发布包放在 /opt/simyard 下，只读即可）。
 ReadOnlyPaths=/opt/simyard
@@ -31,7 +32,10 @@ ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 LockPersonality=true
-MemoryDenyWriteExecute=true
+# 注意：不要启用 MemoryDenyWriteExecute=true。
+# .NET 的 JIT 需要可写又可执行的内存，禁掉之后进程会在启动时收到 SIGSEGV（status=11），
+# 而且日志里只有一行 coreclr 崩溃，排查成本很高。
+# 需要收紧这块时，用 systemd 的 MemoryDenyWriteExecute=false 保持默认。
 
 [Install]
 WantedBy=multi-user.target
