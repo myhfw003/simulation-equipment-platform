@@ -38,14 +38,19 @@
 
 ### 修复
 
+- 登录失败限流：窗口内失败达到阈值即锁定「账号 + 来源 IP」与该来源 IP，锁定期内直接返回 429 并带 `Retry-After`，登录成功即清零；阈值由 `Security:LoginMaxAttempts` 等配置（默认 5 / 300 秒 / 60 秒，设为 0 不启用）。
+- 安全响应头：补 `X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy` 与内容安全策略（`script-src 'self'`、`frame-ancestors 'none'`、实时通道放行 `ws:` / `wss:`）。
+- 集群共享口令与 MQTT 凭据改用定长比较（`SecretComparer`），不再按字节提前退出。
+- 健康检查 `/healthz` 探测数据库：可用返回 `{"status":"ok","database":"ok"}`，不可用返回 503 与 `{"status":"degraded","database":"unreachable"}`，让 Docker 与 systemd 能看出实例不可用。
+- 生产日志不再逐条打印 EF Core SQL（`Microsoft.EntityFrameworkCore.Database.Command` 降为 Warning），迁移日志保留。
 - 设备点位与寄存器地址改按「这台设备自己的参数」推导，不再用类型在默认参数下的静态清单：温度探头打开「质量寄存器」、温湿度 / 光照 / CO₂ 传感器打开质量点时，质量点现在会分到保持寄存器并出现在点表与接线单里；`exposeQualityPoint` 为 0 的设备地址不受影响。
 
 ### 已知问题与限制（发布前请读）
 
 - 多节点为实验性能力，未两机验收：各节点未共享 Data Protection 密钥、跨节点创建受 CORS / 会话 Cookie 限制、批量接口与令牌兑换不跨节点。v0.1 只承诺单节点。
 - 干净 Debian 从零部署、Docker Compose 整链路、PostgreSQL 恢复演练尚未在真实环境验收；`scripts/postgres-smoke.sh` 由 CI 的 `postgres-smoke` 作业执行。
-- 登录没有失败限流或锁定；响应未加常见安全头；Cookie 无 `Secure` 标志，仅适用于受控局域网，公网请前置 HTTPS。
-- 生产日志默认把 EF Core 每条 SQL 打到 Information 级别，量大时请下调 `Logging:LogLevel:Microsoft.EntityFrameworkCore`。
+- Cookie 无 `Secure` 标志，仅适用于受控局域网，公网请前置 HTTPS。
+- 登录限流按进程计数，重启即清空；多节点部署时各节点各算各的。
 - 真实仪表点表对照、Windows Modbus Poll 手测、MQTTX 投递延迟 P99、7 天长稳与整班压测未完成；`docs/20` 的 1000 实例数据为开发机实测，非承诺。
 - 自动评分、成绩单、实验任务下发与证据复核、历史落盘、Unity 可视化、协议层故障注入不在本版本。
 - 前端没有单元测试与 lint；单个 JS 包约 568 kB（gzip 约 169 kB），未做路由级拆包。

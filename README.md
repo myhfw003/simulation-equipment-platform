@@ -220,6 +220,7 @@ $info | Select-Object host, port, unitId, mqttHost, mqttPort, mqttTopicPrefix
 | `SimYard:PublicHost` | 返回给学生的主机名或 IPv4，默认 `127.0.0.1`；`Modbus:PublicHost`、`Mqtt:PublicHost` 可分别覆盖，不填协议和端口 |
 | `Mqtt:Port` | 1883；0 由系统分配 |
 | `Mqtt:Transport` | 默认 `ClientSingle`（每个实例一条 MQTT 客户端连接）；可选 `ClientPerDevice`（每台设备一条）与 `ServerInject`（设备不建客户端连接，由 Broker 直接注入，规模实验用） |
+| `Security:LoginMaxAttempts`、`Security:LoginWindowSeconds`、`Security:LoginLockoutSeconds` | 5、300、60。登录失败次数达到阈值即锁定该「账号 + 来源 IP」与该来源 IP，锁定期内直接返回 429；登录成功即清零。阈值设为 0 表示不启用限流 |
 | `Modbus:PortStart`、`Modbus:PortEnd` | 1502–1699，含两端 |
 | `Modbus:ActivationTimeoutMinutes` | 120。未接入时从激活开始，接入过则从最后一个已准入连接断开开始 |
 | `Modbus:TrustedCidrs` | 空。追加受信任网段（逗号分隔的 CIDR，如 `172.16.90.0/24`）。另自动信任 `Modbus:PublicHost` 所在的 /24。实例开启「同网段放行」后，这些网段里的机器可直接连 Modbus |

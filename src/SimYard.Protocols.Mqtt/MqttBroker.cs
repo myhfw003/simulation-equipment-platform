@@ -5,6 +5,7 @@ using MQTTnet.Formatter;
 using MQTTnet;
 using MQTTnet.Protocol;
 using MQTTnet.Server;
+using SimYard.Core;
 using SimYard.Protocols.Abstractions;
 
 namespace SimYard.Protocols.Mqtt;
@@ -367,8 +368,9 @@ public sealed class MqttBroker : IMqttBroker, MqttServerInjector, IAsyncDisposab
             // 越权订阅要用「断开连接」的方式拒绝。
             _protocolByClient[args.ClientId ?? string.Empty] = args.ProtocolVersion;
 
+            // 定长比较口令：普通字符串比较会按字节提前退出，能被时序差推出前缀。
             if (!_credentialsByUser.TryGetValue(args.UserName ?? string.Empty, out var entry)
-                || !string.Equals(entry.Password, args.Password, StringComparison.Ordinal))
+                || !SecretComparer.Matches(entry.Password, args.Password))
             {
                 args.ReasonCode = MqttConnectReasonCode.BadUserNameOrPassword;
                 args.ReasonString = "凭据无效";

@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using SimYard.Host.Api;
 using SimYard.Host.Contracts;
 using SimYard.Host.Devices;
+using SimYard.Host.Middleware;
 using SimYard.Host.Scenes;
 using SimYard.Host.Hubs;
 using SimYard.Host.Simulation;
@@ -151,6 +152,16 @@ builder.Services.AddHostedService(services =>
 // 实时推送：订阅中的实例才挂引擎事件，没有订阅者时没有推送开销。
 builder.Services.AddSingleton<RunBroadcaster>();
 
+// 登录限流：失败太多次锁一会儿，防在线撞库。阈值 0 表示不启用。
+builder.Services.AddSingleton(services =>
+{
+    IConfiguration config = services.GetRequiredService<IConfiguration>();
+    return new LoginThrottle(
+        config.GetValue("Security:LoginMaxAttempts", LoginThrottle.DefaultMaxAttempts),
+        config.GetValue("Security:LoginWindowSeconds", LoginThrottle.DefaultWindowSeconds),
+        config.GetValue("Security:LoginLockoutSeconds", LoginThrottle.DefaultLockoutSeconds));
+});
+
 // 设备库：把「类型 × 数量」展开成一批具体的设备。
 builder.Services.AddScoped<DeviceLibraryService>();
 builder.Services.AddScoped<DeviceDistributionService>();
@@ -218,6 +229,10 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 
 var app = builder.Build();
 bool hasFrontend = app.Environment.WebRootFileProvider.GetFileInfo("index.html").Exists;
+
+// 安全响应头先挂上：静态资源与首页也要带策略。
+app.UseSecurityHeaders();
+
 if (hasFrontend)
 {
     app.UseDefaultFiles();
@@ -246,7 +261,24 @@ await using (var scope = app.Services.CreateAsyncScope())
         app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(DemoAccounts)));
 }
 
-app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
+// 健康检查要能区分「进程活着」和「服务能用」：数据库连不上时返回 503，
+// 让 Docker、systemd 或运维脚本知道这个实例暂时不可用。
+app.MapGet("/healthz", async (AppDbContext database, CancellationToken cancellationToken) =>
+{
+    bool databaseReady;
+    try
+    {
+        databaseReady = await database.Database.CanConnectAsync(cancellationToken);
+    }
+    catch (Exception)
+    {
+        databaseReady = false;
+    }
+
+    return databaseReady
+        ? Results.Ok(new { status = "ok", database = "ok" })
+        : Results.Json(new { status = "degraded", database = "unreachable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+});
 
 app.MapAuthEndpoints();
 app.MapRunEndpoints();

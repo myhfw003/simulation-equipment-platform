@@ -345,6 +345,15 @@ export async function demoAccounts(): Promise<DemoAccount[]> {
 export async function login(userName: string, password: string) {
   const response = await request('/auth/login', 'POST', { userName, password });
   if (response.status === 401) throw new Error('用户名或密码不正确。');
+  // 失败次数过多会被服务端锁定一段时间，按服务端给的秒数提示用户。
+  if (response.status === 429) {
+    const retryAfter = Number(response.headers.get('Retry-After') ?? '');
+    throw new Error(
+      Number.isFinite(retryAfter) && retryAfter > 0
+        ? `登录失败次数过多，请 ${retryAfter} 秒后再试。`
+        : '登录失败次数过多，请稍后再试。',
+    );
+  }
   if (!response.ok) throw new Error('登录失败，请稍后重试。');
   return json<User>(response);
 }

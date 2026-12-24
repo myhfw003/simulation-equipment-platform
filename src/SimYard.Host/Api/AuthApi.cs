@@ -64,6 +64,7 @@ public static class AuthApi
         HttpContext context,
         AccountService accounts,
         AuditService audit,
+        LoginThrottle throttle,
         CancellationToken cancellationToken)
     {
         var request = await context.Request.ReadFromJsonAsync<LoginRequest>(cancellationToken);
@@ -73,9 +74,32 @@ public static class AuthApi
             return Results.BadRequest();
         }
 
+        string sourceIp = SourceIp(context);
+
+        // 失败太多次先锁一会儿，别让撞库一直试。锁定期内不再校验口令，也不区分账号是否存在。
+        if (throttle.IsLocked(request.UserName, sourceIp))
+        {
+            int retryAfter = throttle.RetryAfterSeconds(request.UserName, sourceIp);
+            context.Response.Headers.RetryAfter = Math.Max(retryAfter, 1).ToString();
+            await audit.RecordAsync(
+                "auth.login.throttled",
+                request.UserName,
+                "user",
+                request.UserName,
+                $"登录失败次数过多，锁定 {retryAfter} 秒",
+                sourceIp,
+                cancellationToken);
+
+            return Results.Json(
+                new { error = "登录失败次数过多，请稍后再试。" },
+                statusCode: StatusCodes.Status429TooManyRequests);
+        }
+
         var user = await accounts.ValidateAsync(request.UserName, request.Password ?? string.Empty, cancellationToken);
         if (user is null)
         {
+            throttle.RegisterFailure(request.UserName, sourceIp);
+
             // 账号不存在与密码错误返回同样的结果，不暴露账号是否存在。
             await audit.RecordAsync(
                 "auth.login.failed",
@@ -83,11 +107,13 @@ public static class AuthApi
                 "user",
                 request.UserName,
                 "用户名或密码错误",
-                SourceIp(context),
+                sourceIp,
                 cancellationToken);
 
             return Results.Unauthorized();
         }
+
+        throttle.RegisterSuccess(request.UserName, sourceIp);
 
         var identity = new ClaimsIdentity(
             [
@@ -105,7 +131,7 @@ public static class AuthApi
             "user",
             user.UserName,
             user.Role.ToString(),
-            SourceIp(context),
+            sourceIp,
             cancellationToken);
 
         await context.SignInAsync(

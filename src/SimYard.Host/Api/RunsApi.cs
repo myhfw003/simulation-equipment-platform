@@ -818,7 +818,8 @@ public static class RunsApi
         CancellationToken cancellationToken)
     {
         string? provided = context.Request.Headers["X-SimYard-Cluster"].FirstOrDefault();
-        if (string.IsNullOrEmpty(cluster.SharedSecret) || !string.Equals(provided, cluster.SharedSecret, StringComparison.Ordinal))
+        // 定长比较共享口令：普通字符串比较会按字节提前退出，能被时序差推出前缀。
+        if (string.IsNullOrEmpty(cluster.SharedSecret) || !SecretComparer.Matches(cluster.SharedSecret, provided))
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
