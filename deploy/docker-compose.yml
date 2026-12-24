@@ -8,9 +8,11 @@ services:
     restart: unless-stopped
     ports:
       # 容器内需要通配监听；宿主机默认只允许本机访问。
-      - "${SIMYARD_BIND_IP:-127.0.0.1}:8080:8080"        # Web
-      - "${SIMYARD_BIND_IP:-127.0.0.1}:1883:1883"        # MQTT
-      - "${SIMYARD_BIND_IP:-127.0.0.1}:1502-1699:1502-1699"  # Modbus 端口池
+      # 宿主机端口可改：宿主机上已有 8080/1883 时，端口冲突是常见情况，
+      # 改 deploy/.env 里的 SIMYARD_WEB_PORT / MQTT_PORT / MODBUS_PORT_START / MODBUS_PORT_END 即可。
+      - "${SIMYARD_BIND_IP:-127.0.0.1}:${SIMYARD_WEB_PORT:-8080}:8080"        # Web
+      - "${SIMYARD_BIND_IP:-127.0.0.1}:${SIMYARD_MQTT_PORT:-1883}:1883"        # MQTT
+      - "${SIMYARD_BIND_IP:-127.0.0.1}:${SIMYARD_MODBUS_PORT_START:-1502}-${SIMYARD_MODBUS_PORT_END:-1699}:1502-1699"  # Modbus 端口池
     environment:
       # 配置项在 ASP.NET Core 里用双下划线表示层级：Database__Provider 即 Database:Provider
       Database__Provider: "PostgreSql"
