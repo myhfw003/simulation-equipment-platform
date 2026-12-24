@@ -38,6 +38,7 @@
 
 ### 修复
 
+- 干净 Debian 12 实测后修掉的部署问题：systemd 单元的 `MemoryDenyWriteExecute=true` 与 .NET JIT 的 W^X 冲突导致启动即段错误（已去掉该加固项）；`StateDirectory` 少一层导致 SQLite 目录不存在（改为 `simyard/data`，程序也会自动创建）；Compose 的宿主端口与容器内端口不一致导致学生拿到的连接信息连不上（宿主与容器端口改为一致，端口写进容器配置）；端口被占用时启动直接抛堆栈（改为识别端口冲突并给出可照着改的中文提示，退出码 2）；Compose 宿主机端口写死（改为 `SIMYARD_WEB_PORT` / `MQTT_PORT` / `MODBUS_PORT_START` / `MODBUS_PORT_END` 可配）。
 - 登录失败限流：窗口内失败达到阈值即锁定「账号 + 来源 IP」与该来源 IP，锁定期内直接返回 429 并带 `Retry-After`，登录成功即清零；阈值由 `Security:LoginMaxAttempts` 等配置（默认 5 / 300 秒 / 60 秒，设为 0 不启用）。
 - 安全响应头：补 `X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy` 与内容安全策略（`script-src 'self'`、`frame-ancestors 'none'`、实时通道放行 `ws:` / `wss:`）。
 - 集群共享口令与 MQTT 凭据改用定长比较（`SecretComparer`），不再按字节提前退出。
@@ -48,7 +49,7 @@
 ### 已知问题与限制（发布前请读）
 
 - 多节点为实验性能力，未两机验收：各节点未共享 Data Protection 密钥、跨节点创建受 CORS / 会话 Cookie 限制、批量接口与令牌兑换不跨节点。v0.1 只承诺单节点。
-- 干净 Debian 从零部署、Docker Compose 整链路、PostgreSQL 恢复演练尚未在真实环境验收；`scripts/postgres-smoke.sh` 由 CI 的 `postgres-smoke` 作业执行。
+- 干净 Debian 12 从零部署已验收一次（2026-12-24，原生 + systemd 与 Docker Compose 两条路径，含跨机协议接入与 SQLite / PostgreSQL 备份恢复演练），详见 `docs/18-部署说明.md` §5。仍需实测的是：构建阶段需要外网（离线机器要先在别处构建镜像再 `docker load`）、多节点两机联调、整班压测与长稳。
 - Cookie 无 `Secure` 标志，仅适用于受控局域网，公网请前置 HTTPS。
 - 登录限流按进程计数，重启即清空；多节点部署时各节点各算各的。
 - 真实仪表点表对照、Windows Modbus Poll 手测、MQTTX 投递延迟 P99、7 天长稳与整班压测未完成；`docs/20` 的 1000 实例数据为开发机实测，非承诺。
